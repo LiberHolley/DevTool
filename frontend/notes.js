@@ -471,7 +471,3 @@ async function closeNote(id) {
     alert(`删除失败: ${e.message}`);
   }
 }
-
-function updateDashboard() {
-  updateNoteCount();
-}

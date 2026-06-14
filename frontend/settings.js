@@ -8,12 +8,23 @@ const CONFIRM_EXIT_KEY = 'devtools_confirm_exit';
 const REDUCE_MOTION_KEY = 'devtools_reduce_motion';
 
 const THEMES = [
-  { id: 'dark', name: '深色', desc: '默认暗色，适合夜间', colors: ['#0f1117', '#161b22', '#58a6ff'] },
-  { id: 'light', name: '明亮', desc: '浅色背景，日间清晰', colors: ['#f6f8fa', '#ffffff', '#0969da'] },
-  { id: 'warm', name: '暖色护眼', desc: '暖调暗色，减轻视觉疲劳', colors: ['#1a1814', '#221f1a', '#c9984a'] },
-  { id: 'blue', name: '深蓝', desc: '偏蓝冷色调', colors: ['#0a1628', '#0d2137', '#4da3ff'] },
-  { id: 'slate', name: '石墨', desc: '中性灰蓝，沉稳低调', colors: ['#181a1f', '#1e2128', '#7c8cff'] },
+  { id: 'dark', name: '深色', desc: '经典暗色，适合夜间与低光环境', colors: ['#0f1117', '#161b22', '#58a6ff'] },
+  { id: 'slate', name: '石墨', desc: '灰蓝暗色，沉稳低调', colors: ['#181a1f', '#1e2128', '#7c8cff'] },
+  { id: 'light', name: '明亮', desc: '标准浅色，清晰干净', colors: ['#f6f8fa', '#ffffff', '#0969da'] },
+  { id: 'soft', name: '柔和白', desc: '偏暖浅色，减少刺眼白光', colors: ['#f8f6f3', '#fffdf8', '#0870c4'] },
+  { id: 'warm', name: '护眼暖色', desc: '暖调暗色，长时间浏览更舒适', colors: ['#1a1814', '#221f1a', '#c9984a'] },
+  { id: 'contrast', name: '高对比度', desc: '黑白高对比，强化文字与边界', colors: ['#000000', '#141414', '#ffff00'] },
 ];
+
+const LEGACY_THEME_MAP = {
+  blue: 'slate',
+};
+
+function normalizeThemeId(id) {
+  const raw = id || 'dark';
+  const mapped = LEGACY_THEME_MAP[raw] || raw;
+  return THEMES.some((t) => t.id === mapped) ? mapped : 'dark';
+}
 
 const MONO_FONTS = {
   cascadia: '"Cascadia Code", "Fira Code", "Consolas", monospace',
@@ -56,24 +67,39 @@ function populateFontSizeSelect() {
 }
 
 function getThemeName(id) {
-  return THEMES.find(t => t.id === id)?.name || id;
+  return THEMES.find((t) => t.id === normalizeThemeId(id))?.name || id;
+}
+
+function getUiFontSizePx() {
+  const id = getStoredFontSize();
+  return FONT_SIZES.find(s => s.id === id)?.px || 14;
 }
 
 function applyPreferences() {
-  const theme = localStorage.getItem(THEME_KEY) || 'dark';
+  const storedTheme = localStorage.getItem(THEME_KEY) || 'dark';
+  const theme = normalizeThemeId(storedTheme);
+  if (theme !== storedTheme) {
+    localStorage.setItem(THEME_KEY, theme);
+  }
   const fontSize = getStoredFontSize();
   const fontUi = localStorage.getItem(FONT_UI_KEY) || 'system';
   const fontMono = localStorage.getItem(FONT_MONO_KEY) || 'cascadia';
   const reduceMotion = localStorage.getItem(REDUCE_MOTION_KEY) === '1';
+  const px = getUiFontSizePx();
 
   document.documentElement.setAttribute('data-theme', theme);
   document.documentElement.setAttribute('data-font-size', fontSize);
   document.documentElement.setAttribute('data-font-ui', fontUi);
   document.documentElement.setAttribute('data-font-mono', fontMono);
   document.documentElement.classList.toggle('reduce-motion', reduceMotion);
+  document.documentElement.style.setProperty('--ui-font-size', `${px}px`);
+  document.documentElement.style.fontSize = `${px}px`;
 
   const monoStack = MONO_FONTS[fontMono] || MONO_FONTS.cascadia;
   document.documentElement.style.setProperty('--font-mono', monoStack);
+
+  if (typeof syncCursorEditorTheme === 'function') syncCursorEditorTheme();
+  if (typeof syncCursorEditorFontSize === 'function') syncCursorEditorFontSize();
 }
 
 function shouldConfirmExit() {
@@ -122,7 +148,7 @@ function switchSettingsTab(tab) {
 function renderThemeGrid() {
   const grid = document.getElementById('settings-theme-grid');
   if (!grid) return;
-  const current = localStorage.getItem(THEME_KEY) || 'dark';
+  const current = normalizeThemeId(localStorage.getItem(THEME_KEY) || 'dark');
 
   grid.innerHTML = THEMES.map(t => `
     <button type="button" class="settings-theme-card ${t.id === current ? 'active' : ''}" data-theme-id="${escapeAttr(t.id)}">
@@ -136,7 +162,7 @@ function renderThemeGrid() {
 
   grid.querySelectorAll('.settings-theme-card').forEach(btn => {
     btn.addEventListener('click', () => {
-      const id = btn.dataset.themeId;
+      const id = normalizeThemeId(btn.dataset.themeId);
       localStorage.setItem(THEME_KEY, id);
       applyPreferences();
       grid.querySelectorAll('.settings-theme-card').forEach(b => b.classList.remove('active'));
