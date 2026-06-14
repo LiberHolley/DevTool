@@ -6,7 +6,7 @@ const PRESET_COLORS = [
 ];
 
 /** 依赖当前项目的侧边栏页面（不含密码库等全局功能） */
-const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'repos', 'apps', 'notes'];
+const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'cursor', 'repos', 'apps', 'notes'];
 
 let projects = [];
 let activeProject = null;
@@ -35,10 +35,6 @@ function bindProjectEvents() {
 
   document.querySelectorAll('[data-close-modal]').forEach(el => {
     el.addEventListener('click', closeProjectModal);
-  });
-
-  document.querySelectorAll('.path-picker-btn').forEach(btn => {
-    btn.addEventListener('click', () => pickFolder(btn.dataset.pathId));
   });
 }
 
@@ -77,13 +73,8 @@ function setPathField(id, value) {
 
 async function pickFolder(fieldId) {
   try {
-    const result = await api('/pick', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'folder' }),
-    });
+    const result = await pickSystemPath('folder');
     if (result.cancelled) return;
-
     setPathField(fieldId, result.path);
   } catch (e) {
     alert(`选择文件夹失败: ${e.message}`);
@@ -137,8 +128,13 @@ function refreshAllForActiveProject() {
   if (activePage?.id === 'page-files') {
     refreshFilesTabs();
   }
-  if (activePage?.id === 'page-terminal') {
+  if (activePage?.id === 'page-cursor') {
+    if (typeof refreshCursorPage === 'function') refreshCursorPage();
+  }
+  if (typeof refreshTerminalTabs === 'function') {
     refreshTerminalTabs();
+  }
+  if (activePage?.id === 'page-terminal') {
     if (activeProject) resetTerminalForProject();
   }
   if (activePage?.id === 'page-repos') {

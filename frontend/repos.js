@@ -58,23 +58,6 @@ function bindRepoEvents() {
     }
     addGitRepo(pendingRepoAddPath, pendingRepoAddName, true);
   });
-
-  const pickBtn = document.querySelector('#repo-add-modal .path-picker-btn[data-path-id="repo-add-path"]');
-  if (pickBtn) {
-    pickBtn.addEventListener('click', async () => {
-      try {
-        const result = await api('/pick', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: 'folder' }),
-        });
-        if (result.cancelled) return;
-        setRepoAddPath(result.path);
-      } catch (e) {
-        alert(`选择文件夹失败: ${e.message}`);
-      }
-    });
-  }
 }
 
 function activeRepoStorageKey() {

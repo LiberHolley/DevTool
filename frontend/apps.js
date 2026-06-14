@@ -185,11 +185,7 @@ async function rescanInstalled() {
 
 async function pickPath(kind) {
   try {
-    const result = await api('/apps/pick', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind }),
-    });
+    const result = await pickSystemPath(kind, '/apps/pick');
     if (result.cancelled) return;
     manualPickPath = result.path;
     showManualPreview(result.path);

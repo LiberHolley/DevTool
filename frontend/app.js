@@ -1,7 +1,7 @@
 const API = '/api';
 const SESSION_TOKEN_KEY = 'devtools_session_token';
 
-const VALID_PAGES = ['dashboard', 'terminal', 'files', 'repos', 'apps', 'notes', 'vault'];
+const VALID_PAGES = ['dashboard', 'terminal', 'files', 'cursor', 'repos', 'apps', 'notes', 'vault'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
@@ -93,9 +93,15 @@ function switchPage(name, options = {}) {
 
   if (persist) saveActivePage(name);
 
-  if (name === 'dashboard') updateDashboard();
+  if (name === 'dashboard') {
+    if (typeof startSystemStatsPolling === 'function') startSystemStatsPolling();
+    if (typeof updateDashboard === 'function') updateDashboard();
+  } else if (typeof stopSystemStatsPolling === 'function') {
+    stopSystemStatsPolling();
+  }
   if (name === 'terminal') initTerminalPage();
   if (name === 'files') initFilesPage();
+  if (name === 'cursor') initCursorPage();
   if (name === 'notes') initNotesPage();
   if (name === 'repos') loadRepos();
   if (name === 'apps') loadApps();
@@ -228,6 +234,67 @@ function formatDate(iso) {
   const d = new Date(iso);
   return d.toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
+
+// --- 系统路径选择（全局互斥，同时仅一个原生对话框） ---
+
+let systemPathPickInFlight = false;
+
+async function pickSystemPath(kind = 'folder', apiPath = '/pick') {
+  if (systemPathPickInFlight) {
+    return { path: null, cancelled: true };
+  }
+  systemPathPickInFlight = true;
+  try {
+    return await api(apiPath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind }),
+    });
+  } finally {
+    systemPathPickInFlight = false;
+  }
+}
+
+function applyPathPickerResult(fieldId, path) {
+  if (!fieldId) return;
+  if (fieldId === 'repo-add-path' && typeof setRepoAddPath === 'function') {
+    setRepoAddPath(path);
+    return;
+  }
+  if (fieldId === 'cursor-folder-add-path' && typeof setCursorFolderAddPath === 'function') {
+    setCursorFolderAddPath(path);
+    return;
+  }
+  if (typeof setPathField === 'function') {
+    setPathField(fieldId, path);
+  }
+}
+
+async function handlePathPickerButton(btn) {
+  const fieldId = btn.dataset.pathId;
+  if (!fieldId) return;
+  const kind = btn.dataset.pickKind || 'folder';
+  const apiPath = btn.dataset.pickApi || '/pick';
+  try {
+    const result = await pickSystemPath(kind, apiPath);
+    if (result.cancelled) return;
+    applyPathPickerResult(fieldId, result.path);
+  } catch (e) {
+    alert(`选择失败: ${e.message}`);
+  }
+}
+
+function initGlobalPathPickers() {
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('.path-picker-btn[data-path-id]');
+    if (!btn || btn.disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    handlePathPickerButton(btn);
+  });
+}
+
+initGlobalPathPickers();
 
 // --- Init ---
 
