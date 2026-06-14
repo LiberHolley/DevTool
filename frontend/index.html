@@ -6,7 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>DevTool - 本地开发助手</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="styles.css?v=42">
+  <link rel="stylesheet" href="styles.css?v=53">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -129,10 +129,13 @@
 
     <nav class="nav">
       <button class="nav-item" data-page="terminal">
-        <span class="nav-icon">▸</span> 命令行
+        <span class="nav-icon">▸</span> 终端
       </button>
       <button class="nav-item" data-page="files">
         <span class="nav-icon">▤</span> 文件浏览
+      </button>
+      <button class="nav-item" data-page="cursor">
+        <span class="nav-icon">◫</span> Cursor
       </button>
       <button class="nav-item" data-page="repos">
         <span class="nav-icon">⑂</span> 代码仓库
@@ -189,7 +192,7 @@
       <div class="project-empty-card">
         <div class="project-empty-icon" aria-hidden="true">📁</div>
         <h2 class="project-empty-title">还没有项目</h2>
-        <p class="project-empty-desc">请先创建一个项目。创建后可使用概览、命令行、文件浏览、代码仓库、启动软件与笔记等功能。</p>
+        <p class="project-empty-desc">请先创建一个项目。创建后可使用概览、终端、文件浏览、代码仓库、启动软件与笔记等功能。</p>
         <button type="button" id="project-empty-create-btn" class="btn btn-primary">+ 新建项目</button>
       </div>
     </div>
@@ -203,13 +206,18 @@
       <div class="cards">
         <div class="card" onclick="switchPage('terminal')">
           <div class="card-icon">▸</div>
-          <h3>命令行</h3>
+          <h3>终端</h3>
           <p>在本机执行 Shell 命令，查看输出结果</p>
         </div>
         <div class="card" onclick="switchPage('files')">
           <div class="card-icon">▤</div>
           <h3>文件浏览</h3>
           <p>浏览本地目录，快速定位项目文件</p>
+        </div>
+        <div class="card" onclick="switchPage('cursor')">
+          <div class="card-icon">◫</div>
+          <h3>Cursor</h3>
+          <p>Monaco 代码编辑器，布局与 Cursor / VS Code 一致</p>
         </div>
         <div class="card" onclick="switchPage('repos')">
           <div class="card-icon">⑂</div>
@@ -222,20 +230,35 @@
           <p>记录开发过程中的想法与备忘</p>
         </div>
       </div>
-      <div class="info-panel">
-        <h3>快速信息</h3>
-        <div class="info-grid">
-          <div class="info-item">
-            <label>后端状态</label>
-            <span id="health-status">—</span>
+      <div class="dashboard-panels">
+        <div class="info-panel dashboard-system-panel">
+          <div class="dashboard-panel-header">
+            <h3>本机硬件与资源</h3>
+            <span id="system-stats-updated" class="dashboard-stats-meta">—</span>
           </div>
-          <div class="info-item">
-            <label>数据目录</label>
-            <span>./data/</span>
+          <div id="system-stats-error" class="dashboard-stats-error hidden"></div>
+          <div id="system-stats-loading" class="dashboard-stats-loading hidden">加载中…</div>
+          <div id="system-stats-content" class="dashboard-stats-content hidden">
+            <div class="info-grid system-hardware-grid" id="system-hardware-grid"></div>
+            <h4 class="dashboard-usage-title">资源占用</h4>
+            <div class="system-usage-list" id="system-usage-list"></div>
           </div>
-          <div class="info-item">
-            <label>项目笔记</label>
-            <span id="note-count">—</span>
+        </div>
+        <div class="info-panel">
+          <h3>快速信息</h3>
+          <div class="info-grid">
+            <div class="info-item">
+              <label>后端状态</label>
+              <span id="health-status">—</span>
+            </div>
+            <div class="info-item">
+              <label>数据目录</label>
+              <span>./data/</span>
+            </div>
+            <div class="info-item">
+              <label>项目笔记</label>
+              <span id="note-count">—</span>
+            </div>
           </div>
         </div>
       </div>
@@ -249,6 +272,49 @@
     <!-- Files -->
     <section id="page-files" class="page page-subtab">
       <div id="files-subtabs" class="subtab-host"></div>
+    </section>
+
+    <!-- Cursor Editor (Monaco / VS Code layout) -->
+    <section id="page-cursor" class="page page-cursor">
+      <div class="cursor-page-shell">
+        <div class="repo-tabs-bar cursor-folder-tabs-bar">
+          <div id="cursor-folder-tabs" class="git-repo-tabs-list"></div>
+          <button type="button" id="cursor-folder-add" class="repo-tab-add" aria-label="添加文件夹">+</button>
+        </div>
+        <div id="cursor-empty-msg" class="cursor-empty-banner hidden"></div>
+        <div id="cursor-shell" class="cursor-shell">
+          <div id="cursor-shell-disabled-overlay" class="git-shell-disabled-overlay hidden">
+            <p id="cursor-shell-disabled-msg" class="git-shell-disabled-msg"></p>
+          </div>
+          <div id="cursor-workbench" class="cursor-workbench">
+            <div class="cursor-activity-bar" aria-label="活动栏">
+              <button type="button" class="cursor-activity-btn active" title="资源管理器" aria-label="资源管理器">▤</button>
+            </div>
+            <aside class="cursor-sidebar" aria-label="侧栏">
+              <div class="cursor-sidebar-header">
+                <span>资源管理器</span>
+                <button type="button" id="cursor-refresh-tree-btn" class="cursor-sidebar-action" title="刷新">↻</button>
+              </div>
+              <div id="cursor-file-tree" class="cursor-file-tree"></div>
+            </aside>
+            <div class="cursor-editor-area">
+              <div class="cursor-editor-toolbar">
+                <div id="cursor-editor-tabs" class="cursor-editor-tabs"></div>
+                <button type="button" id="cursor-save-btn" class="btn btn-sm cursor-toolbar-btn" title="保存 (Ctrl+S)">保存</button>
+                <button type="button" id="cursor-open-desktop-btn" class="btn btn-sm cursor-toolbar-btn" title="在 Cursor 桌面应用中打开">在 Cursor 中打开</button>
+              </div>
+              <div id="cursor-editor-host" class="cursor-editor-host"></div>
+              <footer class="cursor-status-bar">
+                <span id="cursor-status-root" class="cursor-status-item cursor-status-root"></span>
+                <span id="cursor-status-path" class="cursor-status-item cursor-status-path"></span>
+                <span class="cursor-status-spacer"></span>
+                <span id="cursor-status-lang" class="cursor-status-item"></span>
+                <span id="cursor-status-pos" class="cursor-status-item"></span>
+              </footer>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Repos (Git - Sublime Merge style) -->
@@ -451,6 +517,39 @@
       }
     })();
   </script>
+  </div>
+
+  <!-- 添加 Cursor 工作文件夹弹窗 -->
+  <div id="cursor-folder-add-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-cursor-folder-modal></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>添加文件夹</h2>
+        <button class="modal-close" data-close-cursor-folder-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <form id="cursor-folder-add-form" class="project-form">
+          <div class="form-row">
+            <label>文件夹路径 <span class="required">*</span></label>
+            <div class="path-picker" data-path-id="cursor-folder-add-path">
+              <button type="button" class="path-picker-btn" data-path-id="cursor-folder-add-path">
+                <span class="path-picker-placeholder">点击选择文件夹</span>
+                <span class="path-picker-value" id="cursor-folder-add-path-display"></span>
+              </button>
+              <input type="hidden" id="cursor-folder-add-path" value="">
+            </div>
+          </div>
+          <div class="form-row">
+            <label>显示名称</label>
+            <input type="text" id="cursor-folder-add-name" class="input" placeholder="可选，默认使用文件夹名">
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">添加</button>
+            <button type="button" id="cursor-folder-add-cancel" class="btn">取消</button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 
   <!-- 添加 Git 仓库弹窗 -->
@@ -771,16 +870,19 @@
     </div>
   </div>
 
-  <script src="app.js?v=28"></script>
-  <script src="settings.js?v=6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
+  <script src="app.js?v=31"></script>
+  <script src="settings.js?v=8"></script>
   <script src="users.js?v=13"></script>
   <script src="subtabs.js?v=16"></script>
-  <script src="projects.js?v=22"></script>
-  <script src="files.js?v=17"></script>
-  <script src="terminal.js?v=15"></script>
+  <script src="projects.js?v=23"></script>
+  <script src="files.js?v=23"></script>
+  <script src="cursor.js?v=4"></script>
+  <script src="terminal.js?v=16"></script>
   <script src="repos.js?v=23"></script>
   <script src="vault.js?v=9"></script>
-  <script src="notes.js?v=18"></script>
-  <script src="apps.js?v=16"></script>
+  <script src="notes.js?v=19"></script>
+  <script src="dashboard.js?v=1"></script>
+  <script src="apps.js?v=17"></script>
 </body>
 </html>
