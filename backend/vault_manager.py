@@ -122,7 +122,7 @@ def _decrypt_blob(blob: dict, password: str) -> tuple[dict, bytes, bytes]:
     try:
         plaintext = AESGCM(key).decrypt(nonce, ciphertext, None)
     except Exception:
-        raise HTTPException(401, "主密码错误")
+        raise HTTPException(401, "密码库独立密码错误")
     return json.loads(plaintext.decode("utf-8")), key, salt
 
 
@@ -180,7 +180,7 @@ def _create_session(vault: dict, key: bytes, salt: bytes) -> str:
 
 def _validate_master_password(password: str) -> None:
     if len(password) < MIN_PASSWORD_LEN:
-        raise HTTPException(400, f"主密码至少 {MIN_PASSWORD_LEN} 个字符")
+        raise HTTPException(400, f"密码库独立密码至少 {MIN_PASSWORD_LEN} 个字符")
 
 
 def is_initialized() -> bool:
@@ -224,7 +224,7 @@ def setup(master_password: str) -> dict:
 def unlock(master_password: str) -> dict:
     blob = _load_blob()
     if not blob:
-        raise HTTPException(400, "密码库尚未初始化，请先设置主密码")
+        raise HTTPException(400, "密码库尚未初始化，请先设置密码库独立密码")
     vault, key, salt = _decrypt_blob(blob, master_password)
     if "entries" not in vault:
         vault = {"entries": []}
@@ -317,6 +317,17 @@ def delete_entry(token: str, entry_id: str) -> dict:
     return {"deleted": entry_id}
 
 
+def reorder_entries(token: str, entry_ids: list[str]) -> dict:
+    session = _touch_session(token)
+    entries = session["vault"].get("entries", [])
+    by_id = {e["id"]: e for e in entries}
+    if len(entry_ids) != len(entries) or set(entry_ids) != set(by_id.keys()):
+        raise HTTPException(400, "条目顺序无效")
+    session["vault"]["entries"] = [by_id[eid] for eid in entry_ids]
+    _persist_session(token)
+    return {"reordered": True, "count": len(entry_ids)}
+
+
 def change_master_password(token: str, old_password: str, new_password: str) -> dict:
     session = _touch_session(token)
     _validate_master_password(new_password)
@@ -326,7 +337,7 @@ def change_master_password(token: str, old_password: str, new_password: str) -> 
     try:
         _decrypt_blob(blob, old_password)
     except HTTPException:
-        raise HTTPException(401, "当前主密码错误")
+        raise HTTPException(401, "当前密码库独立密码错误")
     salt = os.urandom(SALT_BYTES)
     key = _derive_key(new_password, salt)
     session["key"] = key

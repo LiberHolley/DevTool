@@ -216,11 +216,29 @@ class TerminalPtyClient {
       const v = s.getPropertyValue(name).trim();
       return v || fallback;
     };
+    const bg = pick('--terminal-bg', pick('--surface-base', '#0f1117'));
     return {
-      background: pick('--surface-base', '#0f1117'),
-      foreground: pick('--text-primary', '#e6edf3'),
-      cursor: pick('--accent', '#58a6ff'),
-      selectionBackground: pick('--surface-overlay-strong', '#3a4048'),
+      background: bg,
+      foreground: pick('--terminal-fg', '#f0f6fc'),
+      cursor: pick('--terminal-cursor', pick('--accent', '#58a6ff')),
+      cursorAccent: bg,
+      selectionBackground: pick('--terminal-selection', '#3a4048'),
+      black: pick('--terminal-ansi-black', '#484f58'),
+      red: pick('--terminal-ansi-red', '#ff7b72'),
+      green: pick('--terminal-ansi-green', '#3fb950'),
+      yellow: pick('--terminal-ansi-yellow', '#e3b341'),
+      blue: pick('--terminal-ansi-blue', '#79c0ff'),
+      magenta: pick('--terminal-ansi-magenta', '#d2a8ff'),
+      cyan: pick('--terminal-ansi-cyan', '#56d4dd'),
+      white: pick('--terminal-ansi-white', '#f0f6fc'),
+      brightBlack: pick('--terminal-ansi-bright-black', '#8b949e'),
+      brightRed: pick('--terminal-ansi-bright-red', '#ffa198'),
+      brightGreen: pick('--terminal-ansi-bright-green', '#56d364'),
+      brightYellow: pick('--terminal-ansi-bright-yellow', '#f0cc66'),
+      brightBlue: pick('--terminal-ansi-bright-blue', '#a5d6ff'),
+      brightMagenta: pick('--terminal-ansi-bright-magenta', '#e6c8ff'),
+      brightCyan: pick('--terminal-ansi-bright-cyan', '#7ee8f0'),
+      brightWhite: pick('--terminal-ansi-bright-white', '#ffffff'),
     };
   }
 
@@ -392,6 +410,11 @@ class TerminalPtyClient {
   applyTheme() {
     if (!this.term) return;
     this.term.options.theme = this.getXtermTheme();
+    try {
+      this.term.refresh(0, this.term.rows - 1);
+    } catch {
+      /* panel hidden */
+    }
   }
 }
 

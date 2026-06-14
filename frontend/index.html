@@ -2,12 +2,12 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title data-i18n-doc="app.title">DevTool - 本地开发助手</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=68">
+  <link rel="stylesheet" href="styles.css?v=70">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -202,6 +202,7 @@
     </button>
   </div>
   </div>
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true" hidden></div>
   <div class="sidebar-expand-hit" id="sidebar-expand-hit">
     <button type="button" id="sidebar-expand-btn" class="sidebar-edge-btn" data-i18n-title="sidebar.expand" data-i18n-aria-label="sidebar.expand" title="展开侧边栏" aria-label="展开侧边栏">
       <span aria-hidden="true">›</span>
@@ -566,25 +567,33 @@
     <section id="page-vault" class="page page-vault">
       <div class="vault-page-shell">
         <div id="vault-lock-panel" class="vault-lock-panel">
-          <div class="vault-lock-card">
-            <div class="vault-lock-icon" aria-hidden="true">🔐</div>
-            <h2 id="vault-lock-title">解锁密码库</h2>
-            <p id="vault-lock-desc" class="vault-lock-desc">输入主密码以查看和管理各平台账号密码</p>
-            <form id="vault-unlock-form" class="vault-lock-form">
+          <div class="vault-lock-card user-gate-panel">
+            <div class="user-gate-brand">
+              <span class="user-gate-icon" aria-hidden="true">🔐</span>
+              <h1 id="vault-lock-title">解锁密码库</h1>
+              <p id="vault-lock-desc" class="user-gate-sub">输入密码库独立密码以查看和管理各平台账号密码</p>
+            </div>
+            <form id="vault-unlock-form" class="project-form user-gate-form">
               <div id="vault-setup-fields" class="hidden">
-                <label>设置主密码（至少 6 位）</label>
-                <input type="password" id="vault-master-new" class="input" autocomplete="new-password" placeholder="主密码">
-                <label>确认主密码</label>
-                <input type="password" id="vault-master-confirm" class="input" autocomplete="new-password" placeholder="再次输入主密码">
+                <div class="form-row">
+                  <label for="vault-master-new">设置密码库独立密码（至少 6 位）</label>
+                  <input type="password" id="vault-master-new" class="input" autocomplete="new-password" placeholder="密码库独立密码">
+                </div>
+                <div class="form-row">
+                  <label for="vault-master-confirm">确认密码库独立密码</label>
+                  <input type="password" id="vault-master-confirm" class="input" autocomplete="new-password" placeholder="再次输入密码库独立密码">
+                </div>
               </div>
               <div id="vault-unlock-fields">
-                <label>主密码</label>
-                <input type="password" id="vault-master-input" class="input" autocomplete="current-password" placeholder="输入主密码">
+                <div class="form-row">
+                  <label for="vault-master-input">密码库独立密码</label>
+                  <input type="password" id="vault-master-input" class="input" autocomplete="current-password" placeholder="输入密码库独立密码">
+                </div>
               </div>
               <p id="vault-lock-error" class="vault-lock-error hidden"></p>
               <button type="submit" id="vault-lock-submit" class="btn btn-primary btn-block">解锁</button>
             </form>
-            <p class="vault-lock-hint">密码库数据加密保存在 data/vault.enc，主密码不会以明文写入磁盘</p>
+            <p class="form-hint user-gate-hint vault-lock-hint">密码库数据加密保存在 data/vault.enc，密码库独立密码不会以明文写入磁盘</p>
           </div>
         </div>
 
@@ -595,7 +604,7 @@
               <p class="vault-toolbar-sub">全局账号密码，切换项目后数据不变</p>
             </div>
             <div class="vault-toolbar-actions">
-              <button type="button" id="vault-change-master-btn" class="btn btn-sm">修改主密码</button>
+              <button type="button" id="vault-change-master-btn" class="btn btn-sm">修改密码库独立密码</button>
               <button type="button" id="vault-lock-btn" class="btn btn-sm">锁定</button>
               <button type="button" id="vault-add-btn" class="btn btn-primary btn-sm">+ 新增</button>
             </div>
@@ -607,13 +616,13 @@
             <table class="vault-table">
               <thead>
                 <tr>
+                  <th class="vault-col-index">序号</th>
                   <th class="vault-col-name">密码名字</th>
                   <th class="vault-col-label">标识</th>
                   <th class="vault-col-value">内容</th>
-                  <th class="vault-col-notes">备注</th>
+                  <th class="vault-col-actions" aria-label="操作"></th>
                 </tr>
               </thead>
-              <tbody id="vault-table-body"></tbody>
             </table>
             <div id="vault-empty" class="vault-empty hidden">暂无密码，点击右上角「+ 新增」添加</div>
           </div>
@@ -1102,25 +1111,25 @@
     </div>
   </div>
 
-  <!-- 修改主密码弹窗 -->
+  <!-- 修改密码库独立密码弹窗 -->
   <div id="vault-master-modal" class="modal hidden">
     <div class="modal-backdrop" data-close-vault-master></div>
     <div class="modal-panel">
       <div class="modal-header">
-        <h2>修改主密码</h2>
+        <h2>修改密码库独立密码</h2>
         <button class="modal-close" data-close-vault-master>×</button>
       </div>
       <form id="vault-master-form" class="modal-body project-form">
         <div class="form-row">
-          <label>当前主密码</label>
+          <label>当前密码库独立密码</label>
           <input type="password" id="vault-master-old" class="input" autocomplete="current-password" required>
         </div>
         <div class="form-row">
-          <label>新主密码（至少 6 位）</label>
+          <label>新密码库独立密码（至少 6 位）</label>
           <input type="password" id="vault-master-new2" class="input" autocomplete="new-password" required>
         </div>
         <div class="form-row">
-          <label>确认新主密码</label>
+          <label>确认新密码库独立密码</label>
           <input type="password" id="vault-master-confirm2" class="input" autocomplete="new-password" required>
         </div>
         <p id="vault-master-error" class="vault-lock-error hidden"></p>
@@ -1213,7 +1222,7 @@
   <script src="vendor/xterm/xterm.min.js"></script>
   <script src="vendor/xterm/addon-fit.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-  <script src="app.js?v=42"></script>
+  <script src="app.js?v=44"></script>
   <script src="ui-state.js?v=3"></script>
   <script src="i18n.js?v=4"></script>
   <script src="contextmenu.js?v=2"></script>
@@ -1225,9 +1234,9 @@
   <script src="cursor.js?v=13"></script>
   <script src="chatgpt.js?v=3"></script>
   <script src="knowledge.js?v=5"></script>
-  <script src="terminal.js?v=30"></script>
+  <script src="terminal.js?v=31"></script>
   <script src="repos.js?v=26"></script>
-  <script src="vault.js?v=12"></script>
+  <script src="vault.js?v=16"></script>
   <script src="notes.js?v=21"></script>
   <script src="dashboard.js?v=3"></script>
   <script src="apps.js?v=21"></script>

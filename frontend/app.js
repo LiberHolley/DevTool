@@ -6,6 +6,56 @@ const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
 const SIDEBAR_NAV_ORDER_KEY = 'devtools_sidebar_nav_order';
+const MOBILE_LAYOUT_MQ = window.matchMedia('(max-width: 1180px)');
+
+function isMobileLayout() {
+  return MOBILE_LAYOUT_MQ.matches;
+}
+
+function updateSidebarBackdrop() {
+  const app = document.getElementById('app-layout');
+  const backdrop = document.getElementById('sidebar-backdrop');
+  if (!app || !backdrop) return;
+  const open = isMobileLayout() && !app.classList.contains('sidebar-collapsed');
+  backdrop.hidden = !open;
+  backdrop.setAttribute('aria-hidden', open ? 'false' : 'true');
+}
+
+function initMobileLayout() {
+  const backdrop = document.getElementById('sidebar-backdrop');
+  backdrop?.addEventListener('click', () => setSidebarCollapsed(true));
+
+  const onLayoutChange = () => {
+    document.body.classList.toggle('layout-compact', isMobileLayout());
+    const app = document.getElementById('app-layout');
+    if (!app) return;
+    if (isMobileLayout()) {
+      setSidebarCollapsed(true);
+    } else {
+      let collapsed = false;
+      if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+        const v = uiGetGlobal('sidebar_collapsed');
+        if (v === true || v === '1') collapsed = true;
+        else if (v === false || v === '0') collapsed = false;
+        else collapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+      } else {
+        collapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+      }
+      app.classList.toggle('sidebar-collapsed', collapsed);
+      updateSidebarBackdrop();
+    }
+    if (typeof window.fitAllTerminals === 'function') window.fitAllTerminals();
+  };
+
+  if (typeof MOBILE_LAYOUT_MQ.addEventListener === 'function') {
+    MOBILE_LAYOUT_MQ.addEventListener('change', onLayoutChange);
+  } else if (typeof MOBILE_LAYOUT_MQ.addListener === 'function') {
+    MOBILE_LAYOUT_MQ.addListener(onLayoutChange);
+  }
+
+  document.body.classList.toggle('layout-compact', isMobileLayout());
+  updateSidebarBackdrop();
+}
 const DEFAULT_NAV_ORDER = ['notes', 'files', 'repos', 'code', 'chatgpt', 'apps', 'terminal'];
 const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
 
@@ -124,6 +174,8 @@ function switchPage(name, options = {}) {
   if (logoBtn) logoBtn.classList.toggle('active', name === 'dashboard');
 
   if (persist) saveActivePage(name);
+
+  if (isMobileLayout()) setSidebarCollapsed(true);
 
   if (name === 'dashboard') {
     if (typeof startSystemStatsPolling === 'function') startSystemStatsPolling();
@@ -302,13 +354,16 @@ function setSidebarCollapsed(collapsed) {
     uiSetGlobal('sidebar_collapsed', collapsed);
   }
   localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
+  updateSidebarBackdrop();
 }
 
 function applySidebarFromUiState() {
   const app = document.getElementById('app-layout');
   if (!app) return;
   let collapsed = false;
-  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+  if (isMobileLayout()) {
+    collapsed = true;
+  } else if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     const v = uiGetGlobal('sidebar_collapsed');
     if (v === true || v === '1') collapsed = true;
     else if (v === false || v === '0') collapsed = false;
@@ -318,10 +373,12 @@ function applySidebarFromUiState() {
   }
   app.classList.toggle('sidebar-collapsed', collapsed);
   applyNavOrder();
+  updateSidebarBackdrop();
 }
 
 function initSidebarToggle() {
   applySidebarFromUiState();
+  initMobileLayout();
   document.getElementById('sidebar-collapse-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     setSidebarCollapsed(true);

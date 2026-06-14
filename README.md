@@ -35,6 +35,9 @@ pip install -r requirements.txt
 
 # 启动后端（同时提供 API 与前端静态资源）
 python backend/main.py
+
+# 允许局域网访问（监听 0.0.0.0）
+python backend/main.py -l
 ```
 
 启动成功后终端会显示：
@@ -42,6 +45,8 @@ python backend/main.py
 ```text
 DevTool: http://127.0.0.1:55555
 ```
+
+使用 `-l` 时还会显示本机局域网地址，例如 `http://192.168.x.x:55555`。同网段设备用该地址访问；若无法连接，请在 Windows 防火墙中放行 TCP **55555**。
 
 在浏览器打开上述地址。若端口被占用，程序会尝试结束本机上旧的 DevTool 进程后重新绑定。
 
@@ -232,7 +237,7 @@ DevTool/
 ## 安全提示
 
 - 命令与终端具有 **与启动 Python 的用户相同的系统权限**，请仅在可信环境使用。
-- 默认绑定 `127.0.0.1`，避免未经配置暴露到公网。
+- 默认绑定 `127.0.0.1`；需局域网访问时使用 `python backend/main.py -l`（绑定 `0.0.0.0`）。
 - 定期备份 `data/users/`；密码库丢失主密码将无法解密 `vault.enc`。
 
 ## 更新记录

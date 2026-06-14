@@ -1,10 +1,12 @@
-// --- 全局密码库（加密存储，主密码解锁） ---
+// --- 全局密码库（加密存储，密码库独立密码解锁） ---
 
 let vaultToken = null;
 let vaultEntries = [];
 let vaultInitialized = false;
 let vaultPageBound = false;
 const vaultSaveTimers = new Map();
+let vaultDragGroup = null;
+let vaultFieldMenuEl = null;
 
 /** 添加字段时的预设标识 */
 const VAULT_FIELD_PRESETS = [
@@ -17,6 +19,10 @@ const VAULT_FIELD_PRESETS = [
   'API Key',
   '备注',
 ];
+
+function getVaultTable() {
+  return document.querySelector('#page-vault .vault-table');
+}
 
 function vaultApi(path, options = {}) {
   const headers = { ...(options.headers || {}) };
@@ -73,10 +79,9 @@ function resetVaultUnlockForm() {
 }
 
 function clearVaultTableDom() {
-  const tbody = document.getElementById('vault-table-body');
+  const table = getVaultTable();
   const empty = document.getElementById('vault-empty');
-  const table = tbody?.closest('table');
-  if (tbody) tbody.innerHTML = '';
+  if (table) table.querySelectorAll('.vault-entry-group').forEach((el) => el.remove());
   if (empty) empty.classList.add('hidden');
   if (table) table.classList.add('hidden');
 }
@@ -92,6 +97,7 @@ async function clearVaultSession(lockServer = true) {
   vaultToken = null;
   vaultEntries = [];
   vaultSaveTimers.clear();
+  closeVaultFieldMenu();
   clearVaultTableDom();
   document.getElementById('vault-master-modal')?.classList.add('hidden');
 }
@@ -129,8 +135,8 @@ function showVaultLockPanel(mode = 'unlock') {
 
   document.getElementById('vault-lock-title').textContent = isSetup ? '初始化密码库' : '解锁密码库';
   document.getElementById('vault-lock-desc').textContent = isSetup
-    ? '首次使用请设置主密码，用于加密本地密码库'
-    : '输入主密码以查看和管理各平台账号密码';
+    ? '首次使用请设置密码库独立密码，用于加密本地密码库'
+    : '输入密码库独立密码以查看和管理各平台账号密码';
   document.getElementById('vault-lock-submit').textContent = isSetup ? '创建并解锁' : '解锁';
   document.getElementById('vault-lock-error').classList.add('hidden');
 }
@@ -152,11 +158,13 @@ function setVaultLockError(msg) {
 }
 
 function collectEntryPayload(entryId) {
+  const entry = vaultEntries.find((e) => e.id === entryId);
   const nameEl = document.querySelector(`.vault-name-input[data-entry-id="${entryId}"]`);
-  const notesEl = document.querySelector(`.vault-notes-input[data-entry-id="${entryId}"]`);
-  const fieldRows = document.querySelectorAll(`tr[data-entry-id="${entryId}"][data-field-id]`);
+  const fieldRows = document.querySelectorAll(
+    `tbody[data-entry-id="${entryId}"] tr.vault-field-row[data-field-id]`
+  );
   const fields = [];
-  fieldRows.forEach(row => {
+  fieldRows.forEach((row) => {
     const label = row.querySelector('[data-field="label"]')?.value ?? '';
     const value = row.querySelector('[data-field="value"]')?.value ?? '';
     fields.push({
@@ -167,7 +175,7 @@ function collectEntryPayload(entryId) {
   });
   return {
     name: (nameEl?.value || '').trim() || '未命名',
-    notes: notesEl?.value || '',
+    notes: entry?.notes || '',
     fields,
   };
 }
@@ -187,7 +195,7 @@ async function saveVaultEntry(entryId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const idx = vaultEntries.findIndex(e => e.id === entryId);
+    const idx = vaultEntries.findIndex((e) => e.id === entryId);
     if (idx >= 0) vaultEntries[idx] = updated;
     if (vaultToken) {
       updateVaultSidebarStatusUnlocked(vaultEntries.length);
@@ -218,11 +226,11 @@ async function addVaultEntry() {
 }
 
 async function addVaultFieldRow(entryId, label = '新字段') {
-  const entry = vaultEntries.find(e => e.id === entryId);
+  const entry = vaultEntries.find((e) => e.id === entryId);
   if (!entry) return;
 
   const trimmedLabel = (label || '').trim() || '新字段';
-  if (entry.fields?.some(f => (f.label || '').trim() === trimmedLabel)) {
+  if (entry.fields?.some((f) => (f.label || '').trim() === trimmedLabel)) {
     alert(`已有「${trimmedLabel}」字段`);
     return;
   }
@@ -246,9 +254,9 @@ async function addVaultFieldRow(entryId, label = '新字段') {
 }
 
 async function removeVaultFieldRow(entryId, fieldId) {
-  const entry = vaultEntries.find(e => e.id === entryId);
+  const entry = vaultEntries.find((e) => e.id === entryId);
   if (!entry || !entry.fields || entry.fields.length <= 1) return;
-  const fields = entry.fields.filter(f => f.id !== fieldId);
+  const fields = entry.fields.filter((f) => f.id !== fieldId);
   try {
     await vaultApi(`/vault/entries/${entryId}`, {
       method: 'PUT',
@@ -266,7 +274,7 @@ async function removeVaultFieldRow(entryId, fieldId) {
 }
 
 async function deleteVaultEntry(entryId) {
-  const entry = vaultEntries.find(e => e.id === entryId);
+  const entry = vaultEntries.find((e) => e.id === entryId);
   if (!entry) return;
   const label = entry.name || '未命名';
   if (!confirm(`确定删除「${label}」？`)) return;
@@ -276,6 +284,73 @@ async function deleteVaultEntry(entryId) {
   } catch (err) {
     alert(err.message);
   }
+}
+
+async function persistVaultOrder(table) {
+  const ids = [...table.querySelectorAll('.vault-entry-group')].map((g) => g.dataset.entryId);
+  const byId = Object.fromEntries(vaultEntries.map((e) => [e.id, e]));
+  vaultEntries = ids.map((id) => byId[id]).filter(Boolean);
+  try {
+    await vaultApi('/vault/entries/reorder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entry_ids: ids }),
+    });
+    updateVaultIndexNumbers();
+  } catch (err) {
+    alert(err.message || '保存排序失败');
+    await loadVaultEntries();
+  }
+}
+
+function updateVaultIndexNumbers() {
+  document.querySelectorAll('.vault-entry-group').forEach((group, i) => {
+    const numEl = group.querySelector('.vault-index-num');
+    if (numEl) numEl.textContent = String(i + 1);
+  });
+}
+
+function closeVaultFieldMenu() {
+  if (vaultFieldMenuEl) {
+    vaultFieldMenuEl.remove();
+    vaultFieldMenuEl = null;
+  }
+}
+
+function openVaultFieldMenu(entryId, anchor) {
+  closeVaultFieldMenu();
+  const menu = document.createElement('div');
+  menu.className = 'vault-field-menu';
+  VAULT_FIELD_PRESETS.forEach((preset) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'vault-field-menu-item';
+    item.textContent = preset;
+    item.addEventListener('click', () => {
+      closeVaultFieldMenu();
+      addVaultFieldRow(entryId, preset);
+    });
+    menu.appendChild(item);
+  });
+  const custom = document.createElement('button');
+  custom.type = 'button';
+  custom.className = 'vault-field-menu-item';
+  custom.textContent = '自定义…';
+  custom.addEventListener('click', () => {
+    closeVaultFieldMenu();
+    const value = prompt('自定义字段名称', '新字段');
+    if (value !== null) addVaultFieldRow(entryId, value.trim() || '新字段');
+  });
+  menu.appendChild(custom);
+  menu.addEventListener('click', (e) => e.stopPropagation());
+  document.body.appendChild(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, rect.left)}px`;
+  menu.style.top = `${rect.bottom + 4}px`;
+  vaultFieldMenuEl = menu;
+  setTimeout(() => {
+    document.addEventListener('click', closeVaultFieldMenu, { once: true });
+  }, 0);
 }
 
 async function copyVaultText(text, btn) {
@@ -321,8 +396,8 @@ function setVaultValueRevealed(input, revealed) {
   if (hideIcon) hideIcon.classList.toggle('hidden', !revealed);
 }
 
-function bindVaultValueMasks(tbody) {
-  tbody.querySelectorAll('.vault-value-input').forEach((input) => {
+function bindVaultValueMasks(root) {
+  root.querySelectorAll('.vault-value-input').forEach((input) => {
     setVaultValueRevealed(input, false);
     input.addEventListener('input', () => {
       updateVaultValueMaskDisplay(input);
@@ -338,13 +413,66 @@ function bindVaultValueMasks(tbody) {
     });
   });
 
-  tbody.querySelectorAll('.vault-reveal-btn').forEach((btn) => {
+  root.querySelectorAll('.vault-reveal-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const input = btn.closest('.vault-value-wrap')?.querySelector('.vault-value-input');
       if (!input) return;
       const revealed = input.classList.contains('vault-value-masked');
       setVaultValueRevealed(input, revealed);
       if (revealed) input.focus();
+    });
+  });
+}
+
+function bindVaultEntryDrag(table) {
+  table.querySelectorAll('.vault-entry-group').forEach((group) => {
+    group.addEventListener('dragover', (e) => {
+      if (!vaultDragGroup) return;
+      e.preventDefault();
+      if (vaultDragGroup === group) return;
+      e.dataTransfer.dropEffect = 'move';
+      group.classList.add('vault-entry-drop-target');
+    });
+
+    group.addEventListener('dragleave', () => {
+      group.classList.remove('vault-entry-drop-target');
+    });
+
+    group.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      group.classList.remove('vault-entry-drop-target');
+      if (!vaultDragGroup || vaultDragGroup === group) return;
+
+      const groups = [...table.querySelectorAll('.vault-entry-group')];
+      const fromIdx = groups.indexOf(vaultDragGroup);
+      const toIdx = groups.indexOf(group);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+
+      if (fromIdx < toIdx) {
+        group.parentNode.insertBefore(vaultDragGroup, group.nextSibling);
+      } else {
+        group.parentNode.insertBefore(vaultDragGroup, group);
+      }
+      await persistVaultOrder(table);
+    });
+  });
+
+  table.querySelectorAll('.vault-drag-handle').forEach((handle) => {
+    handle.addEventListener('dragstart', (e) => {
+      const group = handle.closest('.vault-entry-group');
+      if (!group) return;
+      vaultDragGroup = group;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', group.dataset.entryId || '');
+      group.classList.add('vault-entry-dragging');
+    });
+
+    handle.addEventListener('dragend', () => {
+      if (vaultDragGroup) vaultDragGroup.classList.remove('vault-entry-dragging');
+      vaultDragGroup = null;
+      table.querySelectorAll('.vault-entry-group').forEach((g) => {
+        g.classList.remove('vault-entry-drop-target');
+      });
     });
   });
 }
@@ -361,11 +489,11 @@ function bindVaultPageEvents() {
         const pwd = document.getElementById('vault-master-new').value;
         const confirm = document.getElementById('vault-master-confirm').value;
         if (pwd.length < 6) {
-          setVaultLockError('主密码至少 6 个字符');
+          setVaultLockError('密码库独立密码至少 6 个字符');
           return;
         }
         if (pwd !== confirm) {
-          setVaultLockError('两次输入的主密码不一致');
+          setVaultLockError('两次输入的密码库独立密码不一致');
           return;
         }
         const res = await api('/vault/setup', {
@@ -378,7 +506,7 @@ function bindVaultPageEvents() {
       } else {
         const pwd = document.getElementById('vault-master-input').value;
         if (!pwd) {
-          setVaultLockError('请输入主密码');
+          setVaultLockError('请输入密码库独立密码');
           return;
         }
         const res = await api('/vault/unlock', {
@@ -407,7 +535,7 @@ function bindVaultPageEvents() {
     document.getElementById('vault-master-form').reset();
   });
 
-  document.querySelectorAll('[data-close-vault-master]').forEach(el => {
+  document.querySelectorAll('[data-close-vault-master]').forEach((el) => {
     el.addEventListener('click', () => document.getElementById('vault-master-modal').classList.add('hidden'));
   });
 
@@ -418,12 +546,12 @@ function bindVaultPageEvents() {
     const confirm = document.getElementById('vault-master-confirm2').value;
     const errEl = document.getElementById('vault-master-error');
     if (newPwd.length < 6) {
-      errEl.textContent = '新主密码至少 6 个字符';
+      errEl.textContent = '新密码库独立密码至少 6 个字符';
       errEl.classList.remove('hidden');
       return;
     }
     if (newPwd !== confirm) {
-      errEl.textContent = '两次输入的新主密码不一致';
+      errEl.textContent = '两次输入的新密码库独立密码不一致';
       errEl.classList.remove('hidden');
       return;
     }
@@ -434,7 +562,7 @@ function bindVaultPageEvents() {
         body: JSON.stringify({ old_password: oldPwd, new_password: newPwd }),
       });
       document.getElementById('vault-master-modal').classList.add('hidden');
-      alert('主密码已修改');
+      alert('密码库独立密码已修改');
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove('hidden');
@@ -485,12 +613,13 @@ async function loadVaultEntries() {
 }
 
 function renderVaultTable() {
-  const tbody = document.getElementById('vault-table-body');
+  const table = getVaultTable();
   const empty = document.getElementById('vault-empty');
-  const table = tbody.closest('table');
+  if (!table) return;
+
+  table.querySelectorAll('.vault-entry-group').forEach((el) => el.remove());
 
   if (!vaultEntries.length) {
-    tbody.innerHTML = '';
     empty.classList.remove('hidden');
     table.classList.add('hidden');
     return;
@@ -499,82 +628,91 @@ function renderVaultTable() {
   empty.classList.add('hidden');
   table.classList.remove('hidden');
 
-  const rows = [];
-  vaultEntries.forEach(entry => {
+  vaultEntries.forEach((entry, entryIndex) => {
     const fields = entry.fields || [];
-    const rowspan = fields.length + 1;
+    const rowspan = fields.length || 1;
     const entryName = escapeAttr(entry.name || '未命名');
-    const entryNotes = escapeHtml(entry.notes || '');
+    const indexNum = entryIndex + 1;
+    const tbody = document.createElement('tbody');
+    tbody.className = 'vault-entry-group';
+    tbody.dataset.entryId = entry.id;
 
     fields.forEach((field, index) => {
       const fieldId = field.id;
       const label = escapeAttr(field.label || '');
       const value = escapeAttr(field.value || '');
-      let row = `<tr class="vault-field-row" data-entry-id="${entry.id}" data-field-id="${fieldId}">`;
+      const tr = document.createElement('tr');
+      tr.className = 'vault-field-row';
+      tr.dataset.fieldId = fieldId;
 
       if (index === 0) {
-        row += `
-          <td class="vault-col-name" rowspan="${rowspan}">
-            <input type="text" class="vault-cell-input vault-name-input" data-entry-id="${entry.id}"
-              value="${entryName}" placeholder="密码名字">
-            <button type="button" class="vault-entry-del btn btn-sm btn-danger" data-entry-id="${entry.id}">删除</button>
-          </td>`;
+        const indexTd = document.createElement('td');
+        indexTd.className = 'vault-col-index';
+        indexTd.rowSpan = rowspan;
+        indexTd.innerHTML = `
+          <div class="vault-index-cell">
+            <span class="vault-drag-handle" draggable="true" title="拖动排序" aria-label="拖动排序">⋮⋮</span>
+            <span class="vault-index-num">${indexNum}</span>
+          </div>`;
+        tr.appendChild(indexTd);
+
+        const nameTd = document.createElement('td');
+        nameTd.className = 'vault-col-name';
+        nameTd.rowSpan = rowspan;
+        nameTd.innerHTML = `
+          <input type="text" class="vault-cell-input vault-name-input" data-entry-id="${entry.id}"
+            value="${entryName}" placeholder="密码名字">`;
+        tr.appendChild(nameTd);
       }
 
-      row += `
-        <td class="vault-col-label">
-          <input type="text" class="vault-cell-input" data-field="label" value="${label}" placeholder="标识">
-        </td>
-        <td class="vault-col-value">
-          <div class="vault-value-wrap">
-            <div class="vault-value-field">
-              <input type="text" class="vault-cell-input vault-value-input vault-value-masked" data-field="value" value="${value}" placeholder="内容" autocomplete="off">
-              <span class="vault-value-mask" aria-hidden="true">******</span>
-            </div>
-            <button type="button" class="vault-reveal-btn btn-icon" title="显示内容" aria-label="显示内容" aria-pressed="false">
-              <svg class="vault-eye-icon vault-eye-show" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" stroke="currentColor" stroke-width="1.2"/>
-                <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2"/>
-              </svg>
-              <svg class="vault-eye-icon vault-eye-hide hidden" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M2 2l12 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                <path d="M6.5 6.7A2.5 2.5 0 0 0 8 11.5a2.5 2.5 0 0 0 1.6-.6M4 4.2C2.2 5.4 1 8 1 8s2.5 4 7 4a7.1 7.1 0 0 0 3.1-.7M11 11.8c1.8-1.2 3-3.8 3-3.8s-2.5-4-7-4c-.8 0-1.6.1-2.3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-              </svg>
-            </button>
-            <button type="button" class="vault-copy-btn btn btn-sm" title="复制内容" data-copy="${value}">复制</button>
-            ${fields.length > 1 ? `<button type="button" class="vault-field-del btn-icon danger" title="删除此行" data-entry-id="${entry.id}" data-field-id="${fieldId}">×</button>` : ''}
+      const labelTd = document.createElement('td');
+      labelTd.className = 'vault-col-label';
+      labelTd.innerHTML = `
+        <input type="text" class="vault-cell-input" data-field="label" value="${label}" placeholder="标识">`;
+      tr.appendChild(labelTd);
+
+      const valueTd = document.createElement('td');
+      valueTd.className = 'vault-col-value';
+      valueTd.innerHTML = `
+        <div class="vault-value-wrap">
+          <div class="vault-value-field">
+            <input type="text" class="vault-cell-input vault-value-input vault-value-masked" data-field="value" value="${value}" placeholder="内容" autocomplete="off">
+            <span class="vault-value-mask" aria-hidden="true">******</span>
           </div>
-        </td>`;
+          <button type="button" class="vault-reveal-btn btn-icon" title="显示内容" aria-label="显示内容" aria-pressed="false">
+            <svg class="vault-eye-icon vault-eye-show" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" stroke="currentColor" stroke-width="1.2"/>
+              <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2"/>
+            </svg>
+            <svg class="vault-eye-icon vault-eye-hide hidden" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2 2l12 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              <path d="M6.5 6.7A2.5 2.5 0 0 0 8 11.5a2.5 2.5 0 0 0 1.6-.6M4 4.2C2.2 5.4 1 8 1 8s2.5 4 7 4a7.1 7.1 0 0 0 3.1-.7M11 11.8c1.8-1.2 3-3.8 3-3.8s-2.5-4-7-4c-.8 0-1.6.1-2.3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button type="button" class="vault-copy-btn btn btn-sm" title="复制内容" data-copy="${value}">复制</button>
+          ${fields.length > 1 ? `<button type="button" class="vault-field-del btn-icon danger" title="删除此行" data-entry-id="${entry.id}" data-field-id="${fieldId}">×</button>` : ''}
+        </div>`;
+      tr.appendChild(valueTd);
 
       if (index === 0) {
-        row += `
-          <td class="vault-col-notes" rowspan="${rowspan}">
-            <textarea class="vault-cell-input vault-notes-input" data-entry-id="${entry.id}"
-              placeholder="备注">${entryNotes}</textarea>
-          </td>`;
+        const actionsTd = document.createElement('td');
+        actionsTd.className = 'vault-col-actions';
+        actionsTd.rowSpan = rowspan;
+        actionsTd.innerHTML = `
+          <div class="vault-entry-actions">
+            <button type="button" class="vault-add-field-btn btn btn-sm" data-entry-id="${entry.id}">添加字段</button>
+            <button type="button" class="vault-entry-del btn-icon danger" data-entry-id="${entry.id}" title="删除" aria-label="删除">×</button>
+          </div>`;
+        tr.appendChild(actionsTd);
       }
 
-      row += '</tr>';
-      rows.push(row);
+      tbody.appendChild(tr);
     });
 
-    rows.push(`
-      <tr class="vault-add-field-row" data-entry-id="${entry.id}">
-        <td class="vault-col-label">
-          <select class="vault-add-field-select input" data-entry-id="${entry.id}" aria-label="添加字段">
-            <option value="">+ 添加字段…</option>
-            ${VAULT_FIELD_PRESETS.map(p => `<option value="${escapeAttr(p)}">${escapeHtml(p)}</option>`).join('')}
-            <option value="__custom__">自定义…</option>
-          </select>
-        </td>
-        <td class="vault-col-value"></td>
-      </tr>
-    `);
+    table.appendChild(tbody);
   });
 
-  tbody.innerHTML = rows.join('');
-
-  tbody.querySelectorAll('.vault-name-input, .vault-notes-input, [data-field="label"], [data-field="value"]').forEach(el => {
+  table.querySelectorAll('.vault-name-input, [data-field="label"], [data-field="value"]').forEach((el) => {
     const entryId = el.dataset.entryId || el.closest('[data-entry-id]')?.dataset.entryId;
     el.addEventListener('input', () => {
       if (entryId) scheduleVaultEntrySave(entryId);
@@ -584,7 +722,7 @@ function renderVaultTable() {
     });
   });
 
-  tbody.querySelectorAll('.vault-copy-btn').forEach(btn => {
+  table.querySelectorAll('.vault-copy-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const row = btn.closest('tr');
       const valueEl = row?.querySelector('[data-field="value"]');
@@ -592,31 +730,24 @@ function renderVaultTable() {
     });
   });
 
-  bindVaultValueMasks(tbody);
+  bindVaultValueMasks(table);
 
-  tbody.querySelectorAll('.vault-add-field-select').forEach(sel => {
-    sel.addEventListener('change', () => {
-      const value = sel.value;
-      if (!value) return;
-      const entryId = sel.dataset.entryId;
-      sel.value = '';
-      if (value === '__custom__') {
-        const custom = prompt('自定义字段名称', '新字段');
-        if (custom === null) return;
-        addVaultFieldRow(entryId, custom.trim() || '新字段');
-      } else {
-        addVaultFieldRow(entryId, value);
-      }
+  table.querySelectorAll('.vault-add-field-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openVaultFieldMenu(btn.dataset.entryId, btn);
     });
   });
 
-  tbody.querySelectorAll('.vault-field-del').forEach(btn => {
+  table.querySelectorAll('.vault-field-del').forEach((btn) => {
     btn.addEventListener('click', () => removeVaultFieldRow(btn.dataset.entryId, btn.dataset.fieldId));
   });
 
-  tbody.querySelectorAll('.vault-entry-del').forEach(btn => {
+  table.querySelectorAll('.vault-entry-del').forEach((btn) => {
     btn.addEventListener('click', () => deleteVaultEntry(btn.dataset.entryId));
   });
+
+  bindVaultEntryDrag(table);
 }
 
 async function lockVault() {
@@ -645,7 +776,7 @@ if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
     const row = e.target.closest('tr.vault-field-row');
     if (!row || !row.closest('#page-vault')) return null;
-    const entryId = row.dataset.entryId;
+    const entryId = row.closest('.vault-entry-group')?.dataset.entryId || row.dataset.entryId;
     const valueEl = row.querySelector('[data-field="value"]');
     const value = valueEl?.value || '';
     return {

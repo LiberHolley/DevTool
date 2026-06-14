@@ -315,6 +315,10 @@ class VaultChangeMaster(BaseModel):
     new_password: str
 
 
+class VaultReorderEntries(BaseModel):
+    entry_ids: list[str] = Field(min_length=1)
+
+
 class UserCreate(BaseModel):
     name: str
     password: str
@@ -1344,6 +1348,11 @@ def vault_delete_entry(entry_id: str, token: str = Header(alias="X-Vault-Token")
     return vault_manager.delete_entry(token, entry_id)
 
 
+@app.post("/api/vault/entries/reorder")
+def vault_reorder_entries(body: VaultReorderEntries, token: str = Header(alias="X-Vault-Token")):
+    return vault_manager.reorder_entries(token, body.entry_ids)
+
+
 @app.post("/api/vault/change-master")
 def vault_change_master(body: VaultChangeMaster, token: str = Header(alias="X-Vault-Token")):
     return vault_manager.change_master_password(token, body.old_password, body.new_password)
@@ -1355,8 +1364,19 @@ if FRONTEND_DIR.exists():
 
 
 if __name__ == "__main__":
+    import argparse
+    import socket
     import sys
     import uvicorn
+
+    parser = argparse.ArgumentParser(description="DevTool 本地开发助手")
+    parser.add_argument(
+        "-l", "--lan",
+        action="store_true",
+        help="监听局域网（绑定 0.0.0.0），允许同网段设备访问",
+    )
+    args = parser.parse_args()
+    bind_host = "0.0.0.0" if args.lan else "127.0.0.1"
 
     stopped: list[int] = []
     for p in dict.fromkeys([PORT, *LEGACY_PORTS]):
@@ -1373,4 +1393,16 @@ if __name__ == "__main__":
         print(f"已停止旧 DevTool 进程: PID {', '.join(map(str, unique))}")
 
     print(f"DevTool: http://127.0.0.1:{PORT}")
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="info")
+    if args.lan:
+        lan_ip: Optional[str] = None
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.connect(("8.8.8.8", 80))
+                lan_ip = probe.getsockname()[0]
+        except OSError:
+            pass
+        if lan_ip:
+            print(f"局域网: http://{lan_ip}:{PORT}")
+        print("已启用局域网访问（监听 0.0.0.0）")
+
+    uvicorn.run(app, host=bind_host, port=PORT, log_level="info")
