@@ -3,18 +3,108 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>DevTool - 本地开发助手</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=31">
 </head>
 <body>
+  <!-- 未登录门控 -->
+  <div id="user-gate" class="user-gate hidden">
+    <div class="user-gate-panel">
+      <div class="user-gate-brand">
+        <span class="user-gate-icon">⚡</span>
+        <h1>DevTool</h1>
+        <p class="user-gate-sub">本地看板 · 快速定位文件与项目</p>
+      </div>
+
+      <div class="user-gate-tabs" role="tablist">
+        <button type="button" class="user-gate-tab active" data-gate-tab="login">登录</button>
+        <button type="button" class="user-gate-tab" data-gate-tab="create">创建账号</button>
+        <button type="button" class="user-gate-tab" data-gate-tab="import">导入配置</button>
+      </div>
+
+      <div id="user-gate-login" class="user-gate-section">
+        <form id="user-gate-login-form" class="project-form user-gate-form">
+          <div class="form-row">
+            <label>选择账号</label>
+            <select id="user-gate-login-select" class="input" required></select>
+          </div>
+          <div class="form-row">
+            <label>密码</label>
+            <input type="password" id="user-gate-login-password" class="input" autocomplete="current-password" placeholder="未设置密码的账号可留空">
+          </div>
+          <p id="user-gate-login-error" class="vault-lock-error hidden"></p>
+          <button type="submit" class="btn btn-primary btn-block">登录</button>
+        </form>
+        <p id="user-gate-login-empty" class="form-hint hidden">暂无本地账号，请先创建或导入配置。</p>
+      </div>
+
+      <div id="user-gate-create" class="user-gate-section hidden">
+        <form id="user-gate-create-form" class="project-form user-gate-form">
+          <div class="form-row">
+            <label>昵称</label>
+            <input type="text" id="user-gate-create-name" class="input" maxlength="40" placeholder="显示名称" required>
+          </div>
+          <div class="form-row">
+            <label>密码（至少 6 位）</label>
+            <input type="password" id="user-gate-create-password" class="input" autocomplete="new-password" required>
+          </div>
+          <div class="form-row">
+            <label>确认密码</label>
+            <input type="password" id="user-gate-create-confirm" class="input" autocomplete="new-password" required>
+          </div>
+          <p id="user-gate-create-error" class="vault-lock-error hidden"></p>
+          <button type="submit" class="btn btn-primary btn-block">创建并进入</button>
+        </form>
+      </div>
+
+      <div id="user-gate-import" class="user-gate-section hidden">
+        <form id="user-gate-import-form" class="project-form user-gate-form">
+          <div class="form-row form-row-stacked-input">
+            <label>配置文件</label>
+            <div class="form-row-inputs">
+              <input type="file" id="user-gate-import-file" class="input" accept=".json,application/json">
+              <textarea id="user-gate-import-text" class="input user-gate-import-text" rows="5" placeholder="或粘贴导出的 JSON 配置…"></textarea>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>配置密码</label>
+            <input type="password" id="user-gate-import-password" class="input" autocomplete="current-password" required>
+          </div>
+          <div class="form-row form-row-check">
+            <label class="checkbox-label">
+              <input type="checkbox" id="user-gate-import-replace">
+              覆盖本地同 ID 账号（若存在）
+            </label>
+          </div>
+          <p class="form-hint user-gate-hint">配置包含项目、笔记、软件列表及加密密码库（vault.enc）</p>
+          <p id="user-gate-import-error" class="vault-lock-error hidden"></p>
+          <button type="submit" class="btn btn-primary btn-block">导入并进入</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <div class="app">
   <aside class="sidebar">
     <div class="logo">
       <span class="logo-icon">⚡</span>
       <span class="logo-text">DevTool</span>
     </div>
+
+    <!-- 当前项目（全局唯一上下文） -->
+    <div class="project-bar">
+      <div id="project-current" class="project-current" title="">
+        <span id="project-color-dot" class="project-color-dot"></span>
+        <span id="project-current-name" class="project-current-name">未选择项目</span>
+      </div>
+      <div class="project-bar-actions">
+        <button id="project-new-btn" class="btn btn-accent btn-block">+ 新建项目</button>
+      </div>
+    </div>
+
     <nav class="nav">
-      <button class="nav-item active" data-page="dashboard">
+      <button class="nav-item" data-page="dashboard">
         <span class="nav-icon">◉</span> 概览
       </button>
       <button class="nav-item" data-page="terminal">
@@ -23,19 +113,47 @@
       <button class="nav-item" data-page="files">
         <span class="nav-icon">▤</span> 文件浏览
       </button>
+      <button class="nav-item" data-page="repos">
+        <span class="nav-icon">⑂</span> 代码仓库
+      </button>
+      <button class="nav-item" data-page="apps">
+        <span class="nav-icon">▶</span> 启动软件
+      </button>
       <button class="nav-item" data-page="notes">
         <span class="nav-icon">✎</span> 笔记
       </button>
     </nav>
+
+    <!-- 全局（用户级，非项目） -->
+    <div class="global-bar">
+      <div class="global-bar-label">全局</div>
+      <button type="button" class="nav-item nav-item-stacked" data-page="vault" id="vault-sidebar-btn">
+        <span class="nav-icon" aria-hidden="true">◈</span>
+        <span class="nav-item-body">
+          <span class="nav-item-label">密码库</span>
+          <span id="vault-sidebar-status" class="nav-item-meta">检测中…</span>
+        </span>
+      </button>
+    </div>
+
     <div class="sidebar-footer">
-      <span id="status-dot" class="status-dot"></span>
-      <span id="status-text">连接中...</span>
+      <span id="sidebar-user-name" class="sidebar-user-name" title="当前账号">—</span>
+      <span class="sidebar-footer-status">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="status-text">连接中...</span>
+      </span>
+      <button type="button" id="user-settings-btn" class="sidebar-settings-btn" title="账号设置" aria-label="账号设置">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/>
+          <path d="M13.2 9.1l1-.7a.6.6 0 0 0 .2-.8l-.9-1.6a.6.6 0 0 0-.8-.2l-1 .7a5.5 5.5 0 0 0-1.2-.7l-.2-1.1a.6.6 0 0 0-.6-.5H7.3a.6.6 0 0 0-.6.5l-.2 1.1c-.4.2-.8.4-1.2.7l-1-.7a.6.6 0 0 0-.8.2l-.9 1.6a.6.6 0 0 0 .2.8l1 .7a5.4 5.4 0 0 0 0 1.4l-1 .7a.6.6 0 0 0-.2.8l.9 1.6a.6.6 0 0 0 .8.2l1-.7c.4.3.8.5 1.2.7l.2 1.1a.6.6 0 0 0 .6.5h1.8a.6.6 0 0 0 .6-.5l.2-1.1c.4-.2.8-.4 1.2-.7l1 .7a.6.6 0 0 0 .8-.2l.9-1.6a.6.6 0 0 0-.2-.8l-1-.7a5.4 5.4 0 0 0 0-1.4z" fill-rule="evenodd"/>
+        </svg>
+      </button>
     </div>
   </aside>
 
   <main class="main">
     <!-- Dashboard -->
-    <section id="page-dashboard" class="page active">
+    <section id="page-dashboard" class="page">
       <header class="page-header">
         <h1>概览</h1>
         <p class="subtitle">本地开发助手 — 命令执行、文件浏览、笔记管理</p>
@@ -50,6 +168,11 @@
           <div class="card-icon">▤</div>
           <h3>文件浏览</h3>
           <p>浏览本地目录，快速定位项目文件</p>
+        </div>
+        <div class="card" onclick="switchPage('repos')">
+          <div class="card-icon">⑂</div>
+          <h3>代码仓库</h3>
+          <p>Git 多仓库管理，查看变更、diff 与提交</p>
         </div>
         <div class="card" onclick="switchPage('notes')">
           <div class="card-icon">✎</div>
@@ -69,7 +192,7 @@
             <span>./data/</span>
           </div>
           <div class="info-item">
-            <label>笔记数量</label>
+            <label>项目笔记</label>
             <span id="note-count">—</span>
           </div>
         </div>
@@ -77,71 +200,389 @@
     </section>
 
     <!-- Terminal -->
-    <section id="page-terminal" class="page">
-      <header class="page-header">
-        <h1>命令行</h1>
-        <p class="subtitle">在本机执行 Shell 命令（PowerShell / CMD）</p>
-      </header>
-      <div class="terminal-panel">
-        <div class="terminal-controls">
-          <label>工作目录</label>
-          <input type="text" id="terminal-cwd" class="input" placeholder="留空则使用用户主目录">
+    <section id="page-terminal" class="page page-subtab">
+      <div id="terminal-subtabs" class="subtab-host"></div>
+    </section>
+
+    <!-- Files -->
+    <section id="page-files" class="page page-subtab">
+      <div id="files-subtabs" class="subtab-host"></div>
+    </section>
+
+    <!-- Repos (Git - Sublime Merge style) -->
+    <section id="page-repos" class="page page-git">
+      <div class="repos-page-shell">
+        <div class="repo-tabs-bar">
+          <div id="git-repo-tabs" class="git-repo-tabs-list"></div>
+          <button type="button" id="repo-tab-add" class="repo-tab-add" aria-label="添加仓库">+</button>
         </div>
-        <div class="terminal-input-row">
-          <span class="prompt">$</span>
-          <input type="text" id="terminal-command" class="terminal-input" placeholder="输入命令，按 Enter 执行..." autocomplete="off">
-          <button id="terminal-run" class="btn btn-primary">执行</button>
+        <div class="git-shell">
+          <div class="git-toolbar">
+          <select id="repo-branch" class="input branch-select"></select>
+          <button id="repo-refresh" class="btn btn-sm">刷新</button>
         </div>
-        <div id="terminal-output" class="terminal-output">
-          <div class="terminal-placeholder">命令输出将显示在这里...</div>
+        <div class="git-body">
+          <aside class="git-sidebar">
+            <div class="git-sidebar-history">
+              <div id="git-wd-row" class="git-wd-row active" data-hash="WORKING">
+                <div id="git-wd-graph-spacer" class="git-wd-graph-spacer"></div>
+                <span class="git-wd-icon">◎</span>
+                <div class="git-wd-text">
+                  <div class="git-wd-title">工作区</div>
+                  <div id="git-wd-sub" class="git-wd-sub">未暂存更改</div>
+                </div>
+                <span id="git-wd-count" class="git-file-badge">0</span>
+              </div>
+              <div id="git-commit-tree" class="git-commit-tree">
+                <div class="loading">加载提交历史...</div>
+              </div>
+            </div>
+          </aside>
+          <div class="git-main">
+            <div class="git-main-header">
+              <div class="git-commit-box">
+                <textarea id="repo-commit-msg" class="commit-input" placeholder="提交信息..." rows="2"></textarea>
+                <button id="repo-commit-btn" class="btn btn-primary">提交</button>
+              </div>
+              <div class="git-bulk-actions">
+                <button id="repo-stage-all" class="btn btn-sm">Stage All</button>
+                <button id="repo-unstage-all" class="btn btn-sm">Unstage All</button>
+                <button id="repo-discard-all" class="btn btn-sm btn-danger-outline">Discard All</button>
+              </div>
+            </div>
+            <div class="git-split">
+              <div id="git-file-list" class="git-file-list">
+                <div class="loading">选择左侧提交或工作区</div>
+              </div>
+              <div class="git-diff-area">
+                <div id="diff-header" class="diff-header">选择文件查看变更</div>
+                <pre id="diff-content" class="diff-content"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
         </div>
       </div>
     </section>
 
-    <!-- Files -->
-    <section id="page-files" class="page">
-      <header class="page-header">
-        <h1>文件浏览</h1>
-        <p class="subtitle">浏览本地目录结构</p>
-      </header>
-      <div class="files-panel">
-        <div class="files-toolbar">
-          <input type="text" id="files-path" class="input" placeholder="目录路径">
-          <button id="files-go" class="btn btn-primary">打开</button>
-          <button id="files-up" class="btn">上级</button>
+    <!-- Apps -->
+    <section id="page-apps" class="page">
+      <header class="page-header apps-header">
+        <div>
+          <h1>启动软件</h1>
+          <p class="subtitle">快速打开常用软件，点击图标即可启动</p>
         </div>
-        <div id="files-breadcrumb" class="breadcrumb"></div>
-        <div id="files-list" class="files-list">
-          <div class="loading">加载中...</div>
+        <button id="apps-add-btn" class="btn btn-primary">+ 添加软件</button>
+      </header>
+      <div id="apps-grid" class="apps-grid">
+        <div class="loading">加载中...</div>
+      </div>
+    </section>
+
+    <!-- Vault (global password manager) -->
+    <section id="page-vault" class="page page-vault">
+      <div class="vault-page-shell">
+        <div id="vault-lock-panel" class="vault-lock-panel">
+          <div class="vault-lock-card">
+            <div class="vault-lock-icon" aria-hidden="true">🔐</div>
+            <h2 id="vault-lock-title">解锁密码库</h2>
+            <p id="vault-lock-desc" class="vault-lock-desc">输入主密码以查看和管理各平台账号密码</p>
+            <form id="vault-unlock-form" class="vault-lock-form">
+              <div id="vault-setup-fields" class="hidden">
+                <label>设置主密码（至少 6 位）</label>
+                <input type="password" id="vault-master-new" class="input" autocomplete="new-password" placeholder="主密码">
+                <label>确认主密码</label>
+                <input type="password" id="vault-master-confirm" class="input" autocomplete="new-password" placeholder="再次输入主密码">
+              </div>
+              <div id="vault-unlock-fields">
+                <label>主密码</label>
+                <input type="password" id="vault-master-input" class="input" autocomplete="current-password" placeholder="输入主密码">
+              </div>
+              <p id="vault-lock-error" class="vault-lock-error hidden"></p>
+              <button type="submit" id="vault-lock-submit" class="btn btn-primary btn-block">解锁</button>
+            </form>
+            <p class="vault-lock-hint">密码库数据加密保存在 data/vault.enc，主密码不会以明文写入磁盘</p>
+          </div>
+        </div>
+
+        <div id="vault-main-panel" class="vault-main-panel hidden">
+          <header class="vault-toolbar">
+            <div>
+              <h1>密码库</h1>
+              <p class="vault-toolbar-sub">全局账号密码，切换项目后数据不变</p>
+            </div>
+            <div class="vault-toolbar-actions">
+              <button type="button" id="vault-change-master-btn" class="btn btn-sm">修改主密码</button>
+              <button type="button" id="vault-lock-btn" class="btn btn-sm">锁定</button>
+              <button type="button" id="vault-add-btn" class="btn btn-primary btn-sm">+ 新增</button>
+            </div>
+          </header>
+          <div class="vault-security-banner">
+            已解锁 · AES-256-GCM 加密存储 · 会话仅保留在服务端内存（约 30 分钟无操作自动过期）
+          </div>
+          <div class="vault-table-wrap">
+            <table class="vault-table">
+              <thead>
+                <tr>
+                  <th class="vault-col-name">密码名字</th>
+                  <th class="vault-col-label">标识</th>
+                  <th class="vault-col-value">内容</th>
+                  <th class="vault-col-notes">备注</th>
+                </tr>
+              </thead>
+              <tbody id="vault-table-body"></tbody>
+            </table>
+            <div id="vault-empty" class="vault-empty hidden">暂无密码，点击右上角「+ 新增」添加</div>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- Notes -->
-    <section id="page-notes" class="page">
-      <header class="page-header">
-        <h1>笔记</h1>
-        <p class="subtitle">记录开发备忘与想法</p>
-      </header>
-      <div class="notes-layout">
-        <div class="notes-sidebar">
-          <button id="note-new" class="btn btn-primary btn-block">+ 新建笔记</button>
-          <div id="notes-list" class="notes-list"></div>
+    <section id="page-notes" class="page page-subtab">
+      <div class="notes-page-shell">
+        <div class="note-tabs-bar">
+          <div id="note-tabs" class="note-tabs-list"></div>
+          <button type="button" id="note-tab-add" class="note-tab-add" aria-label="新建笔记">+</button>
         </div>
-        <div class="notes-editor">
-          <input type="text" id="note-title" class="input note-title-input" placeholder="标题">
-          <input type="text" id="note-tags" class="input" placeholder="标签（逗号分隔）">
-          <textarea id="note-content" class="note-content" placeholder="开始写笔记..."></textarea>
-          <div class="notes-actions">
-            <button id="note-save" class="btn btn-primary">保存</button>
-            <button id="note-delete" class="btn btn-danger">删除</button>
+        <div class="notes-editor-panel">
+          <div class="notes-editor-toolbar">
+            <div class="note-title-field">
+              <button type="button" id="note-title-edit" class="note-title-edit-btn" aria-label="修改标题" title="修改标题">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M11.5 1.5a1.5 1.5 0 0 1 2.12 2.12L5.62 9.62a1 1 0 0 1-.45.26l-2.5.75.75-2.5a1 1 0 0 1 .26-.45L11.5 1.5z"/>
+                  <path d="M2 14h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+                </svg>
+              </button>
+              <input type="text" id="note-title" class="note-title-input" placeholder="点击输入笔记标题…" maxlength="80" />
+            </div>
+            <div class="note-toolbar-actions">
+              <button type="button" id="note-preview-toggle" class="note-preview-toggle" aria-pressed="false" title="Markdown 预览">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h11A1.5 1.5 0 0 1 15 3.5v8A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5v-8z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+                  <path d="M5 6.5 7 8.5 11 4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>预览</span>
+              </button>
+              <span id="note-save-status" class="note-save-status"></span>
+            </div>
+          </div>
+          <div id="notes-split" class="notes-split">
+            <div class="notes-editor-pane">
+              <textarea id="note-content" class="note-content" placeholder="支持 Markdown，内容会自动保存…"></textarea>
+            </div>
+            <div id="note-preview-pane" class="notes-preview-pane hidden">
+              <div class="notes-preview-header">Markdown 预览</div>
+              <div id="note-preview" class="note-preview-content markdown-body"></div>
+            </div>
           </div>
         </div>
       </div>
     </section>
   </main>
+  <script>
+    (function () {
+      var VALID = ['dashboard', 'terminal', 'files', 'repos', 'apps', 'notes', 'vault'];
+      var page = localStorage.getItem('devtools_active_page');
+      if (!VALID.includes(page)) page = 'dashboard';
+      document.querySelectorAll('.page').forEach(function (el) { el.classList.remove('active'); });
+      document.querySelectorAll('.nav-item').forEach(function (el) { el.classList.remove('active'); });
+      var pageEl = document.getElementById('page-' + page);
+      var navEl = document.querySelector('.nav-item[data-page="' + page + '"]');
+      if (pageEl) pageEl.classList.add('active');
+      if (navEl) navEl.classList.add('active');
+    })();
+  </script>
   </div>
 
-  <script src="app.js"></script>
+  <!-- 添加 Git 仓库弹窗 -->
+  <div id="repo-add-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-repo-modal></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>添加仓库</h2>
+        <button class="modal-close" data-close-repo-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <form id="repo-add-form" class="project-form">
+          <div class="form-row">
+            <label>Git 仓库路径 <span class="required">*</span></label>
+            <div class="path-picker" data-path-id="repo-add-path">
+              <button type="button" class="path-picker-btn" data-path-id="repo-add-path">
+                <span class="path-picker-placeholder">点击选择 Git 仓库文件夹</span>
+                <span class="path-picker-value" id="repo-add-path-display"></span>
+              </button>
+              <input type="hidden" id="repo-add-path" value="">
+            </div>
+          </div>
+          <div class="form-row">
+            <label>显示名称</label>
+            <input type="text" id="repo-add-name" class="input" placeholder="可选，默认使用文件夹名">
+          </div>
+          <p class="form-hint">所选目录必须包含 .git 文件夹</p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">添加</button>
+            <button type="button" id="repo-add-cancel" class="btn">取消</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 账号设置弹窗 -->
+  <div id="user-settings-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-user-settings></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>账号设置</h2>
+        <button class="modal-close" data-close-user-settings>×</button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint user-settings-hint">每个账号拥有独立的全局配置（密码库等）和项目列表。配置可导出备份，密码库以加密形式保存。</p>
+        <div id="user-account-list" class="user-account-list"></div>
+        <div class="user-settings-actions">
+          <button type="button" id="user-export-btn" class="btn btn-sm">下载配置</button>
+          <button type="button" id="user-copy-config-btn" class="btn btn-sm">复制配置</button>
+          <button type="button" id="user-logout-btn" class="btn btn-sm">退出登录</button>
+        </div>
+        <form id="user-create-form" class="project-form user-create-form">
+          <div class="form-row">
+            <label>新建账号</label>
+            <input type="text" id="user-create-name" class="input" placeholder="昵称" maxlength="40" required>
+          </div>
+          <div class="form-row">
+            <label>密码</label>
+            <input type="password" id="user-create-password" class="input" autocomplete="new-password" required>
+          </div>
+          <div class="form-row">
+            <label>确认密码</label>
+            <input type="password" id="user-create-confirm" class="input" autocomplete="new-password" required>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-sm">创建并切换</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 修改主密码弹窗 -->
+  <div id="vault-master-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-vault-master></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>修改主密码</h2>
+        <button class="modal-close" data-close-vault-master>×</button>
+      </div>
+      <form id="vault-master-form" class="modal-body project-form">
+        <div class="form-row">
+          <label>当前主密码</label>
+          <input type="password" id="vault-master-old" class="input" autocomplete="current-password" required>
+        </div>
+        <div class="form-row">
+          <label>新主密码（至少 6 位）</label>
+          <input type="password" id="vault-master-new2" class="input" autocomplete="new-password" required>
+        </div>
+        <div class="form-row">
+          <label>确认新主密码</label>
+          <input type="password" id="vault-master-confirm2" class="input" autocomplete="new-password" required>
+        </div>
+        <p id="vault-master-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">确认修改</button>
+          <button type="button" class="btn" data-close-vault-master>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 添加软件弹窗 -->
+  <div id="apps-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-apps-modal></div>
+    <div class="modal-panel modal-panel-lg">
+      <div class="modal-header">
+        <h2>添加软件</h2>
+        <button class="modal-close" data-close-apps-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="apps-modal-toolbar">
+          <input type="text" id="apps-search" class="input" placeholder="搜索已安装软件...">
+          <button id="apps-rescan" class="btn btn-sm">重新扫描</button>
+          <button id="apps-pick-exe" class="btn btn-sm">选择程序</button>
+          <button id="apps-pick-folder" class="btn btn-sm">选择文件夹</button>
+        </div>
+        <p class="apps-modal-hint">从下方列表选择已安装软件，或使用右侧按钮手动选择程序/文件夹</p>
+        <div id="apps-installed-list" class="apps-installed-list">
+          <div class="loading">正在扫描已安装软件...</div>
+        </div>
+        <div id="apps-manual-preview" class="apps-manual-preview hidden">
+          <div id="apps-manual-icon"></div>
+          <div class="apps-manual-fields">
+            <code id="apps-manual-path"></code>
+            <input type="text" id="apps-manual-name" class="input" placeholder="显示名称（可选）">
+            <button id="apps-manual-add" class="btn btn-primary btn-sm">添加到列表</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 项目管理弹窗 -->
+  <div id="project-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-panel modal-panel-lg">
+      <div class="modal-header">
+        <h2 id="project-modal-title">项目管理</h2>
+        <button class="modal-close" data-close-modal>×</button>
+      </div>
+
+      <!-- 项目列表视图 -->
+      <div id="project-list-view" class="modal-body">
+        <div class="project-list-toolbar">
+          <span class="project-list-hint">同一时间仅打开一个项目，点击切换</span>
+          <button id="project-list-new-btn" class="btn btn-primary btn-sm">+ 新建项目</button>
+        </div>
+        <div id="project-list" class="project-list"></div>
+      </div>
+
+      <!-- 新建 / 编辑项目（同一表单） -->
+      <div id="project-form-view" class="modal-body hidden">
+        <form id="project-form" class="project-form">
+          <div class="form-row">
+            <label>项目名称 <span class="required">*</span></label>
+            <input type="text" id="pd-name" class="input" placeholder="例如：我的游戏项目" required>
+          </div>
+          <div class="form-row">
+            <label>项目描述 <span class="form-optional">（可选）</span></label>
+            <textarea id="pd-description" class="input" rows="3" placeholder="简要描述项目用途，悬停侧边栏项目名时可查看"></textarea>
+          </div>
+          <div class="form-row">
+            <label>标签</label>
+            <input type="text" id="pd-tags" class="input" placeholder="游戏, Unity，逗号分隔">
+          </div>
+          <div class="form-row">
+            <label>项目颜色</label>
+            <div id="pd-colors" class="color-picker"></div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" id="project-form-submit" class="btn btn-primary">保存</button>
+            <button type="button" id="project-form-cancel" class="btn">取消</button>
+            <button type="button" id="project-form-delete" class="btn btn-danger hidden">删除此项目</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=21"></script>
+  <script src="users.js?v=3"></script>
+  <script src="subtabs.js?v=15"></script>
+  <script src="projects.js?v=19"></script>
+  <script src="files.js?v=15"></script>
+  <script src="terminal.js?v=15"></script>
+  <script src="repos.js?v=21"></script>
+  <script src="vault.js?v=6"></script>
+  <script src="notes.js?v=17"></script>
+  <script src="apps.js?v=16"></script>
 </body>
 </html>

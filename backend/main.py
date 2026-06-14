@@ -6,20 +6,48 @@ import subprocess
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import git_manager
+import project_manager
+import app_manager
+import icon_util
+import vault_manager
+import user_manager
+import request_scope
+from server_util import ensure_port_for_devtool, stop_previous_devtool_on_port
+
 APP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = APP_DIR.parent
+PORT = 55555
+# 历史用过的端口，启动时一并清理旧实例
+LEGACY_PORTS = [29173, 8765]
 DATA_DIR = ROOT_DIR / "data"
-NOTES_FILE = DATA_DIR / "notes.json"
 FRONTEND_DIR = ROOT_DIR / "frontend"
 
 DATA_DIR.mkdir(exist_ok=True)
+
+
+def _is_public_api(path: str, method: str) -> bool:
+    if path == "/api/health":
+        return True
+    if path == "/api/users" and method in ("GET", "POST"):
+        return True
+    if path == "/api/users/login" and method == "POST":
+        return True
+    if path == "/api/users/import" and method == "POST":
+        return True
+    return False
+
+
+user_manager.init(DATA_DIR)
+user_manager.migrate_legacy_data()
 
 app = FastAPI(title="DevTool", description="本地开发助手")
 
@@ -31,6 +59,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+_USER_SESSION_HEADER = "x-devtool-session"
+
+
+@app.middleware("http")
+async def auth_and_user_scope(request: Request, call_next):
+    path = request.url.path
+    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+
+    if path.startswith("/api/"):
+        if not _is_public_api(path, request.method):
+            user_id = user_manager.validate_session_token(token)
+            if not user_id:
+                return JSONResponse(status_code=401, content={"detail": "请先登录账号"})
+            user_dir = user_manager.get_user_data_dir_by_id(user_id)
+            request_scope.bind_user(user_id, user_dir)
+            project_manager.ensure_user_ready(ROOT_DIR)
+
+    try:
+        response = await call_next(request)
+    finally:
+        request_scope.clear_user()
+
+    return response
+
 
 # --- Models ---
 
@@ -41,9 +93,10 @@ class CommandRequest(BaseModel):
 
 
 class NoteCreate(BaseModel):
-    title: str
+    title: str = ""
     content: str = ""
     tags: list[str] = []
+    project_id: Optional[str] = None
 
 
 class NoteUpdate(BaseModel):
@@ -52,25 +105,241 @@ class NoteUpdate(BaseModel):
     tags: Optional[list[str]] = None
 
 
+class ProjectCreate(BaseModel):
+    name: str
+    description: str = ""
+    tags: list[str] = []
+    path: str = ""
+    color: Optional[str] = None
+    config: Optional[dict] = None
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = None
+    path: Optional[str] = None
+    description: Optional[str] = None
+    tags: Optional[list[str]] = None
+    color: Optional[str] = None
+    config: Optional[dict] = None
+
+
+class RepoCheckout(BaseModel):
+    branch: str
+
+
+class RepoPaths(BaseModel):
+    paths: list[str] = []
+
+
+class RepoCommit(BaseModel):
+    message: str
+
+
+class GitRepoCreate(BaseModel):
+    path: str
+    name: str = ""
+
+
+class AppCreate(BaseModel):
+    name: str
+    path: str
+    source: str = "manual"
+
+
+class AppLaunchPath(BaseModel):
+    path: str
+
+
+class AppPickRequest(BaseModel):
+    kind: str = "exe"  # exe | folder
+
+
+class VaultSetup(BaseModel):
+    master_password: str
+
+
+class VaultUnlock(BaseModel):
+    master_password: str
+
+
+class VaultField(BaseModel):
+    id: Optional[str] = None
+    label: str = "字段"
+    value: str = ""
+
+
+class VaultEntryCreate(BaseModel):
+    name: str = ""
+    platform: str = ""  # 兼容旧字段
+    notes: str = ""
+    fields: list[VaultField] = []
+
+
+class VaultEntryUpdate(BaseModel):
+    name: Optional[str] = None
+    notes: Optional[str] = None
+    fields: Optional[list[VaultField]] = None
+
+
+class VaultChangeMaster(BaseModel):
+    old_password: str
+    new_password: str
+
+
+class UserCreate(BaseModel):
+    name: str
+    password: str
+
+
+class UserUpdate(BaseModel):
+    name: str
+
+
+class UserLogin(BaseModel):
+    user_id: str
+    password: str = ""
+    revoke_token: Optional[str] = None
+
+
+class UserPassword(BaseModel):
+    password: str = ""
+
+
+class UserPasswordChange(BaseModel):
+    old_password: str = ""
+    new_password: str
+
+
+class UserImport(BaseModel):
+    config: dict
+    password: str
+    replace_existing: bool = False
+
+
+class UserExport(BaseModel):
+    password: str = ""
+    user_id: Optional[str] = None
+
+
 # --- Notes storage ---
 
+def _notes_path() -> Path:
+    return request_scope.get_user_data_dir() / "notes.json"
+
+
 def _load_notes() -> list[dict]:
-    if not NOTES_FILE.exists():
+    path = _notes_path()
+    if not path.exists():
         return []
-    with open(NOTES_FILE, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
 def _save_notes(notes: list[dict]) -> None:
-    with open(NOTES_FILE, "w", encoding="utf-8") as f:
+    path = _notes_path()
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(notes, f, ensure_ascii=False, indent=2)
 
 
 # --- API Routes ---
 
 @app.get("/api/health")
-def health():
-    return {"status": "ok", "version": "0.1.0"}
+def health(request: Request):
+    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    user_id = user_manager.validate_session_token(token)
+    active = user_manager.get_public_user_by_id(user_id) if user_id else None
+    return {
+        "status": "ok",
+        "version": "0.5.1",
+        "features": ["git_repos", "vault", "users", "user_export", "session_auth"],
+        "active_user": active,
+        "requires_login": not user_id,
+    }
+
+
+# --- User accounts ---
+
+@app.get("/api/users")
+def get_users(request: Request):
+    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    user_id = user_manager.validate_session_token(token)
+    if user_id:
+        return user_manager.list_users_for_session(user_id)
+    return user_manager.list_users_public()
+
+
+@app.get("/api/users/me")
+def get_session_user():
+    return user_manager.get_user_for_session(request_scope.get_user_id())
+
+
+@app.post("/api/users")
+def create_user(body: UserCreate):
+    return user_manager.create_user(body.name, body.password)
+
+
+@app.post("/api/users/login")
+def login_user(body: UserLogin):
+    return user_manager.login_user(body.user_id, body.password, revoke_token=body.revoke_token)
+
+
+@app.post("/api/users/logout")
+def logout_user(request: Request):
+    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    user_manager.logout_user(token)
+    return {"ok": True}
+
+
+@app.post("/api/users/export")
+def export_user_config(body: UserExport):
+    session_uid = request_scope.get_user_id()
+    user_id = body.user_id or session_uid
+    return user_manager.export_user_config(user_id, body.password, session_uid)
+
+
+@app.post("/api/users/import")
+def import_user_config(body: UserImport, request: Request):
+    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    session_uid = user_manager.validate_session_token(token)
+    return user_manager.import_user_config(
+        body.config,
+        body.password,
+        replace_existing=body.replace_existing,
+        session_user_id=session_uid,
+    )
+
+
+@app.put("/api/users/active/{user_id}")
+def switch_user(user_id: str, body: UserPassword, request: Request):
+    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    return user_manager.login_user(user_id, body.password, revoke_token=token)
+
+
+@app.put("/api/users/{user_id}")
+def update_user(user_id: str, body: UserUpdate):
+    session_uid = request_scope.get_user_id()
+    return user_manager.update_user(user_id, body.name, session_uid)
+
+
+@app.put("/api/users/{user_id}/password")
+def change_user_password(user_id: str, body: UserPasswordChange):
+    session_uid = request_scope.get_user_id()
+    return user_manager.change_user_password(
+        user_id, body.old_password, body.new_password, session_uid,
+    )
+
+
+@app.delete("/api/users/{user_id}")
+def remove_user(user_id: str, password: str = ""):
+    session_uid = request_scope.get_user_id()
+    return user_manager.delete_user(user_id, password, session_uid)
+
+
+@app.post("/api/pick")
+def pick_system_path(body: AppPickRequest):
+    if body.kind not in ("exe", "folder"):
+        raise HTTPException(400, "kind 必须是 exe 或 folder")
+    return app_manager.pick_path_dialog(body.kind)
 
 
 @app.post("/api/exec")
@@ -142,8 +411,11 @@ def list_files(path: str = ""):
 
 
 @app.get("/api/notes")
-def get_notes():
-    return _load_notes()
+def get_notes(project_id: Optional[str] = None):
+    notes = _load_notes()
+    if project_id:
+        notes = [n for n in notes if n.get("project_id") == project_id]
+    return notes
 
 
 @app.post("/api/notes")
@@ -154,6 +426,7 @@ def create_note(note: NoteCreate):
         "title": note.title,
         "content": note.content,
         "tags": note.tags,
+        "project_id": note.project_id,
         "created_at": datetime.now().isoformat(),
         "updated_at": datetime.now().isoformat(),
     }
@@ -189,12 +462,329 @@ def delete_note(note_id: str):
     return {"ok": True}
 
 
+# --- Projects ---
+
+@app.get("/api/projects")
+def get_projects():
+    return project_manager.list_projects()
+
+
+@app.get("/api/projects/active")
+def get_active_project():
+    project = project_manager.get_active_project()
+    if not project:
+        raise HTTPException(404, "暂无项目，请先创建")
+    return project
+
+
+@app.put("/api/projects/active/{project_id}")
+def set_active_project(project_id: str):
+    return project_manager.set_active_project(project_id)
+
+
+@app.get("/api/projects/{project_id}")
+def get_project(project_id: str):
+    return project_manager.get_project(project_id)
+
+
+@app.post("/api/projects")
+def create_project(body: ProjectCreate):
+    idx = len(project_manager.list_projects())
+    color = body.color or project_manager.PRESET_COLORS[
+        idx % len(project_manager.PRESET_COLORS)
+    ]
+    return project_manager.create_project(
+        body.name,
+        body.path or "",
+        body.description,
+        body.tags,
+        color,
+        body.config,
+    )
+
+
+@app.put("/api/projects/{project_id}")
+def update_project(project_id: str, body: ProjectUpdate):
+    return project_manager.update_project(
+        project_id,
+        name=body.name,
+        path=body.path,
+        description=body.description,
+        tags=body.tags,
+        color=body.color,
+        config=body.config,
+    )
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_project(project_id: str):
+    return project_manager.delete_project(project_id)
+
+
+# --- Git (per project) ---
+
+@app.get("/api/projects/{project_id}/git/repos")
+def project_git_repos_list(project_id: str):
+    return project_manager.list_git_repos(project_id)
+
+
+@app.post("/api/projects/{project_id}/git/repos")
+def project_git_repos_add(project_id: str, body: GitRepoCreate):
+    return project_manager.add_git_repo(project_id, body.path, body.name)
+
+
+@app.delete("/api/projects/{project_id}/git/repos/{repo_id}")
+def project_git_repos_remove(project_id: str, repo_id: str):
+    return project_manager.remove_git_repo(project_id, repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/status")
+def project_git_status(project_id: str, repo_id: Optional[str] = None):
+    return git_manager.get_status(project_id, repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/branches")
+def project_git_branches(project_id: str, repo_id: Optional[str] = None):
+    return git_manager.get_branches(project_id, repo_id)
+
+
+@app.post("/api/projects/{project_id}/git/checkout")
+def project_git_checkout(project_id: str, body: RepoCheckout, repo_id: Optional[str] = None):
+    return git_manager.checkout_branch(project_id, body.branch, repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/log")
+def project_git_log(project_id: str, limit: int = 50, repo_id: Optional[str] = None):
+    return git_manager.get_log(project_id, limit=min(limit, 200), repo_id=repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/graph")
+def project_git_graph(project_id: str, limit: int = 80, repo_id: Optional[str] = None):
+    return git_manager.get_log_graph(project_id, limit=min(limit, 200), repo_id=repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/commits/{commit_hash}/files")
+def project_git_commit_files(project_id: str, commit_hash: str, repo_id: Optional[str] = None):
+    return git_manager.get_commit_files(project_id, commit_hash, repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/commits/{commit_hash}/diff")
+def project_git_commit_diff(
+    project_id: str, commit_hash: str, path: str, repo_id: Optional[str] = None,
+):
+    return {"diff": git_manager.get_commit_diff(project_id, commit_hash, path, repo_id)}
+
+
+@app.get("/api/projects/{project_id}/git/diff")
+def project_git_diff(project_id: str, path: str, staged: bool = False, repo_id: Optional[str] = None):
+    return {"diff": git_manager.get_diff(project_id, path, staged, repo_id)}
+
+
+@app.post("/api/projects/{project_id}/git/stage")
+def project_git_stage(project_id: str, body: RepoPaths, repo_id: Optional[str] = None):
+    return git_manager.stage_files(project_id, body.paths, repo_id)
+
+
+@app.post("/api/projects/{project_id}/git/unstage")
+def project_git_unstage(project_id: str, body: RepoPaths, repo_id: Optional[str] = None):
+    return git_manager.unstage_files(project_id, body.paths, repo_id)
+
+
+@app.post("/api/projects/{project_id}/git/discard")
+def project_git_discard(project_id: str, body: RepoPaths, repo_id: Optional[str] = None):
+    return git_manager.discard_files(project_id, body.paths, repo_id)
+
+
+@app.post("/api/projects/{project_id}/git/commit")
+def project_git_commit(project_id: str, body: RepoCommit, repo_id: Optional[str] = None):
+    return git_manager.commit(project_id, body.message, repo_id)
+
+
+# --- Legacy /api/repos (兼容旧版前端缓存) ---
+
+@app.get("/api/repos")
+def legacy_list_repos():
+    return project_manager.list_projects()
+
+
+@app.get("/api/repos/{project_id}/status")
+def legacy_repo_status(project_id: str):
+    return git_manager.get_status(project_id)
+
+
+@app.get("/api/repos/{project_id}/branches")
+def legacy_repo_branches(project_id: str):
+    return git_manager.get_branches(project_id)
+
+
+@app.post("/api/repos/{project_id}/checkout")
+def legacy_repo_checkout(project_id: str, body: RepoCheckout):
+    return git_manager.checkout_branch(project_id, body.branch)
+
+
+@app.get("/api/repos/{project_id}/log")
+def legacy_repo_log(project_id: str, limit: int = 50):
+    return git_manager.get_log(project_id, limit=min(limit, 200))
+
+
+@app.get("/api/repos/{project_id}/diff")
+def legacy_repo_diff(project_id: str, path: str, staged: bool = False):
+    return {"diff": git_manager.get_diff(project_id, path, staged)}
+
+
+@app.post("/api/repos/{project_id}/stage")
+def legacy_repo_stage(project_id: str, body: RepoPaths):
+    return git_manager.stage_files(project_id, body.paths)
+
+
+@app.post("/api/repos/{project_id}/unstage")
+def legacy_repo_unstage(project_id: str, body: RepoPaths):
+    return git_manager.unstage_files(project_id, body.paths)
+
+
+@app.post("/api/repos/{project_id}/discard")
+def legacy_repo_discard(project_id: str, body: RepoPaths):
+    return git_manager.discard_files(project_id, body.paths)
+
+
+@app.post("/api/repos/{project_id}/commit")
+def legacy_repo_commit(project_id: str, body: RepoCommit):
+    return git_manager.commit(project_id, body.message)
+
+
+# --- Apps / Software launcher ---
+
+@app.get("/api/apps")
+def get_saved_apps():
+    return app_manager.list_saved_apps()
+
+
+@app.post("/api/apps")
+def create_saved_app(body: AppCreate):
+    return app_manager.add_app(body.name, body.path, body.source)
+
+
+@app.post("/api/apps/launch")
+def launch_by_path(body: AppLaunchPath):
+    return app_manager.launch_path(body.path)
+
+
+@app.get("/api/apps/installed")
+def get_installed_apps(q: str = "", limit: int = 200):
+    return app_manager.search_installed(q, min(limit, 500))
+
+
+@app.post("/api/apps/scan")
+def rescan_installed_apps():
+    app_manager.scan_installed(force=True)
+    return {"ok": True, "count": len(app_manager.scan_installed())}
+
+
+@app.post("/api/apps/pick")
+def pick_app_path(body: AppPickRequest):
+    if body.kind not in ("exe", "folder"):
+        raise HTTPException(400, "kind 必须是 exe 或 folder")
+    return app_manager.pick_path_dialog(body.kind)
+
+
+@app.get("/api/apps/icon")
+def get_app_icon(path: str):
+    if not path.strip():
+        raise HTTPException(400, "缺少 path 参数")
+    icon_file = icon_util.get_icon_file(path)
+    if icon_file:
+        return FileResponse(icon_file, media_type="image/png")
+    raise HTTPException(404, "无法提取图标")
+
+
+@app.delete("/api/apps/{app_id}")
+def delete_saved_app(app_id: str):
+    return app_manager.remove_app(app_id)
+
+
+@app.post("/api/apps/{app_id}/launch")
+def launch_saved_app(app_id: str):
+    return app_manager.launch_app(app_id)
+
+
+# --- Password vault (global, encrypted) ---
+
+def _vault_token_header(x_vault_token: Optional[str] = Header(None, alias="X-Vault-Token")) -> str:
+    if not x_vault_token:
+        raise HTTPException(401, "请先解锁密码库")
+    return x_vault_token
+
+
+@app.get("/api/vault/status")
+def vault_status(x_vault_token: Optional[str] = Header(None, alias="X-Vault-Token")):
+    return vault_manager.get_status(x_vault_token)
+
+
+@app.post("/api/vault/setup")
+def vault_setup(body: VaultSetup):
+    return vault_manager.setup(body.master_password)
+
+
+@app.post("/api/vault/unlock")
+def vault_unlock(body: VaultUnlock):
+    return vault_manager.unlock(body.master_password)
+
+
+@app.post("/api/vault/lock")
+def vault_lock(token: str = Header(alias="X-Vault-Token")):
+    return vault_manager.lock(token)
+
+
+@app.get("/api/vault/entries")
+def vault_list_entries(token: str = Header(alias="X-Vault-Token")):
+    return vault_manager.list_entries(token)
+
+
+@app.post("/api/vault/entries")
+def vault_create_entry(body: VaultEntryCreate, token: str = Header(alias="X-Vault-Token")):
+    data = body.model_dump()
+    if not (data.get("name") or "").strip() and (data.get("platform") or "").strip():
+        data["name"] = data["platform"]
+    return vault_manager.create_entry(token, data)
+
+
+@app.put("/api/vault/entries/{entry_id}")
+def vault_update_entry(entry_id: str, body: VaultEntryUpdate, token: str = Header(alias="X-Vault-Token")):
+    return vault_manager.update_entry(token, entry_id, body.model_dump(exclude_unset=True))
+
+
+@app.delete("/api/vault/entries/{entry_id}")
+def vault_delete_entry(entry_id: str, token: str = Header(alias="X-Vault-Token")):
+    return vault_manager.delete_entry(token, entry_id)
+
+
+@app.post("/api/vault/change-master")
+def vault_change_master(body: VaultChangeMaster, token: str = Header(alias="X-Vault-Token")):
+    return vault_manager.change_master_password(token, body.old_password, body.new_password)
+
+
 # Serve frontend
 if FRONTEND_DIR.exists():
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
 
 
 if __name__ == "__main__":
+    import sys
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8765, log_level="info")
+    stopped: list[int] = []
+    for p in dict.fromkeys([PORT, *LEGACY_PORTS]):
+        stopped.extend(stop_previous_devtool_on_port(p))
+
+    try:
+        ensure_port_for_devtool(PORT)
+    except RuntimeError as e:
+        print(f"错误: {e}")
+        sys.exit(1)
+
+    if stopped:
+        unique = list(dict.fromkeys(stopped))
+        print(f"已停止旧 DevTool 进程: PID {', '.join(map(str, unique))}")
+
+    print(f"DevTool: http://127.0.0.1:{PORT}")
+    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="info")

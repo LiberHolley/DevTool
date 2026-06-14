@@ -1,15 +1,62 @@
 const API = '/api';
+const SESSION_TOKEN_KEY = 'devtools_session_token';
+
+const VALID_PAGES = ['dashboard', 'terminal', 'files', 'repos', 'apps', 'notes', 'vault'];
+const ACTIVE_PAGE_KEY = 'devtools_active_page';
+
+function getSessionToken() {
+  return sessionStorage.getItem(SESSION_TOKEN_KEY);
+}
+
+function setSessionToken(token) {
+  if (token) {
+    sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+  } else {
+    sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  }
+}
+
+function saveActivePage(name) {
+  if (VALID_PAGES.includes(name)) {
+    localStorage.setItem(ACTIVE_PAGE_KEY, name);
+  }
+}
+
+function getStoredActivePage() {
+  const stored = localStorage.getItem(ACTIVE_PAGE_KEY);
+  return VALID_PAGES.includes(stored) ? stored : 'dashboard';
+}
 
 // --- Navigation ---
 
-function switchPage(name) {
+function switchPage(name, options = {}) {
+  const { persist = true } = options;
+  if (!VALID_PAGES.includes(name)) return;
+
+  const vaultPage = document.getElementById('page-vault');
+  if (vaultPage?.classList.contains('active') && name !== 'vault') {
+    if (typeof lockVaultOnLeave === 'function') lockVaultOnLeave();
+  }
+
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById(`page-${name}`).classList.add('active');
-  document.querySelector(`[data-page="${name}"]`).classList.add('active');
+  const navBtn = document.querySelector(`[data-page="${name}"]`);
+  if (navBtn) navBtn.classList.add('active');
 
-  if (name === 'files') loadFiles('');
-  if (name === 'notes') loadNotes();
+  if (persist) saveActivePage(name);
+
+  if (name === 'dashboard') updateDashboard();
+  if (name === 'terminal') initTerminalPage();
+  if (name === 'files') initFilesPage();
+  if (name === 'notes') initNotesPage();
+  if (name === 'repos') loadRepos();
+  if (name === 'apps') loadApps();
+  if (name === 'vault') initVaultPage();
+}
+
+function restoreActivePage() {
+  switchPage(getStoredActivePage(), { persist: false });
 }
 
 document.querySelectorAll('.nav-item').forEach(btn => {
@@ -19,10 +66,22 @@ document.querySelectorAll('.nav-item').forEach(btn => {
 // --- API helper ---
 
 async function api(path, options = {}) {
-  const res = await fetch(`${API}${path}`, options);
+  const headers = new Headers(options.headers || {});
+  const token = getSessionToken();
+  if (token) headers.set('X-DevTool-Session', token);
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(`${API}${path}`, { ...options, headers });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || res.statusText);
+    const message = err.detail || res.statusText;
+    if (res.status === 401 && !path.startsWith('/users/login') && !path.startsWith('/users/import')) {
+      setSessionToken(null);
+      if (typeof showUserGate === 'function') showUserGate('login');
+    }
+    throw new Error(message);
   }
   return res.json();
 }
@@ -39,242 +98,15 @@ async function checkHealth() {
     dot.className = 'status-dot online';
     text.textContent = '已连接';
     health.textContent = `运行中 (v${data.version})`;
+    if (data.active_user?.name && typeof setSidebarUserName === 'function') {
+      setSidebarUserName(data.active_user.name);
+    }
   } catch {
     dot.className = 'status-dot offline';
     text.textContent = '未连接';
     health.textContent = '离线';
   }
 }
-
-// --- Terminal ---
-
-const terminalCmd = document.getElementById('terminal-command');
-const terminalCwd = document.getElementById('terminal-cwd');
-const terminalOutput = document.getElementById('terminal-output');
-let terminalHistory = [];
-let historyIndex = -1;
-
-async function runCommand() {
-  const command = terminalCmd.value.trim();
-  if (!command) return;
-
-  terminalHistory.unshift(command);
-  historyIndex = -1;
-  terminalCmd.value = '';
-
-  const placeholder = terminalOutput.querySelector('.terminal-placeholder');
-  if (placeholder) placeholder.remove();
-
-  const block = document.createElement('div');
-  block.className = 'terminal-block';
-  block.innerHTML = `<div class="terminal-cmd">${escapeHtml(command)}</div><div class="terminal-stdout">执行中...</div>`;
-  terminalOutput.prepend(block);
-  const stdoutEl = block.querySelector('.terminal-stdout');
-
-  try {
-    const result = await api('/exec', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        command,
-        cwd: terminalCwd.value.trim() || null,
-      }),
-    });
-
-    let html = '';
-    if (result.stdout) html += `<div class="terminal-stdout">${escapeHtml(result.stdout)}</div>`;
-    if (result.stderr) html += `<div class="terminal-stderr">${escapeHtml(result.stderr)}</div>`;
-    if (!result.stdout && !result.stderr) html = '<div class="terminal-stdout">(无输出)</div>';
-    html += `<div class="terminal-meta">exit: ${result.exit_code} · cwd: ${escapeHtml(result.cwd)}</div>`;
-    stdoutEl.outerHTML = html;
-  } catch (e) {
-    stdoutEl.className = 'terminal-stderr';
-    stdoutEl.textContent = `错误: ${e.message}`;
-  }
-
-  terminalOutput.scrollTop = 0;
-}
-
-document.getElementById('terminal-run').addEventListener('click', runCommand);
-terminalCmd.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') runCommand();
-  if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    if (historyIndex < terminalHistory.length - 1) {
-      historyIndex++;
-      terminalCmd.value = terminalHistory[historyIndex];
-    }
-  }
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    if (historyIndex > 0) {
-      historyIndex--;
-      terminalCmd.value = terminalHistory[historyIndex];
-    } else {
-      historyIndex = -1;
-      terminalCmd.value = '';
-    }
-  }
-});
-
-// --- Files ---
-
-let currentPath = '';
-
-async function loadFiles(path) {
-  const list = document.getElementById('files-list');
-  const pathInput = document.getElementById('files-path');
-  const breadcrumb = document.getElementById('files-breadcrumb');
-  list.innerHTML = '<div class="loading">加载中...</div>';
-
-  try {
-    const data = await api(`/files?path=${encodeURIComponent(path)}`);
-    currentPath = data.path;
-    pathInput.value = data.path;
-    breadcrumb.textContent = data.path;
-
-    if (data.entries.length === 0) {
-      list.innerHTML = '<div class="loading">空目录</div>';
-      return;
-    }
-
-    list.innerHTML = data.entries.map(entry => {
-      const icon = entry.is_dir ? '📁' : '📄';
-      const size = entry.is_dir ? '' : formatSize(entry.size);
-      return `<div class="file-item" data-path="${escapeAttr(entry.path)}" data-is-dir="${entry.is_dir}">
-        <span class="file-icon ${entry.is_dir ? 'dir' : ''}">${icon}</span>
-        <span class="file-name">${escapeHtml(entry.name)}</span>
-        <span class="file-size">${size}</span>
-      </div>`;
-    }).join('');
-
-    list.querySelectorAll('.file-item').forEach(item => {
-      item.addEventListener('click', () => {
-        if (item.dataset.isDir === 'true') {
-          loadFiles(item.dataset.path);
-        }
-      });
-      item.addEventListener('dblclick', () => {
-        if (item.dataset.isDir === 'true') {
-          terminalCwd.value = item.dataset.path;
-          switchPage('terminal');
-        }
-      });
-    });
-  } catch (e) {
-    list.innerHTML = `<div class="loading">错误: ${escapeHtml(e.message)}</div>`;
-  }
-}
-
-document.getElementById('files-go').addEventListener('click', () => {
-  loadFiles(document.getElementById('files-path').value.trim());
-});
-
-document.getElementById('files-up').addEventListener('click', () => {
-  const parent = currentPath.replace(/[/\\]$/, '').replace(/[/\\][^/\\]+$/, '');
-  if (parent) loadFiles(parent);
-});
-
-// --- Notes ---
-
-let notes = [];
-let activeNoteId = null;
-
-async function loadNotes() {
-  try {
-    notes = await api('/notes');
-    document.getElementById('note-count').textContent = notes.length;
-    renderNotesList();
-  } catch (e) {
-    console.error('加载笔记失败:', e);
-  }
-}
-
-function renderNotesList() {
-  const list = document.getElementById('notes-list');
-  if (notes.length === 0) {
-    list.innerHTML = '<div class="loading">暂无笔记</div>';
-    return;
-  }
-
-  list.innerHTML = notes.map(note => `
-    <div class="note-item ${note.id === activeNoteId ? 'active' : ''}" data-id="${note.id}">
-      <div class="note-item-title">${escapeHtml(note.title || '无标题')}</div>
-      <div class="note-item-date">${formatDate(note.updated_at)}</div>
-    </div>
-  `).join('');
-
-  list.querySelectorAll('.note-item').forEach(item => {
-    item.addEventListener('click', () => selectNote(item.dataset.id));
-  });
-}
-
-function selectNote(id) {
-  activeNoteId = id;
-  const note = notes.find(n => n.id === id);
-  if (!note) return;
-
-  document.getElementById('note-title').value = note.title;
-  document.getElementById('note-tags').value = (note.tags || []).join(', ');
-  document.getElementById('note-content').value = note.content;
-  renderNotesList();
-}
-
-function clearEditor() {
-  activeNoteId = null;
-  document.getElementById('note-title').value = '';
-  document.getElementById('note-tags').value = '';
-  document.getElementById('note-content').value = '';
-  renderNotesList();
-}
-
-document.getElementById('note-new').addEventListener('click', clearEditor);
-
-document.getElementById('note-save').addEventListener('click', async () => {
-  const title = document.getElementById('note-title').value.trim();
-  const content = document.getElementById('note-content').value;
-  const tags = document.getElementById('note-tags').value
-    .split(',').map(t => t.trim()).filter(Boolean);
-
-  if (!title) {
-    alert('请输入标题');
-    return;
-  }
-
-  try {
-    if (activeNoteId) {
-      await api(`/notes/${activeNoteId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, content, tags }),
-      });
-    } else {
-      const note = await api('/notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, content, tags }),
-      });
-      activeNoteId = note.id;
-    }
-    await loadNotes();
-    selectNote(activeNoteId);
-  } catch (e) {
-    alert(`保存失败: ${e.message}`);
-  }
-});
-
-document.getElementById('note-delete').addEventListener('click', async () => {
-  if (!activeNoteId) return;
-  if (!confirm('确定删除这条笔记？')) return;
-
-  try {
-    await api(`/notes/${activeNoteId}`, { method: 'DELETE' });
-    clearEditor();
-    await loadNotes();
-  } catch (e) {
-    alert(`删除失败: ${e.message}`);
-  }
-});
 
 // --- Utilities ---
 
@@ -304,5 +136,4 @@ function formatDate(iso) {
 // --- Init ---
 
 checkHealth();
-loadNotes();
 setInterval(checkHealth, 30000);
