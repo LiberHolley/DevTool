@@ -4,13 +4,16 @@ let savedApps = [];
 let installedApps = [];
 let manualPickPath = null;
 let searchDebounce = null;
+const appIconBlobCache = new Map();
 
 function initApps() {
   bindAppsEvents();
 }
 
 function bindAppsEvents() {
-  document.getElementById('apps-add-btn').addEventListener('click', openAppsModal);
+  document.getElementById('apps-panel')?.addEventListener('click', (e) => {
+    if (e.target.closest('#apps-add-btn')) openAppsModal();
+  });
   document.querySelectorAll('[data-close-apps-modal]').forEach(el => {
     el.addEventListener('click', closeAppsModal);
   });
@@ -25,12 +28,19 @@ function bindAppsEvents() {
 }
 
 async function loadApps() {
+  const grid = document.getElementById('apps-grid');
+  const overlay = document.getElementById('apps-empty-overlay');
+  if (grid) grid.innerHTML = '<div class="loading">加载中...</div>';
+  if (overlay) overlay.classList.add('hidden');
+
   try {
     savedApps = await api('/apps');
     renderAppsGrid();
   } catch (e) {
-    document.getElementById('apps-grid').innerHTML =
-      `<div class="loading">加载失败: ${escapeHtml(e.message)}</div>`;
+    if (grid) {
+      grid.innerHTML = `<div class="loading">加载失败: ${escapeHtml(e.message)}</div>`;
+    }
+    if (overlay) overlay.classList.add('hidden');
   }
 }
 
@@ -38,28 +48,78 @@ function appIconUrl(path) {
   return `/api/apps/icon?path=${encodeURIComponent(path)}`;
 }
 
+function showAppIconFallback(img) {
+  img.classList.add('hidden');
+  const fallback = img.nextElementSibling;
+  if (fallback) fallback.classList.add('visible');
+}
+
+async function loadAppIconImg(img) {
+  const path = img.dataset.iconPath;
+  if (!path) return;
+
+  if (appIconBlobCache.has(path)) {
+    const cached = appIconBlobCache.get(path);
+    if (cached) img.src = cached;
+    else showAppIconFallback(img);
+    return;
+  }
+
+  try {
+    const token = getSessionToken();
+    const headers = token ? { 'X-DevTool-Session': token } : {};
+    const res = await fetch(appIconUrl(path), { headers });
+    if (!res.ok) throw new Error('icon load failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    appIconBlobCache.set(path, url);
+    img.src = url;
+  } catch {
+    appIconBlobCache.set(path, null);
+    showAppIconFallback(img);
+  }
+}
+
+async function hydrateAppIcons(root) {
+  if (!root) return;
+  const imgs = root.querySelectorAll('img.app-icon-img[data-icon-path]');
+  if (!imgs.length) return;
+  if (typeof whenUserSessionReady === 'function') {
+    await whenUserSessionReady();
+  }
+  imgs.forEach((img) => loadAppIconImg(img));
+}
+
 function appIconHtml(path, name, sizeClass = 'app-icon-lg') {
   const letter = (name || '?').charAt(0).toUpperCase();
   return `
     <span class="app-icon-wrap ${sizeClass}">
-      <img src="${appIconUrl(path)}" alt="" class="app-icon-img" loading="lazy"
-        onerror="this.classList.add('hidden'); this.nextElementSibling.classList.add('visible')">
+      <img data-icon-path="${escapeAttr(path)}" alt="" class="app-icon-img" loading="lazy">
       <span class="app-icon-fallback">${escapeHtml(letter)}</span>
     </span>`;
 }
 
+function appsAddButtonHtml() {
+  return `
+    <button type="button" id="apps-add-btn" class="apps-add-tile" aria-label="添加软件" title="添加软件">
+      <span class="apps-add-tile-icon" aria-hidden="true">+</span>
+    </button>`;
+}
+
+function updateAppsEmptyState() {
+  const overlay = document.getElementById('apps-empty-overlay');
+  const msgEl = document.getElementById('apps-empty-message');
+  const empty = savedApps.length === 0;
+
+  if (overlay) overlay.classList.add('hidden');
+  if (msgEl && empty) msgEl.textContent = '暂无软件，点击 + 添加';
+}
+
 function renderAppsGrid() {
   const grid = document.getElementById('apps-grid');
-  if (savedApps.length === 0) {
-    grid.innerHTML = `
-      <div class="apps-empty">
-        <p>还没有添加软件</p>
-        <button class="btn btn-primary" onclick="openAppsModal()">+ 添加软件</button>
-      </div>`;
-    return;
-  }
+  updateAppsEmptyState();
 
-  grid.innerHTML = savedApps.map(app => `
+  const cardsHtml = savedApps.map(app => `
     <div class="app-card" data-id="${app.id}">
       <button class="app-launch-btn" title="启动">
         ${appIconHtml(app.path, app.name, 'app-icon-lg')}
@@ -69,6 +129,10 @@ function renderAppsGrid() {
       <button class="app-remove-btn" data-id="${app.id}" title="移除">×</button>
     </div>
   `).join('');
+
+  grid.innerHTML = cardsHtml + appsAddButtonHtml();
+
+  hydrateAppIcons(grid);
 
   grid.querySelectorAll('.app-launch-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -146,6 +210,8 @@ function renderInstalledList() {
     </div>
   `).join('');
 
+  hydrateAppIcons(list);
+
   list.querySelectorAll('.apps-installed-item').forEach(item => {
     item.addEventListener('click', () => {
       const app = installedApps[Number(item.dataset.idx)];
@@ -201,6 +267,7 @@ function showManualPreview(path) {
   const preview = document.getElementById('apps-manual-icon');
   if (preview) {
     preview.innerHTML = appIconHtml(path, path.split(/[/\\]/).pop(), 'app-icon-sm');
+    hydrateAppIcons(preview);
   }
 }
 
@@ -227,3 +294,32 @@ async function addManualApp() {
 }
 
 initApps();
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const card = e.target.closest('.app-card');
+    if (card && card.closest('#page-apps')) {
+      const id = card.dataset.id;
+      return {
+        items: [
+          { id: 'launch', label: t('ctx.launch') },
+          { id: '_sep' },
+          { id: 'remove', label: t('ctx.removeFromList'), danger: true },
+        ],
+        state: { id },
+        onAction: (action, ctx) => {
+          if (action === 'launch') launchApp(ctx.id);
+          if (action === 'remove') {
+            if (!confirm('从列表中移除此软件？')) return;
+            api(`/apps/${ctx.id}`, { method: 'DELETE' }).then(() => loadApps()).catch((err) => alert(err.message));
+          }
+        },
+      };
+    }
+    const installed = e.target.closest('.apps-installed-item');
+    if (installed && installed.closest('#apps-modal')) {
+      return { mirror: true };
+    }
+    return null;
+  }, 50);
+}

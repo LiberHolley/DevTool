@@ -2,28 +2,45 @@
 
 const FILES_VIEW_KEY = 'devtools_files_view_mode';
 const FILES_PREVIEW_WIDTH_KEY = 'devtools_files_preview_width';
-const FILES_PREVIEW_COLLAPSED_KEY = 'devtools_files_preview_collapsed';
-const FILES_PREVIEW_WIDTH_DEFAULT = 320;
-const FILES_PREVIEW_WIDTH_MIN = 200;
-const FILES_PREVIEW_WIDTH_MAX_RATIO = 0.65;
+const FILES_PREVIEW_OPEN_KEY = 'devtools_files_preview_open';
+const FILES_PREVIEW_COLLAPSED_LEGACY_KEY = 'devtools_files_preview_collapsed';
+const FILES_PREVIEW_WIDTH_DEFAULT = 0;
+const FILES_PREVIEW_WIDTH_MIN = 240;
+const FILES_PREVIEW_WIDTH_DEFAULT_RATIO = 0.45;
+const FILES_PREVIEW_WIDTH_MAX_RATIO = 0.82;
 const IMAGE_EXTS = new Set([
-  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico', '.avif',
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico', '.avif', '.tif', '.tiff',
 ]);
-const VIDEO_EXTS = new Set(['.mp4', '.webm', '.ogg', '.ogv', '.mov', '.m4v']);
-const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.oga', '.m4a', '.aac', '.flac']);
+const VIDEO_EXTS = new Set(['.mp4', '.webm', '.ogg', '.ogv', '.mov', '.m4v', '.mkv', '.avi']);
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.oga', '.m4a', '.aac', '.flac', '.wma']);
+const PDF_EXTS = new Set(['.pdf']);
+const MARKDOWN_EXTS = new Set(['.md', '.markdown']);
+const HTML_FILE_EXTS = new Set(['.html', '.htm', '.xhtml']);
+const OFFICE_PREVIEW_EXTS = new Set([
+  '.docx', '.xlsx', '.xlsm', '.xls', '.pptx', '.csv',
+  '.rtf', '.odt', '.ods', '.odp', '.epub',
+]);
+const ARCHIVE_EXTS = new Set(['.zip', '.tar', '.gz', '.tgz', '.bz2', '.xz', '.7z', '.rar']);
 const TEXT_EXTS = new Set([
-  '.txt', '.md', '.markdown', '.json', '.xml', '.html', '.htm', '.css', '.js', '.ts',
-  '.jsx', '.tsx', '.vue', '.py', '.java', '.c', '.cpp', '.h', '.hpp', '.cs', '.go',
+  '.txt', '.json', '.xml', '.css', '.js', '.ts', '.tsx', '.jsx',
+  '.vue', '.py', '.java', '.c', '.cpp', '.h', '.hpp', '.cs', '.go',
   '.rs', '.rb', '.php', '.sql', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf',
-  '.log', '.sh', '.bat', '.ps1', '.env', '.csv', '.gitignore', '.dockerfile',
+  '.log', '.sh', '.bat', '.ps1', '.env', '.gitignore', '.dockerfile',
+  '.gradle', '.properties', '.cmake', '.mdown', '.tex', '.lua', '.r', '.swift',
+  '.kt', '.scala', '.clj', '.hs', '.zig', '.dart', '.graphql', '.wasm', '.reg',
+]);
+const RICH_PREVIEW_EXTS = new Set([
+  ...MARKDOWN_EXTS,
+  ...HTML_FILE_EXTS,
+  ...OFFICE_PREVIEW_EXTS,
+  ...ARCHIVE_EXTS,
+  '.json',
 ]);
 
 let filesTabManager = null;
 let filesPageInitialized = false;
 const filesPreviewBlobUrls = new Map();
 const filesThumbBlobUrls = new Map();
-let filesContextMenuEl = null;
-let filesContextState = null;
 const filesThumbObservers = new Map();
 
 const FILES_VIEW_MODES = ['details', 'icons-md', 'thumb'];
@@ -39,11 +56,94 @@ function normalizeFilesViewMode(mode) {
 }
 
 function getFilesViewMode() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('files.view_mode');
+    if (scoped) return normalizeFilesViewMode(scoped);
+    const legacy = uiGetGlobal('files_view_mode_legacy');
+    if (legacy) return normalizeFilesViewMode(legacy);
+  }
   return normalizeFilesViewMode(localStorage.getItem(FILES_VIEW_KEY));
 }
 
 function setFilesViewMode(mode) {
-  localStorage.setItem(FILES_VIEW_KEY, normalizeFilesViewMode(mode));
+  const normalized = normalizeFilesViewMode(mode);
+  if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetProjectScoped('files.view_mode', normalized);
+  }
+  localStorage.setItem(FILES_VIEW_KEY, normalized);
+}
+
+function getFilesPreviewOpenStored() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('files.preview_open');
+    if (scoped === true || scoped === false) return scoped;
+    const legacy = uiGetGlobal('files_preview_open_legacy');
+    if (legacy === true || legacy === false) return legacy;
+  }
+  const stored = localStorage.getItem(FILES_PREVIEW_OPEN_KEY);
+  if (stored !== null) return stored === '1';
+  const legacy = localStorage.getItem(FILES_PREVIEW_COLLAPSED_LEGACY_KEY);
+  if (legacy !== null) return legacy === '0';
+  return false;
+}
+
+function isFilesPreviewOpen(panelEl) {
+  return panelEl.querySelector('.files-panel')?.classList.contains('preview-open');
+}
+
+function getSelectedFileEntry(panelEl, tab) {
+  if (!tab?.selectedPath) return null;
+  const item = panelEl.querySelector(`.file-item[data-path="${CSS.escape(tab.selectedPath)}"]`);
+  if (!item) {
+    return {
+      path: tab.selectedPath,
+      name: pathBasename(tab.selectedPath),
+      is_dir: false,
+    };
+  }
+  return {
+    path: item.dataset.path,
+    name: item.dataset.name || '',
+    is_dir: item.dataset.isDir === 'true',
+  };
+}
+
+function refreshFilesPreviewForPanel(panelEl) {
+  const tabId = panelEl.dataset.id;
+  const tab = tabId && filesTabManager ? filesTabManager.getTab(tabId) : null;
+  showFilesPreview(panelEl, getSelectedFileEntry(panelEl, tab));
+}
+
+function setFilesPreviewOpen(panelEl, open, persist = true) {
+  if (persist) {
+    if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetProjectScoped('files.preview_open', open);
+    }
+    localStorage.setItem(FILES_PREVIEW_OPEN_KEY, open ? '1' : '0');
+  }
+
+  const panel = panelEl.querySelector('.files-panel');
+  const split = panelEl.querySelector('.files-split');
+  const shell = panelEl.querySelector('.files-preview-shell');
+  const btn = panelEl.querySelector('.files-preview-toggle');
+  if (panel) panel.classList.toggle('preview-open', open);
+  if (split) split.classList.toggle('preview-open', open);
+  if (shell) shell.classList.toggle('hidden', !open);
+  if (btn) {
+    btn.classList.toggle('active', open);
+    btn.setAttribute('aria-pressed', open ? 'true' : 'false');
+  }
+
+  if (open) {
+    setFilesPreviewWidth(getFilesPreviewWidth(panelEl), panelEl, false);
+    refreshFilesPreviewForPanel(panelEl);
+  } else {
+    revokePreviewBlob(panelEl);
+    const body = panelEl.querySelector('.files-preview-body');
+    const title = panelEl.querySelector('.files-preview-title');
+    if (title) title.textContent = '预览';
+    if (body) body.innerHTML = '<div class="files-preview-empty">选择文件或文件夹以预览</div>';
+  }
 }
 
 function pathBasename(path) {
@@ -124,17 +224,79 @@ function getFileGlyph(entry) {
 function getPreviewKind(entry) {
   if (entry.is_dir) return 'folder';
   const ext = fileExtension(entry.name);
+  const name = (entry.name || '').toLowerCase();
   if (IMAGE_EXTS.has(ext)) return 'image';
   if (VIDEO_EXTS.has(ext)) return 'video';
   if (AUDIO_EXTS.has(ext)) return 'audio';
+  if (PDF_EXTS.has(ext)) return 'pdf';
+  if (MARKDOWN_EXTS.has(ext)) return 'markdown';
+  if (HTML_FILE_EXTS.has(ext)) return 'html-file';
+  if (OFFICE_PREVIEW_EXTS.has(ext)) return 'office';
+  if (ARCHIVE_EXTS.has(ext) || name.endsWith('.tar.gz') || name.endsWith('.tar.bz2')) return 'archive';
+  if (ext === '.json') return 'rich';
   if (TEXT_EXTS.has(ext)) return 'text';
   return 'binary';
+}
+
+function storePreviewBlobUrl(panelEl, url) {
+  const key = panelEl.dataset.panelKey || panelEl.id || 'default';
+  filesPreviewBlobUrls.set(key, url);
+}
+
+async function renderMediaFilesPreview(panelEl, body, entry, kind) {
+  const blob = await fetchFileBlob(entry.path);
+  const url = URL.createObjectURL(blob);
+  storePreviewBlobUrl(panelEl, url);
+  if (kind === 'image') {
+    body.innerHTML = `
+      <div class="files-preview-media-wrap files-preview-media-fill">
+        <img class="files-preview-image files-preview-image-fill" src="${url}" alt="${escapeAttr(entry.name)}">
+      </div>`;
+    return;
+  }
+  if (kind === 'video') {
+    body.innerHTML = `
+      <div class="files-preview-media-wrap files-preview-media-fill">
+        <video class="files-preview-video files-preview-video-fill" controls src="${url}"></video>
+      </div>`;
+    return;
+  }
+  body.innerHTML = `
+    <div class="files-preview-media-wrap files-preview-audio-wrap files-preview-media-fill">
+      <audio class="files-preview-audio" controls src="${url}"></audio>
+    </div>`;
+}
+
+async function renderPdfFilesPreview(panelEl, body, entry) {
+  const blob = await fetchFileBlob(entry.path);
+  const url = URL.createObjectURL(blob);
+  storePreviewBlobUrl(panelEl, url);
+  body.innerHTML = `
+    <div class="files-preview-pdf-wrap">
+      <iframe class="files-preview-pdf-frame" title="${escapeAttr(entry.name)}" src="${url}"></iframe>
+    </div>`;
 }
 
 function ensureTabHistory(tab) {
   if (!tab.history || tab.history.length === 0) {
     tab.history = tab.path ? [tab.path] : [];
     tab.historyIndex = tab.path ? 0 : -1;
+  }
+}
+
+function ensureTabRootPath(tab) {
+  if (tab.rootPath) return;
+  if (tab.history?.length) {
+    tab.rootPath = tab.history[0];
+    return;
+  }
+  if (tab.path) tab.rootPath = tab.path;
+}
+
+function ensureTabTitle(tab) {
+  ensureTabRootPath(tab);
+  if (tab.rootPath) {
+    tab.title = pathBasename(tab.rootPath);
   }
 }
 
@@ -160,6 +322,7 @@ async function createFilesTabFromPicker() {
   const tab = {
     id: generateTabId(),
     path,
+    rootPath: path,
     title: pathBasename(path),
     viewMode: getFilesViewMode(),
     selectedPath: null,
@@ -396,6 +559,53 @@ async function openFilesFullscreenViewer(entry) {
       return;
     }
 
+    if (kind === 'pdf') {
+      const blob = await fetchFileBlob(entry.path);
+      const url = URL.createObjectURL(blob);
+      filesFullscreenBlobUrl = url;
+      body.innerHTML = `
+        <iframe class="files-fullscreen-pdf" title="${escapeAttr(entry.name)}" src="${url}"></iframe>`;
+      return;
+    }
+
+    if (
+      kind === 'markdown' || kind === 'html-file' || kind === 'office'
+      || kind === 'archive' || kind === 'rich'
+    ) {
+      const data = await api(`/files/rich-preview?path=${encodeURIComponent(entry.path)}`);
+      const footer = buildRichPreviewFooter(data);
+      if (data.format === 'markdown') {
+        const rendered = typeof renderMarkdown === 'function'
+          ? renderMarkdown(data.content || '')
+          : escapeHtml(data.content || '');
+        body.innerHTML = `
+          <div class="markdown-body files-fullscreen-markdown">${rendered}</div>
+          ${footer}`;
+        return;
+      }
+      if (data.format === 'html') {
+        body.innerHTML = `
+          <div class="markdown-body files-fullscreen-markdown files-preview-office-html">${data.content || ''}</div>
+          ${footer}`;
+        return;
+      }
+      if (data.format === 'text') {
+        body.innerHTML = `
+          <pre class="files-fullscreen-text">${escapeHtml(data.content || '')}</pre>
+          ${footer}`;
+        return;
+      }
+      if (data.format === 'pdf') {
+        const blob = await fetchFileBlob(entry.path);
+        const url = URL.createObjectURL(blob);
+        filesFullscreenBlobUrl = url;
+        body.innerHTML = `
+          <iframe class="files-fullscreen-pdf" title="${escapeAttr(entry.name)}" src="${url}"></iframe>
+          ${footer}`;
+        return;
+      }
+    }
+
     if (kind === 'text') {
       const data = await api(`/files/text-preview?path=${encodeURIComponent(entry.path)}`);
       const trunc = data.truncated ? '<p class="files-preview-hint">内容已截断</p>' : '';
@@ -517,61 +727,11 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
   await Promise.all(Array.from({ length: Math.min(concurrency, ordered.length) }, () => worker()));
 }
 
-function ensureFilesContextMenu() {
-  if (filesContextMenuEl) return filesContextMenuEl;
-  filesContextMenuEl = document.createElement('div');
-  filesContextMenuEl.id = 'files-context-menu';
-  filesContextMenuEl.className = 'files-context-menu hidden';
-  filesContextMenuEl.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action]');
-    if (!btn || !filesContextState) return;
-    handleFilesContextAction(btn.dataset.action);
-  });
-  document.body.appendChild(filesContextMenuEl);
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#files-context-menu')) hideFilesContextMenu();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hideFilesContextMenu();
-  });
-  return filesContextMenuEl;
-}
-
 function hideFilesContextMenu() {
-  if (filesContextMenuEl) filesContextMenuEl.classList.add('hidden');
-  filesContextState = null;
+  if (typeof hideAppContextMenu === 'function') hideAppContextMenu();
 }
 
-function showFilesContextMenu(x, y, tab, panelEl, entry) {
-  const menu = ensureFilesContextMenu();
-  filesContextState = { tab, panelEl, entry };
-
-  const isDir = entry.is_dir;
-  menu.innerHTML = `
-    <button type="button" class="files-ctx-item" data-action="open">${isDir ? '打开' : '打开'}</button>
-    <div class="files-ctx-sep"></div>
-    <button type="button" class="files-ctx-item" data-action="copy">复制</button>
-    <div class="files-ctx-sep"></div>
-    <button type="button" class="files-ctx-item" data-action="copy-rel">复制相对路径</button>
-    <button type="button" class="files-ctx-item" data-action="copy-abs">复制绝对路径</button>
-    <div class="files-ctx-sep"></div>
-    <button type="button" class="files-ctx-item" data-action="delete">删除</button>
-    <div class="files-ctx-sep"></div>
-    <button type="button" class="files-ctx-item" data-action="properties">属性</button>
-  `;
-
-  menu.classList.remove('hidden');
-  menu.style.visibility = 'hidden';
-  const mw = menu.offsetWidth;
-  const mh = menu.offsetHeight;
-  menu.style.left = `${Math.min(x, window.innerWidth - mw - 8)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - mh - 8)}px`;
-  menu.style.visibility = '';
-}
-
-async function handleFilesContextAction(action) {
-  const ctx = filesContextState;
-  hideFilesContextMenu();
+async function handleFilesContextAction(action, ctx) {
   if (!ctx) return;
   const { tab, panelEl, entry } = ctx;
   const root = tab.path || '';
@@ -655,33 +815,87 @@ async function showFilesPropertiesModal(entry, root) {
   overlay.classList.remove('hidden');
 
   try {
-    const q = new URLSearchParams({ path: entry.path });
-    if (root) q.set('root', root);
-    const props = await api(`/files/properties?${q.toString()}`);
-    const attr = props.attributes || {};
-    const attrParts = [];
-    if (attr.readonly) attrParts.push('只读');
-    if (attr.hidden) attrParts.push('隐藏');
-    if (attr.system) attrParts.push('系统');
-    if (attr.archive) attrParts.push('存档');
-    const rows = [
-      ['名称', props.name],
-      ['类型', props.kind],
-      ['位置', props.path],
-      ['相对路径', props.relative_path || '—'],
-      ['大小', props.is_dir ? '—' : formatSize(props.size)],
-      ['创建时间', formatFileDate(props.created)],
-      ['修改时间', formatFileDate(props.modified)],
-      ['访问时间', formatFileDate(props.accessed)],
-    ];
-    if (attrParts.length) rows.push(['属性', attrParts.join('、')]);
-
-    body.innerHTML = `<dl class="files-props-list">${rows.map(([k, v]) =>
-      `<div class="files-props-row"><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`
-    ).join('')}</dl>`;
+    const props = await loadFileProperties(entry, root);
+    body.innerHTML = renderPropertiesListHtml(propertiesRowsFromProps(props));
   } catch (e) {
     body.innerHTML = `<div class="files-preview-error">${escapeHtml(e.message)}</div>`;
   }
+}
+
+function getFilesTabRoot(tab) {
+  if (!tab) return '';
+  ensureTabRootPath(tab);
+  return tab.rootPath || tab.path || '';
+}
+
+function propertiesRowsFromProps(props) {
+  const attr = props.attributes || {};
+  const attrParts = [];
+  if (attr.readonly) attrParts.push('只读');
+  if (attr.hidden) attrParts.push('隐藏');
+  if (attr.system) attrParts.push('系统');
+  if (attr.archive) attrParts.push('存档');
+  const rows = [
+    ['名称', props.name],
+    ['类型', props.kind],
+    ['位置', props.path],
+    ['相对路径', props.relative_path || '—'],
+    ['大小', props.is_dir ? '—' : formatSize(props.size)],
+    ['创建时间', formatFileDate(props.created)],
+    ['修改时间', formatFileDate(props.modified)],
+    ['访问时间', formatFileDate(props.accessed)],
+  ];
+  if (attrParts.length) rows.push(['属性', attrParts.join('、')]);
+  return rows;
+}
+
+function renderPropertiesListHtml(rows, listClass = 'files-props-list') {
+  return `<dl class="${listClass}">${rows.map(([k, v]) =>
+    `<div class="files-props-row"><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`
+  ).join('')}</dl>`;
+}
+
+async function loadFileProperties(entry, root) {
+  const q = new URLSearchParams({ path: entry.path });
+  if (root) q.set('root', root);
+  return await api(`/files/properties?${q.toString()}`);
+}
+
+function buildFilesPreviewInfoHtml(entry, props, options = {}) {
+  const glyph = options.glyph || getFileGlyph(entry);
+  const extraHtml = options.extraHtml || '';
+  const actionsHtml = options.actionsHtml || '';
+  return `
+    <div class="files-preview-info">
+      <div class="files-preview-info-icon" aria-hidden="true">${glyph}</div>
+      ${renderPropertiesListHtml(propertiesRowsFromProps(props), 'files-props-list files-preview-props')}
+      ${extraHtml}
+      ${actionsHtml ? `<div class="files-preview-actions">${actionsHtml}</div>` : ''}
+    </div>`;
+}
+
+function bindFilesPreviewFolderActions(body, entry, tab, panelEl) {
+  body.querySelector('.files-preview-open-dir')?.addEventListener('click', () => {
+    if (tab) navigateFiles(tab, panelEl, entry.path);
+  });
+  body.querySelector('.files-preview-cwd-btn')?.addEventListener('click', () => {
+    setTerminalCwd(entry.path);
+    switchPage('terminal');
+  });
+}
+
+function bindFilesPreviewOpenSystem(body, entry) {
+  body.querySelector('.files-preview-open-system')?.addEventListener('click', async () => {
+    try {
+      await api('/files/open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: entry.path }),
+      });
+    } catch (e) {
+      alert(`打开失败: ${e.message}`);
+    }
+  });
 }
 
 async function fetchFileBlob(path) {
@@ -695,39 +909,80 @@ async function fetchFileBlob(path) {
   return res.blob();
 }
 
-function formatFileDate(iso) {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('zh-CN', {
-      year: 'numeric', month: 'short', day: 'numeric',
-      hour: '2-digit', minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
+function buildRichPreviewFooter(data) {
+  const hints = [];
+  if (data?.truncated) hints.push('内容已截断');
+  if (data?.hint) hints.push(data.hint);
+  if (!hints.length) return '';
+  return `<p class="files-preview-hint">${escapeHtml(hints.join('；'))}</p>`;
 }
 
-function renderPreviewMeta(entry) {
-  const rows = [
-    ['名称', entry.name],
-    ['路径', entry.path],
-    ['类型', entry.is_dir ? '文件夹' : '文件'],
-  ];
-  if (!entry.is_dir && entry.size != null) {
-    rows.push(['大小', formatSize(entry.size)]);
+async function renderRichFilesPreview(panelEl, body, entry, kind) {
+  const data = await api(`/files/rich-preview?path=${encodeURIComponent(entry.path)}`);
+  const footer = buildRichPreviewFooter(data);
+
+  if (data.format === 'markdown') {
+    const rendered = typeof renderMarkdown === 'function'
+      ? renderMarkdown(data.content || '')
+      : escapeHtml(data.content || '');
+    body.innerHTML = `
+      <div class="files-preview-rich markdown-body">${rendered}</div>
+      ${footer}`;
+    return;
   }
-  if (entry.modified) {
-    rows.push(['修改时间', formatFileDate(entry.modified)]);
+
+  if (data.format === 'html') {
+    if (data.source === 'file' || kind === 'html-file') {
+      body.innerHTML = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'files-preview-rich files-preview-html-frame-wrap';
+      const iframe = document.createElement('iframe');
+      iframe.className = 'files-preview-html-frame';
+      iframe.setAttribute('sandbox', '');
+      iframe.srcdoc = data.content || '';
+      wrap.appendChild(iframe);
+      body.appendChild(wrap);
+      if (footer) {
+        const foot = document.createElement('div');
+        foot.innerHTML = footer;
+        body.appendChild(foot.firstElementChild);
+      }
+      return;
+    }
+    body.innerHTML = `
+      <div class="files-preview-rich markdown-body files-preview-office-html">${data.content || ''}</div>
+      ${footer}`;
+    return;
   }
-  return `<dl class="files-preview-meta">${rows.map(([k, v]) =>
-    `<div class="files-preview-meta-row"><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`
-  ).join('')}</dl>`;
+
+  if (data.format === 'text') {
+    body.innerHTML = `
+      <pre class="files-preview-text files-preview-text-fill">${escapeHtml(data.content || '')}</pre>
+      ${footer}`;
+    return;
+  }
+
+  if (data.format === 'pdf') {
+    await renderPdfFilesPreview(panelEl, body, entry);
+    if (footer) {
+      const foot = document.createElement('div');
+      foot.innerHTML = footer;
+      body.appendChild(foot.firstElementChild);
+    }
+    return;
+  }
+
+  throw new Error('无法显示预览');
 }
 
 async function showFilesPreview(panelEl, entry) {
   const body = panelEl.querySelector('.files-preview-body');
   const title = panelEl.querySelector('.files-preview-title');
   if (!body) return;
+
+  const tabId = panelEl.dataset.id || panelEl.closest('[data-id]')?.dataset.id;
+  const tab = tabId && filesTabManager ? filesTabManager.getTab(tabId) : null;
+  const root = getFilesTabRoot(tab);
 
   revokePreviewBlob(panelEl);
   if (!entry) {
@@ -743,94 +998,81 @@ async function showFilesPreview(panelEl, entry) {
 
   try {
     if (kind === 'folder') {
-      let childHint = '';
+      let extraHtml = '';
       try {
         const data = await api(`/files?path=${encodeURIComponent(entry.path)}`);
-        childHint = `<p class="files-preview-hint">包含 ${data.entries.length} 个项目</p>`;
+        extraHtml = `<p class="files-preview-hint files-preview-info-hint">包含 ${data.entries.length} 个项目</p>`;
       } catch {
         /* ignore */
       }
-      body.innerHTML = `
-        <div class="files-preview-folder">
-          <div class="files-preview-folder-icon" aria-hidden="true">📁</div>
-          ${renderPreviewMeta(entry)}
-          ${childHint}
-          <div class="files-preview-actions">
-            <button type="button" class="btn btn-sm files-preview-open-dir">打开此文件夹</button>
-            <button type="button" class="btn btn-sm files-preview-cwd-btn">设为终端目录</button>
-          </div>
-        </div>`;
-      body.querySelector('.files-preview-open-dir')?.addEventListener('click', () => {
-        const tabId = panelEl.closest('[data-id]')?.dataset.id;
-        const tab = filesTabManager?.getTab(tabId);
-        if (tab) navigateFiles(tab, panelEl, entry.path);
+      const props = await loadFileProperties(entry, root);
+      body.innerHTML = buildFilesPreviewInfoHtml(entry, props, {
+        glyph: '📁',
+        extraHtml,
+        actionsHtml: `
+          <button type="button" class="btn btn-sm files-preview-open-dir">打开此文件夹</button>
+          <button type="button" class="btn btn-sm files-preview-cwd-btn">设为终端目录</button>`,
       });
-      body.querySelector('.files-preview-cwd-btn')?.addEventListener('click', () => {
-        setTerminalCwd(entry.path);
-        switchPage('terminal');
-      });
+      bindFilesPreviewFolderActions(body, entry, tab, panelEl);
       return;
     }
 
-    if (kind === 'image') {
-      const blob = await fetchFileBlob(entry.path);
-      const url = URL.createObjectURL(blob);
-      const key = panelEl.dataset.panelKey || panelEl.id || 'default';
-      filesPreviewBlobUrls.set(key, url);
-      body.innerHTML = `
-        <div class="files-preview-media-wrap">
-          <img class="files-preview-image" src="${url}" alt="${escapeAttr(entry.name)}">
-        </div>
-        ${renderPreviewMeta(entry)}`;
+    if (kind === 'image' || kind === 'video' || kind === 'audio') {
+      await renderMediaFilesPreview(panelEl, body, entry, kind);
       return;
     }
 
-    if (kind === 'video') {
-      const blob = await fetchFileBlob(entry.path);
-      const url = URL.createObjectURL(blob);
-      const key = panelEl.dataset.panelKey || panelEl.id || 'default';
-      filesPreviewBlobUrls.set(key, url);
-      body.innerHTML = `
-        <div class="files-preview-media-wrap">
-          <video class="files-preview-video" controls src="${url}"></video>
-        </div>
-        ${renderPreviewMeta(entry)}`;
+    if (kind === 'pdf') {
+      await renderPdfFilesPreview(panelEl, body, entry);
       return;
     }
 
-    if (kind === 'audio') {
-      const blob = await fetchFileBlob(entry.path);
-      const url = URL.createObjectURL(blob);
-      const key = panelEl.dataset.panelKey || panelEl.id || 'default';
-      filesPreviewBlobUrls.set(key, url);
-      body.innerHTML = `
-        <div class="files-preview-media-wrap files-preview-audio-wrap">
-          <audio class="files-preview-audio" controls src="${url}"></audio>
-        </div>
-        ${renderPreviewMeta(entry)}`;
+    if (
+      kind === 'markdown' || kind === 'html-file' || kind === 'office'
+      || kind === 'archive' || kind === 'rich'
+    ) {
+      await renderRichFilesPreview(panelEl, body, entry, kind);
       return;
     }
 
     if (kind === 'text') {
-      const data = await api(`/files/text-preview?path=${encodeURIComponent(entry.path)}`);
-      const trunc = data.truncated ? '<p class="files-preview-hint">内容已截断</p>' : '';
-      body.innerHTML = `
-        <pre class="files-preview-text">${escapeHtml(data.content || '')}</pre>
-        ${trunc}
-        ${renderPreviewMeta(entry)}`;
-      return;
+      try {
+        const data = await api(`/files/text-preview?path=${encodeURIComponent(entry.path)}`);
+        const trunc = data.truncated ? '<p class="files-preview-hint">内容已截断</p>' : '';
+        body.innerHTML = `
+          <pre class="files-preview-text files-preview-text-fill">${escapeHtml(data.content || '')}</pre>
+          ${trunc}`;
+        return;
+      } catch {
+        /* 后端判定为二进制或过大时，尝试富预览或属性信息 */
+      }
     }
 
-    body.innerHTML = `
-      <div class="files-preview-binary">
-        <div class="files-preview-folder-icon" aria-hidden="true">${getFileGlyph(entry)}</div>
-        <p class="files-preview-hint">此文件类型无法在浏览器中预览</p>
-        ${renderPreviewMeta(entry)}
-      </div>`;
+    if (kind === 'binary') {
+      try {
+        await renderRichFilesPreview(panelEl, body, entry, kind);
+        return;
+      } catch {
+        try {
+          const data = await api(`/files/text-preview?path=${encodeURIComponent(entry.path)}`);
+          const trunc = data.truncated ? '<p class="files-preview-hint">内容已截断</p>' : '';
+          body.innerHTML = `
+            <pre class="files-preview-text files-preview-text-fill">${escapeHtml(data.content || '')}</pre>
+            ${trunc}`;
+          return;
+        } catch {
+          /* 显示属性 */
+        }
+      }
+    }
+
+    const props = await loadFileProperties(entry, root);
+    body.innerHTML = buildFilesPreviewInfoHtml(entry, props, {
+      actionsHtml: '<button type="button" class="btn btn-sm files-preview-open-system">用系统程序打开</button>',
+    });
+    bindFilesPreviewOpenSystem(body, entry);
   } catch (e) {
-    body.innerHTML = `
-      <div class="files-preview-error">预览失败: ${escapeHtml(e.message)}</div>
-      ${renderPreviewMeta(entry)}`;
+    body.innerHTML = `<div class="files-preview-error">预览失败: ${escapeHtml(e.message)}</div>`;
   }
 }
 
@@ -838,7 +1080,7 @@ function selectFileEntry(tab, panelEl, entry, itemEl) {
   tab.selectedPath = entry.path;
   panelEl.querySelectorAll('.file-item.selected').forEach(el => el.classList.remove('selected'));
   if (itemEl) itemEl.classList.add('selected');
-  showFilesPreview(panelEl, entry);
+  if (isFilesPreviewOpen(panelEl)) showFilesPreview(panelEl, entry);
 }
 
 function applyFilesViewMode(panelEl, mode) {
@@ -877,6 +1119,8 @@ function renderFilesListHeader(panelEl, viewMode) {
 
 function renderFilesPanel(tab, panelEl) {
   ensureTabHistory(tab);
+  ensureTabRootPath(tab);
+  ensureTabTitle(tab);
   if (!tab.viewMode) tab.viewMode = getFilesViewMode();
   else tab.viewMode = normalizeFilesViewMode(tab.viewMode);
   panelEl.dataset.panelKey = tab.id;
@@ -885,6 +1129,11 @@ function renderFilesPanel(tab, panelEl) {
     <div class="files-panel">
       <div class="files-nav-bar">
         <div class="files-nav-buttons">
+          <button type="button" class="files-nav-btn files-root" data-i18n-title="files.goRoot" title="回到初始文件夹" aria-label="回到初始文件夹">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 1.5 2.5 6.5V13a1 1 0 0 0 1 1h3v-4.5h3V14h3a1 1 0 0 0 1-1V6.5L8 1.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+            </svg>
+          </button>
           <button type="button" class="files-nav-btn files-back" title="后退" aria-label="后退">←</button>
           <button type="button" class="files-nav-btn files-forward" title="前进" aria-label="前进">→</button>
           <button type="button" class="files-nav-btn files-up" title="上级文件夹" aria-label="上级文件夹">↑</button>
@@ -892,23 +1141,25 @@ function renderFilesPanel(tab, panelEl) {
         <div class="files-address-bar">
           <div class="files-breadcrumb"></div>
         </div>
+        <button type="button" class="files-preview-toggle note-preview-toggle" aria-pressed="false" title="文件预览">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h11A1.5 1.5 0 0 1 15 3.5v8A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5v-8z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+            <path d="M5 6.5 7 8.5 11 4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>预览</span>
+        </button>
         <div class="files-view-modes" role="group" aria-label="视图">
           <button type="button" class="files-view-btn" data-view="details" title="详细信息">☰</button>
           <button type="button" class="files-view-btn" data-view="icons-md" title="中等图标">▦</button>
           <button type="button" class="files-view-btn" data-view="thumb" title="缩略图">▣</button>
         </div>
       </div>
-      <div class="files-body">
+      <div class="files-body files-split">
         <div class="files-list-wrap">
           <div class="files-list"><div class="loading">加载中...</div></div>
         </div>
-        <div class="files-preview-shell">
+        <div class="files-preview-shell hidden">
           <div class="files-preview-resizer" title="拖动调整预览宽度" aria-hidden="true"></div>
-          <div class="files-preview-collapse-hit">
-            <button type="button" class="files-edge-btn files-preview-collapse-btn" title="收起预览" aria-label="收起预览">
-              <span aria-hidden="true">›</span>
-            </button>
-          </div>
           <aside class="files-preview" aria-label="文件预览">
             <div class="files-preview-header">
               <span class="files-preview-title">预览</span>
@@ -918,15 +1169,11 @@ function renderFilesPanel(tab, panelEl) {
             </div>
           </aside>
         </div>
-        <div class="files-preview-expand-hit">
-          <button type="button" class="files-edge-btn files-preview-expand-btn" title="展开预览" aria-label="展开预览">
-            <span aria-hidden="true">‹</span>
-          </button>
-        </div>
       </div>
     </div>
   `;
 
+  panelEl.querySelector('.files-root').addEventListener('click', () => goFilesRoot(tab, panelEl));
   panelEl.querySelector('.files-back').addEventListener('click', () => goFilesBack(tab, panelEl));
   panelEl.querySelector('.files-forward').addEventListener('click', () => goFilesForward(tab, panelEl));
   panelEl.querySelector('.files-up').addEventListener('click', () => {
@@ -949,9 +1196,40 @@ function renderFilesPanel(tab, panelEl) {
   loadFilesInPanel(tab, panelEl, tab.path || '');
 }
 
-function getFilesPreviewWidth() {
-  const v = parseInt(localStorage.getItem(FILES_PREVIEW_WIDTH_KEY), 10);
-  return Number.isFinite(v) && v >= FILES_PREVIEW_WIDTH_MIN ? v : FILES_PREVIEW_WIDTH_DEFAULT;
+function getFilesPreviewDefaultWidth(panelEl) {
+  const body = panelEl?.querySelector('.files-body');
+  const bodyW = body?.clientWidth || 0;
+  if (bodyW > 0) {
+    return Math.max(
+      FILES_PREVIEW_WIDTH_MIN,
+      Math.floor(bodyW * FILES_PREVIEW_WIDTH_DEFAULT_RATIO),
+    );
+  }
+  return 480;
+}
+
+function getFilesPreviewWidth(panelEl) {
+  let stored = null;
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('files.preview_width');
+    if (Number.isFinite(scoped) && scoped >= FILES_PREVIEW_WIDTH_MIN) stored = scoped;
+    if (!stored) {
+      const legacy = uiGetGlobal('files_preview_width_legacy');
+      if (Number.isFinite(legacy) && legacy >= FILES_PREVIEW_WIDTH_MIN) stored = legacy;
+    }
+  }
+  if (!stored) {
+    const raw = localStorage.getItem(FILES_PREVIEW_WIDTH_KEY);
+    const parsed = parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed >= FILES_PREVIEW_WIDTH_MIN) stored = parsed;
+  }
+  if (stored != null) {
+    if (stored === 320 && panelEl) {
+      return getFilesPreviewDefaultWidth(panelEl);
+    }
+    return stored;
+  }
+  return getFilesPreviewDefaultWidth(panelEl);
 }
 
 function getFilesPreviewMaxWidth(panelEl) {
@@ -970,48 +1248,44 @@ function clampFilesPreviewWidth(px, panelEl) {
 
 function setFilesPreviewWidth(px, panelEl, persist = true) {
   const w = clampFilesPreviewWidth(px, panelEl);
-  if (persist) localStorage.setItem(FILES_PREVIEW_WIDTH_KEY, String(w));
+  if (persist) {
+    if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetProjectScoped('files.preview_width', w);
+    }
+    localStorage.setItem(FILES_PREVIEW_WIDTH_KEY, String(w));
+  }
   const panel = panelEl.querySelector('.files-panel');
   if (panel) panel.style.setProperty('--files-preview-width', `${w}px`);
   return w;
 }
 
 function applyFilesPreviewLayout(panelEl) {
-  const panel = panelEl.querySelector('.files-panel');
-  if (!panel) return;
-  const collapsed = localStorage.getItem(FILES_PREVIEW_COLLAPSED_KEY) === '1';
-  panel.classList.toggle('preview-collapsed', collapsed);
-  if (!collapsed) {
-    setFilesPreviewWidth(getFilesPreviewWidth(), panelEl, false);
-  }
+  setFilesPreviewOpen(panelEl, getFilesPreviewOpenStored(), false);
 }
 
 function bindFilesPreviewChrome(panelEl) {
   applyFilesPreviewLayout(panelEl);
 
-  const collapseBtn = panelEl.querySelector('.files-preview-collapse-btn');
-  const expandBtn = panelEl.querySelector('.files-preview-expand-btn');
-  const resizer = panelEl.querySelector('.files-preview-resizer');
-
-  collapseBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    localStorage.setItem(FILES_PREVIEW_COLLAPSED_KEY, '1');
-    applyFilesPreviewLayout(panelEl);
+  requestAnimationFrame(() => {
+    if (isFilesPreviewOpen(panelEl)) {
+      setFilesPreviewWidth(getFilesPreviewWidth(panelEl), panelEl, false);
+    }
   });
 
-  expandBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    localStorage.setItem(FILES_PREVIEW_COLLAPSED_KEY, '0');
-    applyFilesPreviewLayout(panelEl);
+  const toggleBtn = panelEl.querySelector('.files-preview-toggle');
+  const resizer = panelEl.querySelector('.files-preview-resizer');
+
+  toggleBtn?.addEventListener('click', () => {
+    setFilesPreviewOpen(panelEl, !isFilesPreviewOpen(panelEl));
   });
 
   resizer?.addEventListener('mousedown', (e) => {
-    if (panelEl.querySelector('.files-panel')?.classList.contains('preview-collapsed')) return;
+    if (!isFilesPreviewOpen(panelEl)) return;
     e.preventDefault();
 
     const shell = panelEl.querySelector('.files-preview-shell');
     const startX = e.clientX;
-    const startW = shell?.offsetWidth || getFilesPreviewWidth();
+    const startW = shell?.offsetWidth || getFilesPreviewWidth(panelEl);
 
     const onMove = (ev) => {
       const delta = startX - ev.clientX;
@@ -1023,9 +1297,7 @@ function bindFilesPreviewChrome(panelEl) {
       document.removeEventListener('mouseup', onUp);
       document.body.classList.remove('files-preview-resizing');
       const shell = panelEl.querySelector('.files-preview-shell');
-      if (shell) {
-        localStorage.setItem(FILES_PREVIEW_WIDTH_KEY, String(shell.offsetWidth));
-      }
+      if (shell) setFilesPreviewWidth(shell.offsetWidth, panelEl, true);
     };
 
     document.body.classList.add('files-preview-resizing');
@@ -1036,9 +1308,12 @@ function bindFilesPreviewChrome(panelEl) {
 
 function updateFilesNavState(tab, panelEl) {
   ensureTabHistory(tab);
+  ensureTabRootPath(tab);
+  const root = panelEl.querySelector('.files-root');
   const back = panelEl.querySelector('.files-back');
   const forward = panelEl.querySelector('.files-forward');
   const up = panelEl.querySelector('.files-up');
+  if (root) root.disabled = !tab.rootPath || tab.path === tab.rootPath;
   if (back) back.disabled = tab.historyIndex <= 0;
   if (forward) forward.disabled = tab.historyIndex >= tab.history.length - 1;
   if (up) up.disabled = !getParentPath(tab.path);
@@ -1066,14 +1341,23 @@ function renderFilesBreadcrumb(tab, panelEl, currentPath) {
 }
 
 function persistFilesTab(tab) {
+  ensureTabRootPath(tab);
+  ensureTabTitle(tab);
   filesTabManager.updateTab(tab.id, {
     path: tab.path,
+    rootPath: tab.rootPath,
     title: tab.title,
     history: tab.history,
     historyIndex: tab.historyIndex,
     viewMode: tab.viewMode,
     selectedPath: tab.selectedPath,
   });
+}
+
+function goFilesRoot(tab, panelEl) {
+  ensureTabRootPath(tab);
+  if (!tab.rootPath || tab.path === tab.rootPath) return;
+  navigateFiles(tab, panelEl, tab.rootPath);
 }
 
 function navigateFiles(tab, panelEl, path) {
@@ -1164,12 +1448,6 @@ function bindFileItems(tab, panelEl, entries) {
       selectFileEntry(tab, panelEl, entry, item);
       openFileEntryFullscreen(tab, panelEl, entry);
     });
-
-    item.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      selectFileEntry(tab, panelEl, entry, item);
-      showFilesContextMenu(e.clientX, e.clientY, tab, panelEl, entry);
-    });
   });
 
   if (tab.selectedPath) {
@@ -1180,10 +1458,10 @@ function bindFileItems(tab, panelEl, entries) {
     });
     if (selectedEl && entry) {
       selectedEl.classList.add('selected');
-      showFilesPreview(panelEl, entry);
+      if (isFilesPreviewOpen(panelEl)) showFilesPreview(panelEl, entry);
     } else {
       tab.selectedPath = null;
-      showFilesPreview(panelEl, null);
+      if (isFilesPreviewOpen(panelEl)) showFilesPreview(panelEl, null);
     }
   }
 }
@@ -1195,7 +1473,7 @@ async function loadFilesInPanel(tab, panelEl, path) {
   list.innerHTML = '<div class="loading">加载中...</div>';
   revokePreviewBlob(panelEl);
   revokePanelThumbs(panelEl);
-  if (!tab.selectedPath) showFilesPreview(panelEl, null);
+  if (!tab.selectedPath && isFilesPreviewOpen(panelEl)) showFilesPreview(panelEl, null);
 
   if (!path) {
     list.innerHTML = '<div class="loading">请选择文件夹</div>';
@@ -1207,7 +1485,6 @@ async function loadFilesInPanel(tab, panelEl, path) {
   try {
     const data = await api(`/files?path=${encodeURIComponent(path)}`);
     tab.path = data.path;
-    tab.title = pathBasename(data.path);
     if (tab.history[tab.historyIndex] !== data.path) {
       tab.history[tab.historyIndex] = data.path;
     }
@@ -1239,10 +1516,12 @@ function initFilesPage() {
     filesTabManager = new SubTabManager({
       hostId: 'files-subtabs',
       storageKey: 'devtools_files_tabs',
+      uiSubtabKey: 'files',
+      uiScope: 'project',
       minTabs: 0,
-      emptyLabel: '点击 + 打开文件夹',
+      emptyLabel: '',
       emptyPanelMessage: '暂无打开的文件夹，点击标签栏右侧 + 选择文件夹',
-      getCloseMessage: (tab) => `确定关闭文件夹标签「${tab.title}」？`,
+      getCloseMessage: (tab) => t('files.closeTabConfirm', { title: tab.title }),
       onAddTab: createFilesTabFromPicker,
       onRestoreTab: async () => null,
       renderPanelContent: renderFilesPanel,
@@ -1250,10 +1529,52 @@ function initFilesPage() {
     filesPageInitialized = true;
   }
 
-  filesTabManager.refreshForProject();
+  refreshFilesTabs();
+}
+
+function syncFilesTabTitles() {
+  if (!filesTabManager) return;
+  filesTabManager.tabs.forEach((tab) => {
+    ensureTabTitle(tab);
+    filesTabManager.updateTab(tab.id, { title: tab.title });
+  });
 }
 
 async function refreshFilesTabs() {
   if (!filesTabManager) return;
   await filesTabManager.refreshForProject();
+  syncFilesTabTitles();
+}
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const item = e.target.closest('.file-item');
+    if (!item || !item.closest('#files-subtabs')) return null;
+    const panelEl = item.closest('.subtab-panel');
+    if (!panelEl || !filesTabManager) return null;
+    const tab = filesTabManager.getTab(panelEl.dataset.id);
+    if (!tab) return null;
+    const entry = {
+      path: item.dataset.path,
+      name: item.dataset.name,
+      is_dir: item.dataset.isDir === 'true',
+    };
+    selectFileEntry(tab, panelEl, entry, item);
+    return {
+      items: [
+        { id: 'open', label: entry.is_dir ? t('ctx.openFolder') : t('ctx.open') },
+        { id: '_sep' },
+        { id: 'copy', label: t('ctx.copyClipboard') },
+        { id: '_sep' },
+        { id: 'copy-rel', label: t('ctx.copyRelPath') },
+        { id: 'copy-abs', label: t('ctx.copyAbsPath') },
+        { id: '_sep' },
+        { id: 'delete', label: t('ctx.moveToTrash'), danger: true },
+        { id: '_sep' },
+        { id: 'properties', label: t('ctx.properties') },
+      ],
+      state: { tab, panelEl, entry },
+      onAction: handleFilesContextAction,
+    };
+  }, 80);
 }

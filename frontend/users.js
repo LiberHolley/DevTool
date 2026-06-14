@@ -28,7 +28,7 @@ function setSidebarUserName(name) {
   const btn = document.getElementById('sidebar-user-btn');
   if (label) label.textContent = name || '—';
   if (btn) {
-    btn.title = name ? `当前账号：${name} · 点击打开设置` : '打开设置';
+    btn.title = name ? t('sidebar.userTitle', { name }) : t('sidebar.openSettings');
   }
 }
 
@@ -224,20 +224,26 @@ function renderGateLoginSelect(users) {
 }
 
 async function enterUserSession() {
-  markUserSessionReady();
   hideUserGate();
   hideSetPasswordGate();
   setSidebarUserName(null);
+  if (typeof loadUiState === 'function') await loadUiState();
+  if (typeof syncLocaleFromUiState === 'function') syncLocaleFromUiState();
+  if (typeof applyPreferences === 'function') applyPreferences();
+  if (typeof applySidebarFromUiState === 'function') applySidebarFromUiState();
   if (typeof loadProjects === 'function') await loadProjects();
   if (typeof restoreActivePage === 'function') await restoreActivePage();
   if (typeof loadSidebarUser === 'function') await loadSidebarUser();
   if (typeof checkHealth === 'function') checkHealth();
   if (typeof refreshVaultStatus === 'function') refreshVaultStatus();
+  markUserSessionReady();
 }
 
 function applyAuthResponse(res) {
   if (res?.session_token) setSessionToken(res.session_token);
-  return res?.user || res;
+  const user = res?.user || res;
+  if (user?.id && typeof setActiveUserId === 'function') setActiveUserId(user.id);
+  return user;
 }
 
 async function initUserGate() {
@@ -247,6 +253,7 @@ async function initUserGate() {
   if (token) {
     try {
       const user = await api('/users/me');
+      if (user?.id && typeof setActiveUserId === 'function') setActiveUserId(user.id);
       if (!user.has_password) {
         hideUserGate();
         showSetPasswordGate(user);
@@ -370,6 +377,7 @@ async function loadSidebarUser() {
   try {
     const user = await api('/users/me');
     setSidebarUserName(user.name);
+    if (user?.id && typeof setActiveUserId === 'function') setActiveUserId(user.id);
   } catch {
     setSidebarUserName('—');
   }

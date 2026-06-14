@@ -8,12 +8,12 @@ const CONFIRM_EXIT_KEY = 'devtools_confirm_exit';
 const REDUCE_MOTION_KEY = 'devtools_reduce_motion';
 
 const THEMES = [
-  { id: 'dark', name: '深色', desc: '经典暗色，适合夜间与低光环境', colors: ['#0f1117', '#161b22', '#58a6ff'] },
-  { id: 'slate', name: '石墨', desc: '灰蓝暗色，沉稳低调', colors: ['#181a1f', '#1e2128', '#7c8cff'] },
-  { id: 'light', name: '明亮', desc: '标准浅色，清晰干净', colors: ['#f6f8fa', '#ffffff', '#0969da'] },
-  { id: 'soft', name: '柔和白', desc: '偏暖浅色，减少刺眼白光', colors: ['#f8f6f3', '#fffdf8', '#0870c4'] },
-  { id: 'warm', name: '护眼暖色', desc: '暖调暗色，长时间浏览更舒适', colors: ['#1a1814', '#221f1a', '#c9984a'] },
-  { id: 'contrast', name: '高对比度', desc: '黑白高对比，强化文字与边界', colors: ['#000000', '#141414', '#ffff00'] },
+  { id: 'light', nameKey: 'theme.light', descKey: 'theme.lightDesc', colors: ['#f6f8fa', '#ffffff', '#0969da'] },
+  { id: 'soft', nameKey: 'theme.soft', descKey: 'theme.softDesc', colors: ['#f8f6f3', '#fffdf8', '#0870c4'] },
+  { id: 'dark', nameKey: 'theme.dark', descKey: 'theme.darkDesc', colors: ['#0f1117', '#161b22', '#58a6ff'] },
+  { id: 'slate', nameKey: 'theme.slate', descKey: 'theme.slateDesc', colors: ['#181a1f', '#1e2128', '#7c8cff'] },
+  { id: 'warm', nameKey: 'theme.warm', descKey: 'theme.warmDesc', colors: ['#1a1814', '#221f1a', '#c9984a'] },
+  { id: 'contrast', nameKey: 'theme.contrast', descKey: 'theme.contrastDesc', colors: ['#000000', '#141414', '#ffff00'] },
 ];
 
 const LEGACY_THEME_MAP = {
@@ -35,11 +35,11 @@ const MONO_FONTS = {
 
 /** 五档界面字号，默认取中间档 md */
 const FONT_SIZES = [
-  { id: 'xs', label: '特小', px: 12 },
-  { id: 'sm', label: '较小', px: 13 },
-  { id: 'md', label: '标准', px: 14 },
-  { id: 'lg', label: '较大', px: 17 },
-  { id: 'xl', label: '特大', px: 20 },
+  { id: 'xs', px: 12 },
+  { id: 'sm', px: 13 },
+  { id: 'md', px: 14 },
+  { id: 'lg', px: 17 },
+  { id: 'xl', px: 20 },
 ];
 
 const DEFAULT_FONT_SIZE = FONT_SIZES[Math.floor(FONT_SIZES.length / 2)].id;
@@ -52,9 +52,48 @@ function normalizeFontSize(value) {
 }
 
 function getStoredFontSize() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal('font_size');
+    if (v) return normalizeFontSize(v);
+  }
   const raw = localStorage.getItem(FONT_SIZE_KEY);
   if (!raw) return DEFAULT_FONT_SIZE;
   return normalizeFontSize(raw);
+}
+
+function readUiBool(lsKey, uiPath, defaultTrue = true) {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal(uiPath);
+    if (v === true || v === '1') return true;
+    if (v === false || v === '0') return false;
+  }
+  const raw = localStorage.getItem(lsKey);
+  if (raw === '1') return true;
+  if (raw === '0') return false;
+  return defaultTrue;
+}
+
+function readUiString(lsKey, uiPath, fallback) {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal(uiPath);
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  const raw = localStorage.getItem(lsKey);
+  return raw || fallback;
+}
+
+function writeUiString(lsKey, uiPath, value) {
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal(uiPath, value);
+  }
+  localStorage.setItem(lsKey, value);
+}
+
+function writeUiBool(lsKey, uiPath, value) {
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal(uiPath, value);
+  }
+  localStorage.setItem(lsKey, value ? '1' : '0');
 }
 
 function populateFontSizeSelect() {
@@ -62,12 +101,13 @@ function populateFontSizeSelect() {
   if (!select) return;
   const current = getStoredFontSize();
   select.innerHTML = FONT_SIZES.map(s => `
-    <option value="${escapeAttr(s.id)}" ${s.id === current ? 'selected' : ''}>${escapeHtml(s.label)} (${s.px}px)</option>
+    <option value="${escapeAttr(s.id)}" ${s.id === current ? 'selected' : ''}>${escapeHtml(t(`fontSize.${s.id}`))} (${s.px}px)</option>
   `).join('');
 }
 
 function getThemeName(id) {
-  return THEMES.find((t) => t.id === normalizeThemeId(id))?.name || id;
+  const theme = THEMES.find((t) => t.id === normalizeThemeId(id));
+  return theme ? t(theme.nameKey) : id;
 }
 
 function getUiFontSizePx() {
@@ -75,16 +115,24 @@ function getUiFontSizePx() {
   return FONT_SIZES.find(s => s.id === id)?.px || 14;
 }
 
+function getUiMonoFontFamily() {
+  const fontMono = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
+  return MONO_FONTS[fontMono] || MONO_FONTS.cascadia;
+}
+
+window.getUiFontSizePx = getUiFontSizePx;
+window.getUiMonoFontFamily = getUiMonoFontFamily;
+
 function applyPreferences() {
-  const storedTheme = localStorage.getItem(THEME_KEY) || 'dark';
+  const storedTheme = readUiString(THEME_KEY, 'theme', 'dark');
   const theme = normalizeThemeId(storedTheme);
   if (theme !== storedTheme) {
-    localStorage.setItem(THEME_KEY, theme);
+    writeUiString(THEME_KEY, 'theme', theme);
   }
   const fontSize = getStoredFontSize();
-  const fontUi = localStorage.getItem(FONT_UI_KEY) || 'system';
-  const fontMono = localStorage.getItem(FONT_MONO_KEY) || 'cascadia';
-  const reduceMotion = localStorage.getItem(REDUCE_MOTION_KEY) === '1';
+  const fontUi = readUiString(FONT_UI_KEY, 'font_ui', 'system');
+  const fontMono = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
+  const reduceMotion = readUiBool(REDUCE_MOTION_KEY, 'reduce_motion', false);
   const px = getUiFontSizePx();
 
   document.documentElement.setAttribute('data-theme', theme);
@@ -99,11 +147,15 @@ function applyPreferences() {
   document.documentElement.style.setProperty('--font-mono', monoStack);
 
   if (typeof syncCursorEditorTheme === 'function') syncCursorEditorTheme();
+  if (typeof syncKnowledgeEditorTheme === 'function') syncKnowledgeEditorTheme();
+  if (typeof syncKnowledgeEditorFontSize === 'function') syncKnowledgeEditorFontSize();
   if (typeof syncCursorEditorFontSize === 'function') syncCursorEditorFontSize();
+  if (typeof applyTerminalThemes === 'function') applyTerminalThemes();
+  if (typeof fitAllTerminals === 'function') fitAllTerminals();
 }
 
 function shouldConfirmExit() {
-  return localStorage.getItem(CONFIRM_EXIT_KEY) !== '0';
+  return readUiBool(CONFIRM_EXIT_KEY, 'confirm_exit', true);
 }
 
 function openSettingsModal(tab = 'account') {
@@ -140,6 +192,9 @@ function switchSettingsTab(tab) {
   if (tab === 'global') {
     refreshGlobalSettingsPanel();
   }
+  if (tab === 'shortcuts') {
+    if (typeof renderHotkeysSettings === 'function') renderHotkeysSettings();
+  }
   if (tab === 'about') {
     refreshAboutPanel();
   }
@@ -148,22 +203,22 @@ function switchSettingsTab(tab) {
 function renderThemeGrid() {
   const grid = document.getElementById('settings-theme-grid');
   if (!grid) return;
-  const current = normalizeThemeId(localStorage.getItem(THEME_KEY) || 'dark');
+  const current = normalizeThemeId(readUiString(THEME_KEY, 'theme', 'dark'));
 
-  grid.innerHTML = THEMES.map(t => `
-    <button type="button" class="settings-theme-card ${t.id === current ? 'active' : ''}" data-theme-id="${escapeAttr(t.id)}">
+  grid.innerHTML = THEMES.map((theme) => `
+    <button type="button" class="settings-theme-card ${theme.id === current ? 'active' : ''}" data-theme-id="${escapeAttr(theme.id)}">
       <span class="settings-theme-swatches">
-        ${t.colors.map(c => `<span class="settings-theme-swatch" style="background:${c}"></span>`).join('')}
+        ${theme.colors.map(c => `<span class="settings-theme-swatch" style="background:${c}"></span>`).join('')}
       </span>
-      <span class="settings-theme-name">${escapeHtml(t.name)}</span>
-      <span class="settings-theme-desc">${escapeHtml(t.desc)}</span>
+      <span class="settings-theme-name">${escapeHtml(t(theme.nameKey))}</span>
+      <span class="settings-theme-desc">${escapeHtml(t(theme.descKey))}</span>
     </button>
   `).join('');
 
   grid.querySelectorAll('.settings-theme-card').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = normalizeThemeId(btn.dataset.themeId);
-      localStorage.setItem(THEME_KEY, id);
+      writeUiString(THEME_KEY, 'theme', id);
       applyPreferences();
       grid.querySelectorAll('.settings-theme-card').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
@@ -179,8 +234,8 @@ function syncAppearanceControls() {
   const monoEl = document.getElementById('settings-font-mono');
   populateFontSizeSelect();
   if (sizeEl) sizeEl.value = getStoredFontSize();
-  if (uiEl) uiEl.value = localStorage.getItem(FONT_UI_KEY) || 'system';
-  if (monoEl) monoEl.value = localStorage.getItem(FONT_MONO_KEY) || 'cascadia';
+  if (uiEl) uiEl.value = readUiString(FONT_UI_KEY, 'font_ui', 'system');
+  if (monoEl) monoEl.value = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
 }
 
 function refreshGlobalSettingsPanel() {
@@ -192,10 +247,10 @@ function refreshGlobalSettingsPanel() {
   if (restoreEl) restoreEl.checked = shouldRestoreActivePage();
   if (confirmEl) confirmEl.checked = shouldConfirmExit();
   if (sidebarEl) {
-    sidebarEl.checked = localStorage.getItem('devtools_sidebar_collapsed') === '1';
+    sidebarEl.checked = readUiBool('devtools_sidebar_collapsed', 'sidebar_collapsed', false);
   }
   if (motionEl) {
-    motionEl.checked = localStorage.getItem(REDUCE_MOTION_KEY) === '1';
+    motionEl.checked = readUiBool(REDUCE_MOTION_KEY, 'reduce_motion', false);
   }
 }
 
@@ -263,16 +318,18 @@ async function refreshAboutPanel() {
   const urlEl = document.getElementById('settings-api-url');
   const themeEl = document.getElementById('settings-current-theme');
   if (urlEl) urlEl.textContent = `${window.location.origin}${typeof API === 'string' ? API : '/api'}`;
-  if (themeEl) themeEl.textContent = getThemeName(localStorage.getItem(THEME_KEY) || 'dark');
+  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', 'dark'));
 }
 
 function clearUiCache() {
-  if (!confirm('确定清除界面缓存？\n将重置记住的页面、子标签等本地状态，不会删除账号与项目数据。')) return;
+  if (!confirm('确定清除界面缓存？\n将重置记住的页面、子标签等界面状态，不会删除账号与项目数据。')) return;
 
   const preserve = new Set([
     THEME_KEY, FONT_SIZE_KEY, FONT_UI_KEY, FONT_MONO_KEY,
     RESTORE_PAGE_KEY, CONFIRM_EXIT_KEY, REDUCE_MOTION_KEY,
     'devtools_sidebar_collapsed',
+    'devtools_hotkeys',
+    SESSION_TOKEN_KEY,
   ]);
 
   const keysToRemove = [];
@@ -283,6 +340,10 @@ function clearUiCache() {
     if (key.startsWith('devtools_')) keysToRemove.push(key);
   }
   keysToRemove.forEach(k => localStorage.removeItem(k));
+
+  if (typeof resetUiStateOnServer === 'function') {
+    resetUiStateOnServer();
+  }
 
   alert('界面缓存已清除，刷新页面后生效。');
 }
@@ -301,28 +362,28 @@ function bindSettingsEvents() {
 
   document.getElementById('settings-font-size')?.addEventListener('change', (e) => {
     const size = normalizeFontSize(e.target.value);
-    localStorage.setItem(FONT_SIZE_KEY, size);
+    writeUiString(FONT_SIZE_KEY, 'font_size', size);
     applyPreferences();
   });
 
   populateFontSizeSelect();
 
   document.getElementById('settings-font-ui')?.addEventListener('change', (e) => {
-    localStorage.setItem(FONT_UI_KEY, e.target.value);
+    writeUiString(FONT_UI_KEY, 'font_ui', e.target.value);
     applyPreferences();
   });
 
   document.getElementById('settings-font-mono')?.addEventListener('change', (e) => {
-    localStorage.setItem(FONT_MONO_KEY, e.target.value);
+    writeUiString(FONT_MONO_KEY, 'font_mono', e.target.value);
     applyPreferences();
   });
 
   document.getElementById('settings-restore-page')?.addEventListener('change', (e) => {
-    localStorage.setItem(RESTORE_PAGE_KEY, e.target.checked ? '1' : '0');
+    writeUiBool(RESTORE_PAGE_KEY, 'restore_page', e.target.checked);
   });
 
   document.getElementById('settings-confirm-exit')?.addEventListener('change', (e) => {
-    localStorage.setItem(CONFIRM_EXIT_KEY, e.target.checked ? '1' : '0');
+    writeUiBool(CONFIRM_EXIT_KEY, 'confirm_exit', e.target.checked);
   });
 
   document.getElementById('settings-sidebar-collapsed')?.addEventListener('change', (e) => {
@@ -332,7 +393,7 @@ function bindSettingsEvents() {
   });
 
   document.getElementById('settings-reduce-motion')?.addEventListener('change', (e) => {
-    localStorage.setItem(REDUCE_MOTION_KEY, e.target.checked ? '1' : '0');
+    writeUiBool(REDUCE_MOTION_KEY, 'reduce_motion', e.target.checked);
     applyPreferences();
   });
 
@@ -347,6 +408,13 @@ function bindSettingsEvents() {
 
   renderThemeGrid();
 }
+
+document.addEventListener('localechange', () => {
+  populateFontSizeSelect();
+  renderThemeGrid();
+  const themeEl = document.getElementById('settings-current-theme');
+  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', 'dark'));
+});
 
 applyPreferences();
 bindSettingsEvents();

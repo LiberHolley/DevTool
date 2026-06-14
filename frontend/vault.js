@@ -24,29 +24,40 @@ function vaultApi(path, options = {}) {
   return api(path, { ...options, headers });
 }
 
-function updateVaultSidebarStatus(text, state = '') {
+function updateVaultSidebarStatusUnlocked(count) {
   const el = document.getElementById('vault-sidebar-status');
   if (!el) return;
-  el.textContent = text;
-  el.className = 'nav-item-meta' + (state ? ` ${state}` : '');
+  el.dataset.i18nStatus = 'vault.status.unlocked';
+  el.dataset.i18nCount = String(count);
+  el.textContent = typeof t === 'function' ? t('vault.status.unlocked', { count }) : `（${count}）`;
+  el.className = 'nav-vault-status vault-unlocked';
+}
+
+function updateVaultSidebarStatus(i18nKey, state = '') {
+  const el = document.getElementById('vault-sidebar-status');
+  if (!el) return;
+  el.dataset.i18nStatus = i18nKey;
+  delete el.dataset.i18nCount;
+  el.textContent = typeof t === 'function' ? t(i18nKey) : i18nKey;
+  el.className = 'nav-vault-status' + (state ? ` ${state}` : '');
 }
 
 async function refreshVaultStatus() {
   if (!getSessionToken()) {
-    updateVaultSidebarStatus('未登录', 'vault-error');
+    updateVaultSidebarStatus('vault.status.notLoggedIn', 'vault-error');
     return null;
   }
   try {
     const status = await api('/vault/status');
     vaultInitialized = status.initialized;
     if (status.initialized) {
-      updateVaultSidebarStatus('已锁定', 'vault-locked');
+      updateVaultSidebarStatus('vault.status.locked', 'vault-locked');
     } else {
-      updateVaultSidebarStatus('未设置', 'vault-setup');
+      updateVaultSidebarStatus('vault.status.notSetup', 'vault-setup');
     }
     return status;
   } catch {
-    updateVaultSidebarStatus('连接失败', 'vault-error');
+    updateVaultSidebarStatus('vault.status.error', 'vault-error');
     return null;
   }
 }
@@ -179,7 +190,7 @@ async function saveVaultEntry(entryId) {
     const idx = vaultEntries.findIndex(e => e.id === entryId);
     if (idx >= 0) vaultEntries[idx] = updated;
     if (vaultToken) {
-      updateVaultSidebarStatus(`${vaultEntries.length} 条 · 已解锁`, 'vault-unlocked');
+      updateVaultSidebarStatusUnlocked(vaultEntries.length);
     }
   } catch (err) {
     console.error('保存密码条目失败:', err);
@@ -271,12 +282,71 @@ async function copyVaultText(text, btn) {
   try {
     await navigator.clipboard.writeText(text || '');
     if (btn) {
-      btn.title = '已复制';
-      setTimeout(() => { btn.title = '复制'; }, 1500);
+      const prev = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(() => { btn.textContent = prev || '复制'; }, 1500);
     }
   } catch {
     alert('复制失败');
   }
+}
+
+function updateVaultValueMaskDisplay(input) {
+  const field = input.closest('.vault-value-field');
+  const mask = field?.querySelector('.vault-value-mask');
+  if (!mask) return;
+  const masked = input.classList.contains('vault-value-masked');
+  const showMask = masked && input.value.length > 0 && document.activeElement !== input;
+  mask.classList.toggle('hidden', !showMask);
+  input.classList.toggle('vault-value-editing-hidden', showMask);
+}
+
+function setVaultValueRevealed(input, revealed) {
+  if (!input) return;
+  const wrap = input.closest('.vault-value-wrap');
+  const btn = wrap?.querySelector('.vault-reveal-btn');
+  const showIcon = btn?.querySelector('.vault-eye-show');
+  const hideIcon = btn?.querySelector('.vault-eye-hide');
+
+  input.classList.toggle('vault-value-masked', !revealed);
+  updateVaultValueMaskDisplay(input);
+
+  if (btn) {
+    btn.setAttribute('aria-pressed', revealed ? 'true' : 'false');
+    btn.title = revealed ? '隐藏内容' : '显示内容';
+    btn.setAttribute('aria-label', btn.title);
+    btn.classList.toggle('is-revealed', revealed);
+  }
+  if (showIcon) showIcon.classList.toggle('hidden', revealed);
+  if (hideIcon) hideIcon.classList.toggle('hidden', !revealed);
+}
+
+function bindVaultValueMasks(tbody) {
+  tbody.querySelectorAll('.vault-value-input').forEach((input) => {
+    setVaultValueRevealed(input, false);
+    input.addEventListener('input', () => {
+      updateVaultValueMaskDisplay(input);
+      const row = input.closest('tr');
+      const copyBtn = row?.querySelector('.vault-copy-btn');
+      if (copyBtn) copyBtn.dataset.copy = input.value;
+    });
+    input.addEventListener('focus', () => {
+      updateVaultValueMaskDisplay(input);
+    });
+    input.addEventListener('blur', () => {
+      updateVaultValueMaskDisplay(input);
+    });
+  });
+
+  tbody.querySelectorAll('.vault-reveal-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = btn.closest('.vault-value-wrap')?.querySelector('.vault-value-input');
+      if (!input) return;
+      const revealed = input.classList.contains('vault-value-masked');
+      setVaultValueRevealed(input, revealed);
+      if (revealed) input.focus();
+    });
+  });
 }
 
 function bindVaultPageEvents() {
@@ -410,7 +480,7 @@ async function loadVaultEntries() {
   vaultEntries = await vaultApi('/vault/entries');
   renderVaultTable();
   if (vaultToken) {
-    updateVaultSidebarStatus(`${vaultEntries.length} 条 · 已解锁`, 'vault-unlocked');
+    updateVaultSidebarStatusUnlocked(vaultEntries.length);
   }
 }
 
@@ -457,7 +527,20 @@ function renderVaultTable() {
         </td>
         <td class="vault-col-value">
           <div class="vault-value-wrap">
-            <input type="text" class="vault-cell-input vault-value-input" data-field="value" value="${value}" placeholder="内容">
+            <div class="vault-value-field">
+              <input type="text" class="vault-cell-input vault-value-input vault-value-masked" data-field="value" value="${value}" placeholder="内容" autocomplete="off">
+              <span class="vault-value-mask" aria-hidden="true">******</span>
+            </div>
+            <button type="button" class="vault-reveal-btn btn-icon" title="显示内容" aria-label="显示内容" aria-pressed="false">
+              <svg class="vault-eye-icon vault-eye-show" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" stroke="currentColor" stroke-width="1.2"/>
+                <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2"/>
+              </svg>
+              <svg class="vault-eye-icon vault-eye-hide hidden" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2 2l12 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                <path d="M6.5 6.7A2.5 2.5 0 0 0 8 11.5a2.5 2.5 0 0 0 1.6-.6M4 4.2C2.2 5.4 1 8 1 8s2.5 4 7 4a7.1 7.1 0 0 0 3.1-.7M11 11.8c1.8-1.2 3-3.8 3-3.8s-2.5-4-7-4c-.8 0-1.6.1-2.3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+              </svg>
+            </button>
             <button type="button" class="vault-copy-btn btn btn-sm" title="复制内容" data-copy="${value}">复制</button>
             ${fields.length > 1 ? `<button type="button" class="vault-field-del btn-icon danger" title="删除此行" data-entry-id="${entry.id}" data-field-id="${fieldId}">×</button>` : ''}
           </div>
@@ -509,6 +592,8 @@ function renderVaultTable() {
     });
   });
 
+  bindVaultValueMasks(tbody);
+
   tbody.querySelectorAll('.vault-add-field-select').forEach(sel => {
     sel.addEventListener('change', () => {
       const value = sel.value;
@@ -544,3 +629,36 @@ whenUserSessionReady().then(() => {
     if (getSessionToken()) refreshVaultStatus();
   }, 60000);
 });
+
+document.addEventListener('localechange', () => {
+  const el = document.getElementById('vault-sidebar-status');
+  if (el?.dataset.i18nStatus === 'vault.status.unlocked' && el.dataset.i18nCount) {
+    updateVaultSidebarStatusUnlocked(Number(el.dataset.i18nCount) || vaultEntries.length);
+  } else if (vaultToken) {
+    updateVaultSidebarStatusUnlocked(vaultEntries.length);
+  } else {
+    refreshVaultStatus();
+  }
+});
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const row = e.target.closest('tr.vault-field-row');
+    if (!row || !row.closest('#page-vault')) return null;
+    const entryId = row.dataset.entryId;
+    const valueEl = row.querySelector('[data-field="value"]');
+    const value = valueEl?.value || '';
+    return {
+      items: [
+        { id: 'copy-value', label: t('ctx.copyValue'), disabled: !value },
+        { id: '_sep' },
+        { id: 'delete-entry', label: t('ctx.deletePassword'), danger: true },
+      ],
+      state: { entryId, value },
+      onAction: (action, ctx) => {
+        if (action === 'copy-value' && ctx.value) copyAppClipboard(ctx.value);
+        if (action === 'delete-entry') deleteVaultEntry(ctx.entryId);
+      },
+    };
+  }, 55);
+}

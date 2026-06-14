@@ -1,10 +1,13 @@
 const API = '/api';
 const SESSION_TOKEN_KEY = 'devtools_session_token';
 
-const VALID_PAGES = ['dashboard', 'terminal', 'files', 'cursor', 'repos', 'apps', 'notes', 'vault'];
+const VALID_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'notes', 'vault', 'chatgpt', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
+const SIDEBAR_NAV_ORDER_KEY = 'devtools_sidebar_nav_order';
+const DEFAULT_NAV_ORDER = ['notes', 'files', 'repos', 'code', 'chatgpt', 'apps', 'terminal'];
+const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
 
 function getSessionToken() {
   let token = localStorage.getItem(SESSION_TOKEN_KEY);
@@ -26,6 +29,8 @@ function setSessionToken(token) {
   } else {
     localStorage.removeItem(SESSION_TOKEN_KEY);
     sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    setActiveUserId(null);
+    if (typeof clearUiStateCache === 'function') clearUiStateCache();
     clearUserSessionReady();
   }
 }
@@ -57,19 +62,46 @@ function isUserSessionReady() {
 }
 
 function shouldRestoreActivePage() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal('restore_page');
+    if (v === false || v === '0') return false;
+    if (v === true || v === '1') return true;
+  }
   return localStorage.getItem(RESTORE_PAGE_KEY) !== '0';
 }
 
 function saveActivePage(name) {
   if (!shouldRestoreActivePage()) return;
   if (VALID_PAGES.includes(name)) {
+    if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetGlobal('active_page', name);
+    }
     localStorage.setItem(ACTIVE_PAGE_KEY, name);
   }
 }
 
+function normalizeActivePageName(page) {
+  if (page === 'cursor') return 'code';
+  return page;
+}
+
 function getStoredActivePage() {
-  const stored = localStorage.getItem(ACTIVE_PAGE_KEY);
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const page = normalizeActivePageName(uiGetGlobal('active_page'));
+    if (VALID_PAGES.includes(page)) return page;
+  }
+  const stored = normalizeActivePageName(localStorage.getItem(ACTIVE_PAGE_KEY));
   return VALID_PAGES.includes(stored) ? stored : 'dashboard';
+}
+
+let _activeUserId = '';
+
+function setActiveUserId(userId) {
+  _activeUserId = userId || '';
+}
+
+function getActiveUserId() {
+  return _activeUserId;
 }
 
 // --- Navigation ---
@@ -101,7 +133,9 @@ function switchPage(name, options = {}) {
   }
   if (name === 'terminal') initTerminalPage();
   if (name === 'files') initFilesPage();
-  if (name === 'cursor') initCursorPage();
+  if (name === 'code') initCodePage();
+  if (name === 'chatgpt') initChatGptPage();
+  if (name === 'knowledge') initKnowledgePage();
   if (name === 'notes') initNotesPage();
   if (name === 'repos') loadRepos();
   if (name === 'apps') loadApps();
@@ -131,9 +165,132 @@ async function refreshVaultStatusForRestore() {
   }
 }
 
-document.querySelectorAll('.nav-item').forEach(btn => {
-  btn.addEventListener('click', () => switchPage(btn.dataset.page));
-});
+function getNavOrder() {
+  const normalizeNavOrder = (order) => {
+    const mapped = order.map((p) => (p === 'cursor' ? 'code' : p));
+    const deduped = mapped.filter((p) => REORDERABLE_NAV_PAGES.includes(p));
+    for (const page of DEFAULT_NAV_ORDER) {
+      if (!deduped.includes(page)) deduped.push(page);
+    }
+    return deduped;
+  };
+  try {
+    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      const parsed = uiGetGlobal('sidebar_nav_order');
+      if (Array.isArray(parsed)) {
+        return normalizeNavOrder(parsed);
+      }
+    }
+    const raw = localStorage.getItem(SIDEBAR_NAV_ORDER_KEY);
+    if (!raw) return [...DEFAULT_NAV_ORDER];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_NAV_ORDER];
+    return normalizeNavOrder(parsed);
+  } catch {
+    return [...DEFAULT_NAV_ORDER];
+  }
+}
+
+function saveNavOrder() {
+  const nav = document.getElementById('main-nav');
+  if (!nav) return;
+  const order = [...nav.querySelectorAll('.nav-item[data-page]')].map((el) => el.dataset.page);
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('sidebar_nav_order', order);
+  }
+  localStorage.setItem(SIDEBAR_NAV_ORDER_KEY, JSON.stringify(order));
+}
+
+function applyNavOrder() {
+  const nav = document.getElementById('main-nav');
+  if (!nav) return;
+  const order = getNavOrder();
+  const map = new Map(
+    [...nav.querySelectorAll('.nav-item[data-page]')].map((el) => [el.dataset.page, el]),
+  );
+  order.forEach((page) => {
+    const el = map.get(page);
+    if (el) nav.appendChild(el);
+  });
+}
+
+function clearNavDropIndicators(nav) {
+  nav.querySelectorAll('.nav-item').forEach((el) => {
+    el.classList.remove('nav-item-drop-before', 'nav-item-drop-after', 'nav-item-drag-over');
+  });
+}
+
+function initMainNav() {
+  applyNavOrder();
+
+  const nav = document.getElementById('main-nav');
+  if (!nav) return;
+
+  let dragEl = null;
+  let navDragMoved = false;
+
+  nav.addEventListener('dragover', (e) => {
+    if (!dragEl) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  });
+
+  nav.addEventListener('dragleave', (e) => {
+    if (!nav.contains(e.relatedTarget)) clearNavDropIndicators(nav);
+  });
+
+  nav.querySelectorAll('.nav-item[data-page]').forEach((item) => {
+    item.addEventListener('dragstart', (e) => {
+      dragEl = item;
+      navDragMoved = false;
+      item.classList.add('nav-item-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', item.dataset.page || '');
+      }
+    });
+
+    item.addEventListener('dragend', () => {
+      item.classList.remove('nav-item-dragging');
+      clearNavDropIndicators(nav);
+      dragEl = null;
+      setTimeout(() => { navDragMoved = false; }, 0);
+    });
+
+    item.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      if (!dragEl || dragEl === item) return;
+      clearNavDropIndicators(nav);
+      const rect = item.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      item.classList.add(before ? 'nav-item-drop-before' : 'nav-item-drop-after');
+    });
+
+    item.addEventListener('drop', (e) => {
+      e.preventDefault();
+      clearNavDropIndicators(nav);
+      if (!dragEl || dragEl === item) return;
+      navDragMoved = true;
+      const rect = item.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      if (before) nav.insertBefore(dragEl, item);
+      else nav.insertBefore(dragEl, item.nextSibling);
+      saveNavOrder();
+    });
+
+    item.addEventListener('click', (e) => {
+      if (navDragMoved) {
+        e.preventDefault();
+        return;
+      }
+      switchPage(item.dataset.page);
+    });
+  });
+
+  document.getElementById('vault-sidebar-btn')?.addEventListener('click', () => switchPage('vault'));
+  document.getElementById('knowledge-sidebar-btn')?.addEventListener('click', () => switchPage('knowledge'));
+}
 
 document.getElementById('sidebar-logo-btn')?.addEventListener('click', () => switchPage('dashboard'));
 
@@ -141,15 +298,30 @@ function setSidebarCollapsed(collapsed) {
   const app = document.getElementById('app-layout');
   if (!app) return;
   app.classList.toggle('sidebar-collapsed', collapsed);
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('sidebar_collapsed', collapsed);
+  }
   localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
 }
 
-function initSidebarToggle() {
+function applySidebarFromUiState() {
   const app = document.getElementById('app-layout');
   if (!app) return;
-  if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1') {
-    app.classList.add('sidebar-collapsed');
+  let collapsed = false;
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal('sidebar_collapsed');
+    if (v === true || v === '1') collapsed = true;
+    else if (v === false || v === '0') collapsed = false;
+    else collapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+  } else {
+    collapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
   }
+  app.classList.toggle('sidebar-collapsed', collapsed);
+  applyNavOrder();
+}
+
+function initSidebarToggle() {
+  applySidebarFromUiState();
   document.getElementById('sidebar-collapse-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     setSidebarCollapsed(true);
@@ -161,6 +333,7 @@ function initSidebarToggle() {
 }
 
 initSidebarToggle();
+initMainNav();
 
 // --- API helper ---
 
@@ -175,10 +348,17 @@ async function api(path, options = {}) {
   const res = await fetch(`${API}${path}`, { ...options, headers });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    const message = err.detail || res.statusText;
+    let message = err.detail || res.statusText;
+    if (Array.isArray(message)) {
+      message = message.map((d) => d.msg || d.message || JSON.stringify(d)).join('；');
+    } else if (message && typeof message === 'object') {
+      message = message.message || message.msg || JSON.stringify(message);
+    }
     if (res.status === 401 && !path.startsWith('/users/login') && !path.startsWith('/users/import')) {
-      setSessionToken(null);
-      if (typeof showUserGate === 'function') showUserGate('login');
+      if (token) setSessionToken(null);
+      const gate = document.getElementById('user-gate');
+      const gateOpen = gate && !gate.classList.contains('hidden');
+      if (!gateOpen && typeof showUserGate === 'function') showUserGate('login');
     }
     if (res.status === 403 && message.includes('设置登录密码') && typeof showSetPasswordGate === 'function') {
       showSetPasswordGate();
@@ -191,22 +371,18 @@ async function api(path, options = {}) {
 // --- Health check ---
 
 async function checkHealth() {
-  const dot = document.getElementById('status-dot');
-  const text = document.getElementById('status-text');
-  const health = document.getElementById('health-status');
-
   try {
     const data = await api('/health');
-    dot.className = 'status-dot online';
-    text.textContent = '已连接';
-    health.textContent = `运行中 (v${data.version})`;
+    if (typeof setDashboardHealthBadge === 'function') {
+      setDashboardHealthBadge(true, data.version);
+    }
     if (data.active_user?.name && typeof setSidebarUserName === 'function') {
       setSidebarUserName(data.active_user.name);
     }
   } catch {
-    dot.className = 'status-dot offline';
-    text.textContent = '未连接';
-    health.textContent = '离线';
+    if (typeof setDashboardHealthBadge === 'function') {
+      setDashboardHealthBadge(false);
+    }
   }
 }
 
@@ -265,6 +441,10 @@ function applyPathPickerResult(fieldId, path) {
     setCursorFolderAddPath(path);
     return;
   }
+  if (fieldId === 'knowledge-import-path' && typeof setKnowledgeImportPath === 'function') {
+    setKnowledgeImportPath(path);
+    return;
+  }
   if (typeof setPathField === 'function') {
     setPathField(fieldId, path);
   }
@@ -300,3 +480,7 @@ initGlobalPathPickers();
 
 checkHealth();
 setInterval(checkHealth, 30000);
+
+document.addEventListener('localechange', () => {
+  checkHealth();
+});

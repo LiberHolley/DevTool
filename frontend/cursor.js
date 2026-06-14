@@ -13,6 +13,34 @@ let cursorFolders = [];
 let activeCursorFolderId = null;
 let cursorProjectId = null;
 
+const CURSOR_CHAT_OPEN_KEY = 'devtools_cursor_chat_open';
+const CURSOR_CHAT_WIDTH_KEY = 'devtools_cursor_chat_width';
+const CURSOR_CHAT_HISTORY_PREFIX = 'devtools_cursor_chat_history:';
+const CURSOR_CHAT_WIDTH_DEFAULT = 380;
+const CURSOR_CHAT_WIDTH_MIN = 280;
+const CURSOR_CHAT_WIDTH_MAX_RATIO = 0.45;
+
+let cursorChatMessages = [];
+let cursorChatTyping = false;
+let cursorAccountConnected = false;
+let cursorChatNeedsNewSession = false;
+
+const CURSOR_CHAT_MODE_KEY = 'devtools_cursor_chat_mode';
+const CURSOR_CHAT_MODEL_KEY = 'devtools_cursor_chat_model';
+const CURSOR_CHAT_MODES = ['agent', 'plan', 'debug', 'multitask', 'ask'];
+const CURSOR_MODE_I18N = {
+  agent: 'cursorChat.mode.agent',
+  plan: 'cursorChat.mode.plan',
+  debug: 'cursorChat.mode.debug',
+  multitask: 'cursorChat.mode.multitask',
+  ask: 'cursorChat.mode.ask',
+};
+
+let cursorChatMode = 'agent';
+let cursorChatModel = 'auto';
+let cursorAvailableModels = [];
+let cursorChatPickerOpen = null;
+
 function expandedDirsStorageKey() {
   const pid = cursorProjectId || getActiveProjectId() || 'global';
   const fid = activeCursorFolderId || 'none';
@@ -21,6 +49,15 @@ function expandedDirsStorageKey() {
 
 function loadExpandedDirs() {
   try {
+    const fid = activeCursorFolderId || 'none';
+    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      const pid = cursorProjectId || getActiveProjectId() || '';
+      const arr = uiGetProject(pid, `cursor.expanded_dirs.${fid}`);
+      if (Array.isArray(arr)) {
+        expandedDirs = new Set(arr);
+        return;
+      }
+    }
     const raw = localStorage.getItem(expandedDirsStorageKey());
     if (raw) expandedDirs = new Set(JSON.parse(raw));
     else expandedDirs = new Set();
@@ -31,6 +68,11 @@ function loadExpandedDirs() {
 
 function saveExpandedDirs() {
   const paths = [...expandedDirs].filter((p) => p && p !== workspaceRoot);
+  const fid = activeCursorFolderId || 'none';
+  const pid = cursorProjectId || getActiveProjectId() || '';
+  if (typeof uiSetProject === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded() && pid) {
+    uiSetProject(pid, `cursor.expanded_dirs.${fid}`, paths);
+  }
   localStorage.setItem(expandedDirsStorageKey(), JSON.stringify(paths));
 }
 
@@ -40,6 +82,9 @@ function activeCursorFolderStorageKey() {
 }
 
 function saveActiveCursorFolderId() {
+  if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetProjectScoped('cursor.active_folder_id', activeCursorFolderId || null);
+  }
   const key = activeCursorFolderStorageKey();
   if (activeCursorFolderId) {
     localStorage.setItem(key, activeCursorFolderId);
@@ -49,6 +94,10 @@ function saveActiveCursorFolderId() {
 }
 
 function loadStoredActiveCursorFolderId() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('cursor.active_folder_id');
+    if (scoped) return scoped;
+  }
   return localStorage.getItem(activeCursorFolderStorageKey());
 }
 
@@ -122,8 +171,17 @@ function loadMonaco() {
 const LIGHT_EDITOR_THEMES = new Set(['light', 'soft']);
 
 function getMonacoTheme() {
-  const theme = document.documentElement.getAttribute('data-theme');
-  return LIGHT_EDITOR_THEMES.has(theme) ? 'vs' : 'vs-dark';
+  const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+  if (theme === 'contrast') return 'hc-black';
+  if (LIGHT_EDITOR_THEMES.has(theme)) return 'vs';
+  return 'vs-dark';
+}
+
+function getCursorEditorFontFamily() {
+  if (typeof getUiMonoFontFamily === 'function') {
+    return getUiMonoFontFamily();
+  }
+  return 'Consolas, monospace';
 }
 
 function syncCursorEditorTheme() {
@@ -134,7 +192,10 @@ function syncCursorEditorTheme() {
 function syncCursorEditorFontSize() {
   if (!cursorEditor) return;
   const px = typeof getUiFontSizePx === 'function' ? getUiFontSizePx() : 14;
-  cursorEditor.updateOptions({ fontSize: px });
+  cursorEditor.updateOptions({
+    fontSize: px,
+    fontFamily: getCursorEditorFontFamily(),
+  });
 }
 
 function guessLanguage(path) {
@@ -174,6 +235,7 @@ function setCursorEmptyMessage(msg) {
 }
 
 async function initCursorPage() {
+  await refreshCursorAccount();
   await loadCursorFolders();
 }
 
@@ -185,6 +247,7 @@ async function loadCursorFolders() {
     cursorFolders = [];
     activeCursorFolderId = null;
     cursorProjectId = null;
+    cursorChatMessages = [];
     workspaceRoot = '';
     renderCursorFolderTabs();
     updateCursorShellState();
@@ -192,6 +255,7 @@ async function loadCursorFolders() {
   }
 
   cursorProjectId = active.id;
+  loadCursorChatHistory();
 
   try {
     cursorFolders = await api(`/projects/${active.id}/cursor/folders`);
@@ -212,6 +276,7 @@ async function loadCursorFolders() {
   saveActiveCursorFolderId();
   renderCursorFolderTabs();
   await applyActiveCursorFolder();
+  if (isCursorChatOpen()) renderCursorChatMessages();
 }
 
 async function applyActiveCursorFolder() {
@@ -223,6 +288,7 @@ async function applyActiveCursorFolder() {
     clearAllOpenFiles();
     const tree = document.getElementById('cursor-file-tree');
     if (tree) tree.innerHTML = '';
+    if (typeof syncCodeTerminalCwd === 'function') syncCodeTerminalCwd('');
     return;
   }
 
@@ -240,6 +306,9 @@ async function applyActiveCursorFolder() {
     syncCursorEditorFontSize();
     await refreshCursorFileTree();
     layoutCursorEditor();
+    if (typeof syncCodeTerminalCwd === 'function') {
+      syncCodeTerminalCwd(workspaceRoot);
+    }
   } catch (err) {
     setCursorEmptyMessage(`编辑器加载失败: ${err.message}`);
   }
@@ -290,6 +359,9 @@ async function switchCursorFolder(folderId) {
   saveActiveCursorFolderId();
   renderCursorFolderTabs();
   await applyActiveCursorFolder();
+  if (typeof syncCodeTerminalCwd === 'function') {
+    syncCodeTerminalCwd(workspaceRoot);
+  }
 }
 
 async function removeCursorFolder(folderId) {
@@ -415,8 +487,8 @@ function createCursorEditor() {
   cursorEditor = monaco.editor.create(container, {
     theme: getMonacoTheme(),
     automaticLayout: false,
-    fontSize: 14,
-    fontFamily: 'var(--font-mono)',
+    fontSize: typeof getUiFontSizePx === 'function' ? getUiFontSizePx() : 14,
+    fontFamily: getCursorEditorFontFamily(),
     minimap: { enabled: true },
     scrollBeyondLastLine: false,
     wordWrap: 'off',
@@ -447,12 +519,749 @@ function createCursorEditor() {
 
 function layoutCursorEditor() {
   if (cursorEditor) cursorEditor.layout();
+  if (typeof fitAllTerminals === 'function') fitAllTerminals();
 }
 
-async function refreshCursorPage() {
-  if (document.getElementById('page-cursor')?.classList.contains('active')) {
-    await initCursorPage();
+function cursorChatHistoryKey() {
+  const pid = cursorProjectId || getActiveProjectId() || 'global';
+  return `${CURSOR_CHAT_HISTORY_PREFIX}${pid}`;
+}
+
+function loadCursorChatHistory() {
+  try {
+    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      const pid = cursorProjectId || getActiveProjectId() || '';
+      const arr = uiGetProject(pid, 'cursor.chat_history');
+      if (Array.isArray(arr)) {
+        cursorChatMessages = arr;
+        return;
+      }
+    }
+    const raw = localStorage.getItem(cursorChatHistoryKey());
+    cursorChatMessages = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(cursorChatMessages)) cursorChatMessages = [];
+  } catch {
+    cursorChatMessages = [];
   }
+}
+
+function saveCursorChatHistory() {
+  const trimmed = cursorChatMessages.slice(-80);
+  const pid = cursorProjectId || getActiveProjectId() || '';
+  if (typeof uiSetProject === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded() && pid) {
+    uiSetProject(pid, 'cursor.chat_history', trimmed);
+  }
+  localStorage.setItem(cursorChatHistoryKey(), JSON.stringify(trimmed));
+}
+
+function getCursorChatWidthStored() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('cursor.chat_width');
+    if (Number.isFinite(scoped) && scoped >= CURSOR_CHAT_WIDTH_MIN) return scoped;
+    const legacy = uiGetGlobal('cursor_chat_width_legacy');
+    if (Number.isFinite(legacy) && legacy >= CURSOR_CHAT_WIDTH_MIN) return legacy;
+  }
+  const v = parseInt(localStorage.getItem(CURSOR_CHAT_WIDTH_KEY), 10);
+  return Number.isFinite(v) && v >= CURSOR_CHAT_WIDTH_MIN ? v : CURSOR_CHAT_WIDTH_DEFAULT;
+}
+
+function getCursorChatOpenStored() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('cursor.chat_open');
+    if (scoped === true || scoped === false) return scoped;
+    const legacy = uiGetGlobal('cursor_chat_open_legacy');
+    if (legacy === true || legacy === false) return legacy;
+  }
+  const stored = localStorage.getItem(CURSOR_CHAT_OPEN_KEY);
+  if (stored === '1') return true;
+  if (stored === '0') return false;
+  return null;
+}
+
+function isCursorChatOpen() {
+  const panel = document.getElementById('cursor-chat-panel');
+  return panel && !panel.classList.contains('hidden');
+}
+
+function getCursorChatWidth() {
+  return getCursorChatWidthStored();
+}
+
+function getCursorChatMaxWidth() {
+  const workbench = document.getElementById('cursor-workbench');
+  const w = workbench?.clientWidth || 0;
+  if (w > 0) {
+    return Math.max(CURSOR_CHAT_WIDTH_MIN, Math.floor(w * CURSOR_CHAT_WIDTH_MAX_RATIO));
+  }
+  return 560;
+}
+
+function clampCursorChatWidth(px) {
+  return Math.max(CURSOR_CHAT_WIDTH_MIN, Math.min(px, getCursorChatMaxWidth()));
+}
+
+function setCursorChatWidth(px, persist = true) {
+  const w = clampCursorChatWidth(px);
+  if (persist) {
+    if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetProjectScoped('cursor.chat_width', w);
+    }
+    localStorage.setItem(CURSOR_CHAT_WIDTH_KEY, String(w));
+  }
+  const panel = document.getElementById('cursor-chat-panel');
+  if (panel) panel.style.setProperty('--cursor-chat-width', `${w}px`);
+  return w;
+}
+
+function setCursorChatOpen(open, persist = true) {
+  if (persist) {
+    if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetProjectScoped('cursor.chat_open', open);
+    }
+    localStorage.setItem(CURSOR_CHAT_OPEN_KEY, open ? '1' : '0');
+  }
+
+  const panel = document.getElementById('cursor-chat-panel');
+  const chatBtn = document.getElementById('cursor-activity-chat');
+  const toolbarChatBtn = document.getElementById('cursor-chat-toolbar-toggle');
+  if (panel) panel.classList.toggle('hidden', !open);
+  if (chatBtn) {
+    chatBtn.classList.toggle('active', open);
+    chatBtn.setAttribute('aria-pressed', open ? 'true' : 'false');
+  }
+  if (toolbarChatBtn) {
+    toolbarChatBtn.classList.toggle('active', open);
+    toolbarChatBtn.setAttribute('aria-pressed', open ? 'true' : 'false');
+  }
+
+  if (open) {
+    setCursorChatWidth(getCursorChatWidth(), false);
+    refreshCursorAccount().then(() => {
+      renderCursorChatMessages();
+      updateCursorChatChanges();
+      syncCursorChatPickerLabels();
+    });
+    const input = document.getElementById('cursor-chat-input');
+    if (input && isCursorViewActive() && cursorAccountConnected) input.focus();
+  }
+
+  layoutCursorEditor();
+}
+
+function initCursorChatPanel() {
+  cursorChatMode = getStoredCursorChatMode();
+  cursorChatModel = getStoredCursorChatModel();
+  syncCursorChatPickerLabels();
+  const storedOpen = getCursorChatOpenStored();
+  const open = storedOpen === null ? true : storedOpen;
+  setCursorChatOpen(open, false);
+}
+
+function getStoredCursorChatMode() {
+  const raw = localStorage.getItem(CURSOR_CHAT_MODE_KEY);
+  return CURSOR_CHAT_MODES.includes(raw) ? raw : 'agent';
+}
+
+function getStoredCursorChatModel() {
+  return localStorage.getItem(CURSOR_CHAT_MODEL_KEY) || 'auto';
+}
+
+function syncCursorChatPickerLabels() {
+  const modeLabel = document.getElementById('cursor-chat-mode-label');
+  const modelLabel = document.getElementById('cursor-chat-model-label');
+  if (modeLabel) {
+    modeLabel.textContent = typeof t === 'function'
+      ? t(CURSOR_MODE_I18N[cursorChatMode] || CURSOR_MODE_I18N.agent)
+      : cursorChatMode;
+  }
+  if (modelLabel) {
+    modelLabel.textContent = cursorChatModel === 'auto'
+      ? (typeof t === 'function' ? t('cursorChat.model.auto') : 'Auto')
+      : cursorChatModel;
+  }
+
+  document.querySelectorAll('#cursor-chat-mode-menu .cursor-chat-picker-option').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === cursorChatMode);
+  });
+  document.querySelectorAll('#cursor-chat-model-menu .cursor-chat-picker-option').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.model === cursorChatModel);
+  });
+}
+
+function closeCursorChatPickers() {
+  cursorChatPickerOpen = null;
+  document.querySelectorAll('.cursor-chat-picker-menu').forEach((menu) => menu.classList.add('hidden'));
+  document.querySelectorAll('.cursor-chat-picker-btn').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+}
+
+function openCursorChatPicker(kind) {
+  const menuId = kind === 'mode' ? 'cursor-chat-mode-menu' : 'cursor-chat-model-menu';
+  const btnId = kind === 'mode' ? 'cursor-chat-mode-btn' : 'cursor-chat-model-btn';
+  const menu = document.getElementById(menuId);
+  const btn = document.getElementById(btnId);
+  if (!menu || !btn) return;
+
+  if (cursorChatPickerOpen === kind) {
+    closeCursorChatPickers();
+    return;
+  }
+
+  closeCursorChatPickers();
+  menu.classList.remove('hidden');
+  btn.setAttribute('aria-expanded', 'true');
+  cursorChatPickerOpen = kind;
+}
+
+async function persistCursorChatPreferences(patch = {}) {
+  if (!cursorAccountConnected) return;
+  const body = {};
+  if (patch.mode) body.mode = patch.mode;
+  if (patch.model) body.model = patch.model;
+  if (!body.mode && !body.model) return;
+  try {
+    const data = await api('/cursor/preferences', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (data.mode) cursorChatMode = data.mode;
+    if (data.model) cursorChatModel = data.model;
+    localStorage.setItem(CURSOR_CHAT_MODE_KEY, cursorChatMode);
+    localStorage.setItem(CURSOR_CHAT_MODEL_KEY, cursorChatModel);
+    syncCursorChatPickerLabels();
+  } catch {
+    /* keep local selection */
+  }
+}
+
+function setCursorChatMode(mode, { persist = true, newSession = true } = {}) {
+  const next = CURSOR_CHAT_MODES.includes(mode) ? mode : 'agent';
+  if (next === cursorChatMode) return;
+  cursorChatMode = next;
+  localStorage.setItem(CURSOR_CHAT_MODE_KEY, cursorChatMode);
+  syncCursorChatPickerLabels();
+  if (newSession) cursorChatNeedsNewSession = true;
+  if (persist) persistCursorChatPreferences({ mode: cursorChatMode });
+}
+
+function setCursorChatModel(model, { persist = true } = {}) {
+  const next = (model || 'auto').trim() || 'auto';
+  if (next === cursorChatModel) return;
+  cursorChatModel = next;
+  localStorage.setItem(CURSOR_CHAT_MODEL_KEY, cursorChatModel);
+  syncCursorChatPickerLabels();
+  if (persist) persistCursorChatPreferences({ model: cursorChatModel });
+}
+
+function cycleCursorChatMode() {
+  const idx = CURSOR_CHAT_MODES.indexOf(cursorChatMode);
+  const next = CURSOR_CHAT_MODES[(idx + 1) % CURSOR_CHAT_MODES.length];
+  setCursorChatMode(next);
+}
+
+function getDirtyOpenFilePaths() {
+  return openTabOrder.filter((path) => openFiles.get(path)?.dirty);
+}
+
+function updateCursorChatChanges() {
+  const wrap = document.getElementById('cursor-chat-changes');
+  const label = document.getElementById('cursor-chat-changes-label');
+  const list = document.getElementById('cursor-chat-changes-list');
+  if (!wrap || !label || !list) return;
+
+  const dirtyPaths = getDirtyOpenFilePaths();
+  const show = cursorAccountConnected && dirtyPaths.length > 0;
+
+  wrap.classList.toggle('hidden', !show);
+  if (!show) {
+    list.innerHTML = '';
+    list.classList.add('hidden');
+    wrap.classList.add('is-collapsed');
+    return;
+  }
+
+  label.textContent = typeof t === 'function'
+    ? t('cursorChat.changesCount', { count: dirtyPaths.length })
+    : `${dirtyPaths.length} unsaved file(s)`;
+
+  list.innerHTML = dirtyPaths.map((path) => `
+    <li>
+      <button type="button" class="cursor-chat-changes-item" data-path="${escapeAttr(path)}">
+        <span class="cursor-chat-changes-item-dot" aria-hidden="true">●</span>
+        <span class="cursor-chat-changes-item-path">${escapeHtml(tabLabel(path))}</span>
+      </button>
+    </li>
+  `).join('');
+
+  const collapsed = wrap.classList.contains('is-collapsed');
+  list.classList.toggle('hidden', collapsed);
+
+  list.querySelectorAll('.cursor-chat-changes-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const path = btn.dataset.path;
+      if (path) openCursorFile(path);
+    });
+  });
+}
+
+function toggleCursorChatChangesPanel() {
+  const wrap = document.getElementById('cursor-chat-changes');
+  const list = document.getElementById('cursor-chat-changes-list');
+  const toggle = document.getElementById('cursor-chat-changes-toggle');
+  if (!wrap || !list || !toggle) return;
+
+  const collapsed = wrap.classList.toggle('is-collapsed');
+  list.classList.toggle('hidden', collapsed);
+  toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+}
+
+function renderCursorChatModelMenu(models = []) {
+  const menu = document.getElementById('cursor-chat-model-menu');
+  if (!menu) return;
+
+  const autoTitle = typeof t === 'function' ? t('cursorChat.model.auto') : 'Auto';
+  const autoDesc = typeof t === 'function' ? t('cursorChat.model.autoDesc') : 'Pick model automatically';
+  const items = [
+    `<button type="button" class="cursor-chat-picker-option${cursorChatModel === 'auto' ? ' active' : ''}" data-model="auto" role="option">
+      <span class="cursor-chat-picker-option-title">${escapeHtml(autoTitle)}</span>
+      <span class="cursor-chat-picker-option-desc">${escapeHtml(autoDesc)}</span>
+    </button>`,
+  ];
+
+  models.forEach((modelId) => {
+    if (!modelId || modelId === 'auto') return;
+    const active = cursorChatModel === modelId;
+    items.push(`
+      <button type="button" class="cursor-chat-picker-option${active ? ' active' : ''}" data-model="${escapeAttr(modelId)}" role="option">
+        <span class="cursor-chat-picker-option-title">${escapeHtml(modelId)}</span>
+      </button>`);
+  });
+
+  menu.innerHTML = items.join('');
+  menu.querySelectorAll('.cursor-chat-picker-option').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setCursorChatModel(btn.dataset.model || 'auto');
+      closeCursorChatPickers();
+    });
+  });
+}
+
+async function loadCursorChatModels() {
+  if (!cursorAccountConnected) return;
+  try {
+    const data = await api('/cursor/models');
+    cursorAvailableModels = Array.isArray(data.models) ? data.models : [];
+    renderCursorChatModelMenu(cursorAvailableModels);
+  } catch {
+    renderCursorChatModelMenu([]);
+  }
+}
+
+function bindCursorChatPickerEvents() {
+  document.getElementById('cursor-chat-mode-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCursorChatPicker('mode');
+  });
+
+  document.getElementById('cursor-chat-model-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!cursorAvailableModels.length) loadCursorChatModels();
+    openCursorChatPicker('model');
+  });
+
+  document.querySelectorAll('#cursor-chat-mode-menu .cursor-chat-picker-option').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setCursorChatMode(btn.dataset.mode || 'agent');
+      closeCursorChatPickers();
+    });
+  });
+
+  document.getElementById('cursor-chat-changes-toggle')?.addEventListener('click', () => {
+    toggleCursorChatChangesPanel();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.cursor-chat-picker')) closeCursorChatPickers();
+  });
+
+  document.addEventListener('localechange', () => {
+    syncCursorChatPickerLabels();
+    renderCursorChatModelMenu(cursorAvailableModels);
+    updateCursorChatChanges();
+  });
+}
+
+function updateCursorChatContext() {
+  updateCursorChatChanges();
+}
+
+function autoResizeCursorChatInput() {
+  const input = document.getElementById('cursor-chat-input');
+  if (!input) return;
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+}
+
+function updateCursorChatConnectUI() {
+  const connect = document.getElementById('cursor-chat-connect');
+  const messages = document.getElementById('cursor-chat-messages');
+  const footer = document.querySelector('.cursor-chat-footer');
+  const disconnectBtn = document.getElementById('cursor-chat-disconnect');
+  const input = document.getElementById('cursor-chat-input');
+  const sendBtn = document.getElementById('cursor-chat-send');
+
+  if (connect) connect.classList.toggle('hidden', cursorAccountConnected);
+  if (messages) messages.classList.toggle('hidden', !cursorAccountConnected);
+  if (footer) footer.classList.toggle('hidden', !cursorAccountConnected);
+  if (disconnectBtn) disconnectBtn.classList.toggle('hidden', !cursorAccountConnected);
+  if (input) input.disabled = !cursorAccountConnected || cursorChatTyping;
+  if (sendBtn) sendBtn.disabled = !cursorAccountConnected || cursorChatTyping;
+}
+
+async function refreshCursorAccount() {
+  cursorChatMode = getStoredCursorChatMode();
+  cursorChatModel = getStoredCursorChatModel();
+  try {
+    const data = await api('/cursor/account');
+    cursorAccountConnected = Boolean(data.connected);
+    if (data.mode) cursorChatMode = data.mode;
+    if (data.model) cursorChatModel = data.model;
+    localStorage.setItem(CURSOR_CHAT_MODE_KEY, cursorChatMode);
+    localStorage.setItem(CURSOR_CHAT_MODEL_KEY, cursorChatModel);
+  } catch {
+    cursorAccountConnected = false;
+  }
+  syncCursorChatPickerLabels();
+  updateCursorChatConnectUI();
+  updateCursorChatChanges();
+  if (cursorAccountConnected) {
+    loadCursorChatModels();
+  } else {
+    renderCursorChatModelMenu([]);
+  }
+  if (isCursorChatOpen()) renderCursorChatMessages();
+}
+
+async function saveCursorApiKey() {
+  const input = document.getElementById('cursor-api-key-input');
+  const errEl = document.getElementById('cursor-api-key-error');
+  const key = input?.value.trim();
+  if (!key) {
+    if (errEl) {
+      errEl.textContent = '请输入 API Key';
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+  if (errEl) errEl.classList.add('hidden');
+  try {
+    await api('/cursor/api-key', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: key }),
+    });
+    if (input) input.value = '';
+    await refreshCursorAccount();
+  } catch (e) {
+    if (errEl) {
+      errEl.textContent = e.message;
+      errEl.classList.remove('hidden');
+    }
+  }
+}
+
+async function disconnectCursorAccount() {
+  if (!confirm('确定断开 Cursor API Key 连接？')) return;
+  try {
+    await api('/cursor/api-key', { method: 'DELETE' });
+    cursorChatNeedsNewSession = true;
+    await refreshCursorAccount();
+  } catch (e) {
+    alert(`断开失败: ${e.message}`);
+  }
+}
+
+function renderCursorChatMessages() {
+  const container = document.getElementById('cursor-chat-messages');
+  if (!container || !cursorAccountConnected) return;
+
+  if (!cursorChatMessages.length && !cursorChatTyping) {
+    container.innerHTML = `
+      <div class="cursor-chat-empty">
+        <p class="cursor-chat-empty-title">Ask Cursor</p>
+        <p class="cursor-chat-empty-desc">基于本地工作区运行 Cursor Agent，可编辑代码、解释文件、运行工具。当前打开的文件会自动加入上下文。</p>
+        <div class="cursor-chat-suggestions">
+          <button type="button" class="cursor-chat-suggestion" data-prompt="解释当前打开的文件是做什么的">解释当前文件</button>
+          <button type="button" class="cursor-chat-suggestion" data-prompt="找出这段代码里可能的问题">检查潜在问题</button>
+          <button type="button" class="cursor-chat-suggestion" data-prompt="为当前文件写单元测试">生成单元测试</button>
+        </div>
+      </div>`;
+    bindCursorChatSuggestions(container);
+    return;
+  }
+
+  const html = cursorChatMessages.map((msg) => {
+    const roleLabel = msg.role === 'user' ? 'You' : 'Cursor';
+    const content = msg.content || (msg.role === 'assistant' && cursorChatTyping ? '…' : '');
+    return `
+      <div class="cursor-chat-message ${msg.role}" data-msg-id="${escapeAttr(msg.id || '')}">
+        <span class="cursor-chat-message-role">${roleLabel}</span>
+        <div class="cursor-chat-bubble">${escapeHtml(content)}</div>
+      </div>`;
+  }).join('');
+
+  container.innerHTML = html;
+  container.scrollTop = container.scrollHeight;
+}
+
+function bindCursorChatSuggestions(container) {
+  container.querySelectorAll('.cursor-chat-suggestion').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById('cursor-chat-input');
+      if (!input) return;
+      input.value = btn.dataset.prompt || '';
+      autoResizeCursorChatInput();
+      input.focus();
+    });
+  });
+}
+
+function updateStreamingAssistantBubble(text) {
+  const container = document.getElementById('cursor-chat-messages');
+  const last = cursorChatMessages[cursorChatMessages.length - 1];
+  if (!container || !last || last.role !== 'assistant') return;
+  const bubble = container.querySelector(`[data-msg-id="${last.id}"] .cursor-chat-bubble`);
+  if (bubble) bubble.textContent = text;
+  container.scrollTop = container.scrollHeight;
+}
+
+async function streamCursorChat(message, newSession) {
+  const token = getSessionToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { 'X-DevTool-Session': token } : {}),
+  };
+  const res = await fetch(`${API}/cursor/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      message,
+      cwd: workspaceRoot || null,
+      file_path: activeFilePath || null,
+      project_id: getActiveProjectId() || null,
+      new_session: newSession,
+      mode: cursorChatMode,
+      model: cursorChatModel,
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || res.statusText);
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error('无法读取响应流');
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let assistantText = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const jsonText = trimmed.slice(5).trim();
+      if (!jsonText) continue;
+      try {
+        const payload = JSON.parse(jsonText);
+        if (payload.type === 'delta' && payload.text) {
+          assistantText += payload.text;
+          const last = cursorChatMessages[cursorChatMessages.length - 1];
+          if (last?.role === 'assistant') last.content = assistantText;
+          updateStreamingAssistantBubble(assistantText);
+        } else if (payload.type === 'error') {
+          throw new Error(payload.message || 'Cursor 对话失败');
+        } else if (payload.type === 'done' && payload.status === 'error') {
+          throw new Error('Cursor Agent 执行失败');
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof SyntaxError) continue;
+        throw parseErr;
+      }
+    }
+  }
+
+  return assistantText;
+}
+
+async function sendCursorChatMessage() {
+  if (!cursorAccountConnected) {
+    alert('请先连接 Cursor API Key');
+    return;
+  }
+
+  const input = document.getElementById('cursor-chat-input');
+  const sendBtn = document.getElementById('cursor-chat-send');
+  const text = input?.value.trim();
+  if (!text || cursorChatTyping) return;
+
+  input.value = '';
+  autoResizeCursorChatInput();
+
+  const userMsg = {
+    id: `m_${Date.now()}_u`,
+    role: 'user',
+    content: text,
+    time: Date.now(),
+  };
+  const assistantMsg = {
+    id: `m_${Date.now()}_a`,
+    role: 'assistant',
+    content: '',
+    time: Date.now(),
+  };
+
+  cursorChatMessages.push(userMsg);
+  cursorChatMessages.push(assistantMsg);
+  saveCursorChatHistory();
+
+  cursorChatTyping = true;
+  updateCursorChatConnectUI();
+  renderCursorChatMessages();
+
+  const useNewSession = cursorChatNeedsNewSession;
+  cursorChatNeedsNewSession = false;
+
+  try {
+    const finalText = await streamCursorChat(text, useNewSession);
+    assistantMsg.content = finalText || '（无文本回复）';
+  } catch (e) {
+    assistantMsg.content = `错误: ${e.message}`;
+  }
+
+  cursorChatTyping = false;
+  saveCursorChatHistory();
+  updateCursorChatConnectUI();
+  renderCursorChatMessages();
+}
+
+function clearCursorChatHistory() {
+  cursorChatMessages = [];
+  cursorChatNeedsNewSession = true;
+  saveCursorChatHistory();
+  renderCursorChatMessages();
+  api('/cursor/session/clear', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      cwd: workspaceRoot || null,
+      project_id: getActiveProjectId() || null,
+    }),
+  }).catch(() => {});
+}
+
+function bindCursorChatEvents() {
+  const chatBtn = document.getElementById('cursor-activity-chat');
+  const toolbarChatBtn = document.getElementById('cursor-chat-toolbar-toggle');
+  const closeBtn = document.getElementById('cursor-chat-close');
+  const newBtn = document.getElementById('cursor-chat-new');
+  const sendBtn = document.getElementById('cursor-chat-send');
+  const input = document.getElementById('cursor-chat-input');
+  const resizer = document.getElementById('cursor-chat-resizer');
+
+  chatBtn?.addEventListener('click', () => {
+    setCursorChatOpen(!isCursorChatOpen());
+  });
+
+  toolbarChatBtn?.addEventListener('click', () => {
+    setCursorChatOpen(!isCursorChatOpen());
+  });
+
+  closeBtn?.addEventListener('click', () => setCursorChatOpen(false));
+  newBtn?.addEventListener('click', () => clearCursorChatHistory());
+  document.getElementById('cursor-chat-disconnect')?.addEventListener('click', disconnectCursorAccount);
+  document.getElementById('cursor-api-key-save')?.addEventListener('click', saveCursorApiKey);
+  sendBtn?.addEventListener('click', () => sendCursorChatMessage());
+
+  input?.addEventListener('input', () => autoResizeCursorChatInput());
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      cycleCursorChatMode();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendCursorChatMessage();
+    }
+  });
+
+  bindCursorChatPickerEvents();
+
+  resizer?.addEventListener('mousedown', (e) => {
+    if (!isCursorChatOpen()) return;
+    e.preventDefault();
+    const panel = document.getElementById('cursor-chat-panel');
+    const startX = e.clientX;
+    const startW = panel?.offsetWidth || getCursorChatWidth();
+
+    const onMove = (ev) => {
+      const delta = startX - ev.clientX;
+      setCursorChatWidth(startW + delta, false);
+      layoutCursorEditor();
+    };
+
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.classList.remove('cursor-chat-resizing');
+      const p = document.getElementById('cursor-chat-panel');
+      if (p) setCursorChatWidth(p.offsetWidth, true);
+      layoutCursorEditor();
+    };
+
+    document.body.classList.add('cursor-chat-resizing');
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+}
+
+async function initCodePage() {
+  await initCursorPage();
+  if (typeof initCodeTerminalPanel === 'function') {
+    initCodeTerminalPanel();
+  }
+}
+
+async function refreshCodePage() {
+  if (document.getElementById('page-code')?.classList.contains('active')) {
+    await initCursorPage();
+    if (typeof refreshCodeTerminalForProject === 'function') {
+      refreshCodeTerminalForProject();
+    }
+  }
+}
+
+function getCodeWorkspaceRoot() {
+  return workspaceRoot;
+}
+
+window.initCodePage = initCodePage;
+window.refreshCodePage = refreshCodePage;
+window.getCodeWorkspaceRoot = getCodeWorkspaceRoot;
+window.loadMonaco = loadMonaco;
+window.guessLanguage = guessLanguage;
+window.getMonacoTheme = getMonacoTheme;
+window.syncCursorEditorTheme = syncCursorEditorTheme;
+
+async function refreshCursorPage() {
+  await refreshCodePage();
 }
 
 async function refreshCursorFileTree() {
@@ -655,6 +1464,8 @@ function renderCursorTabs() {
       closeCursorFile(tab.dataset.path);
     });
   });
+
+  updateCursorChatChanges();
 }
 
 function closeCursorFile(path) {
@@ -707,6 +1518,7 @@ function updateCursorStatusBar() {
     if (pathEl) pathEl.textContent = '未打开文件';
     if (langEl) langEl.textContent = 'Plain Text';
     if (posEl) posEl.textContent = '';
+    updateCursorChatContext();
     return;
   }
 
@@ -717,6 +1529,7 @@ function updateCursorStatusBar() {
     const pos = cursorEditor.getPosition();
     if (pos) posEl.textContent = `Ln ${pos.lineNumber}, Col ${pos.column}`;
   }
+  updateCursorChatContext();
 }
 
 async function openInCursorDesktop() {
@@ -746,6 +1559,49 @@ function bindCursorEvents() {
   document.querySelectorAll('[data-close-cursor-folder-modal]').forEach((el) => {
     el.addEventListener('click', closeCursorFolderAddModal);
   });
+  bindCursorChatEvents();
+  initCursorChatPanel();
+}
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const row = e.target.closest('.cursor-tree-row');
+    if (!row || !row.closest('#page-code')) return null;
+    const node = row.parentElement;
+    if (!node) return null;
+    const path = node.dataset.path || '';
+    const isFile = node.classList.contains('cursor-tree-file');
+    return {
+      items: [
+        { id: 'open', label: isFile ? t('ctx.openFile') : t('ctx.expandCollapse') },
+        { id: 'open-desktop', label: t('ctx.openInCursor'), disabled: !path },
+        { id: '_sep' },
+        { id: 'copy-path', label: t('ctx.copyPath'), disabled: !path },
+      ],
+      state: { path, row, isFile },
+      onAction: async (action, ctx) => {
+        if (action === 'open') ctx.row.click();
+        if (action === 'open-desktop' && ctx.path) {
+          try {
+            await api('/cursor/open', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path: ctx.path }),
+            });
+          } catch (err) {
+            alert(err.message);
+          }
+        }
+        if (action === 'copy-path' && ctx.path) copyAppClipboard(ctx.path);
+      },
+    };
+  }, 75);
+
+  registerAppContextHandler((e) => {
+    const tab = e.target.closest('.cursor-editor-tab');
+    if (!tab || !tab.closest('#page-code')) return null;
+    return { mirror: true };
+  }, 40);
 }
 
 bindCursorEvents();

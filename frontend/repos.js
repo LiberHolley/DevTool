@@ -66,12 +66,23 @@ function activeRepoStorageKey() {
 }
 
 function saveActiveRepoId() {
+  if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetProjectScoped('repos.active_repo_id', activeRepoId || null);
+  }
   const key = activeRepoStorageKey();
   if (activeRepoId) {
     localStorage.setItem(key, activeRepoId);
   } else {
     localStorage.removeItem(key);
   }
+}
+
+function loadStoredActiveRepoId() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('repos.active_repo_id');
+    if (scoped) return scoped;
+  }
+  return localStorage.getItem(activeRepoStorageKey());
 }
 
 function getActiveRepo() {
@@ -107,10 +118,6 @@ function updateGitShellState(message) {
 function pickDefaultRepoId() {
   const valid = gitRepos.find(r => !r.missing && r.is_git);
   return valid?.id || gitRepos[0]?.id || null;
-}
-
-function loadStoredActiveRepoId() {
-  return localStorage.getItem(activeRepoStorageKey());
 }
 
 function gitBase() {
@@ -950,3 +957,38 @@ async function checkoutBranch() {
 }
 
 initRepos();
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const fileTab = e.target.closest('.git-file-tab');
+    if (fileTab && fileTab.closest('#page-repos')) {
+      const path = fileTab.dataset.path;
+      const staged = fileTab.dataset.staged === 'true';
+      return {
+        items: [
+          { id: 'open', label: t('ctx.viewDiff') },
+          { id: '_sep' },
+          { id: 'copy-path', label: t('ctx.copyPath') },
+          { id: staged ? 'unstage' : 'stage', label: staged ? t('ctx.unstage') : t('ctx.stage'), disabled: selectedHash !== 'WORKING' },
+          { id: 'discard', label: t('ctx.discard'), danger: true, disabled: selectedHash !== 'WORKING' },
+        ],
+        state: { path, staged, fileTab },
+        onAction: async (action, ctx) => {
+          if (action === 'open') ctx.fileTab.click();
+          if (action === 'copy-path') copyAppClipboard(ctx.path);
+          if (action === 'stage') await stageFiles([ctx.path]);
+          if (action === 'unstage') await unstageFiles([ctx.path]);
+          if (action === 'discard') {
+            if (!confirm(`丢弃 ${ctx.path} 的本地修改？`)) return;
+            await discardFiles([ctx.path]);
+          }
+        },
+      };
+    }
+    const commitRow = e.target.closest('.git-commit-row');
+    if (commitRow && commitRow.closest('#page-repos')) {
+      return { mirror: true };
+    }
+    return null;
+  }, 68);
+}

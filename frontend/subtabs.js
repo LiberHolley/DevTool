@@ -10,6 +10,8 @@ class SubTabManager {
     if (!this.hostEl) throw new Error(`SubTab host not found: ${options.hostId}`);
 
     this.storageKey = options.storageKey;
+    this.uiSubtabKey = options.uiSubtabKey || (options.storageKey || '').replace(/^devtools_/, '').replace(/_tabs$/, '');
+    this.uiScope = options.uiScope || 'project';
     this.minTabs = options.minTabs != null ? options.minTabs : 1;
     this.emptyLabel = options.emptyLabel || '';
     this.emptyPanelMessage = options.emptyPanelMessage || '';
@@ -20,7 +22,7 @@ class SubTabManager {
     this.onRestoreTab = options.onRestoreTab || options.onAddTab;
     this.onTabClose = options.onTabClose;
     this.getCloseMessage = options.getCloseMessage || function() {
-      return '确定关闭此标签页？';
+      return typeof t === 'function' ? t('subtab.closeConfirm') : '确定关闭此标签页？';
     };
     this.renderPanelContent = options.renderPanelContent;
     this.onActivate = options.onActivate;
@@ -42,10 +44,20 @@ class SubTabManager {
 
   getPersistKey() {
     const pid = typeof getActiveProjectId === 'function' ? getActiveProjectId() : 'global';
-    return `${this.storageKey}:${pid || 'global'}`;
+    const uid = typeof getActiveUserId === 'function' ? getActiveUserId() : '';
+    const userPart = uid || 'anonymous';
+    return `${this.storageKey}:${userPart}:${pid || 'global'}`;
   }
 
   loadFromStorage() {
+    if (typeof uiGetSubtabState === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      const data = uiGetSubtabState(this.uiScope, this.uiSubtabKey);
+      if (data) {
+        this.tabs = data.tabs || [];
+        this.activeId = data.activeId;
+        return;
+      }
+    }
     try {
       const raw = localStorage.getItem(this.getPersistKey());
       if (!raw) return;
@@ -59,6 +71,13 @@ class SubTabManager {
   }
 
   saveToStorage() {
+    if (typeof uiSetSubtabState === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetSubtabState(this.uiScope, this.uiSubtabKey, {
+        tabs: this.tabs,
+        activeId: this.activeId,
+      });
+      return;
+    }
     localStorage.setItem(this.getPersistKey(), JSON.stringify({
       tabs: this.tabs,
       activeId: this.activeId,
@@ -181,10 +200,12 @@ class SubTabManager {
         ? `<span class="subtab-list-empty">${escapeHtml(this.emptyLabel)}</span>`
         : '';
       this.panelsEl.innerHTML = this.emptyPanelMessage
-        ? `<div class="subtab-empty-panel"><p>${escapeHtml(this.emptyPanelMessage)}</p></div>`
+        ? `<div class="subtab-empty-panel"><p class="subtab-empty-message">${escapeHtml(this.emptyPanelMessage)}</p></div>`
         : '';
       return;
     }
+
+    this.panelsEl.querySelectorAll('.subtab-empty-panel').forEach((el) => el.remove());
 
     this.listEl.innerHTML = this.tabs.map(tab => `
       <div class="subtab-item ${tab.id === this.activeId ? 'active' : ''}" data-id="${tab.id}">

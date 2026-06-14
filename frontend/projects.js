@@ -6,7 +6,7 @@ const PRESET_COLORS = [
 ];
 
 /** 依赖当前项目的侧边栏页面（不含密码库等全局功能） */
-const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'cursor', 'repos', 'apps', 'notes'];
+const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'notes'];
 
 let projects = [];
 let activeProject = null;
@@ -128,8 +128,8 @@ function refreshAllForActiveProject() {
   if (activePage?.id === 'page-files') {
     refreshFilesTabs();
   }
-  if (activePage?.id === 'page-cursor') {
-    if (typeof refreshCursorPage === 'function') refreshCursorPage();
+  if (activePage?.id === 'page-code') {
+    if (typeof refreshCodePage === 'function') refreshCodePage();
   }
   if (typeof refreshTerminalTabs === 'function') {
     refreshTerminalTabs();

@@ -14,12 +14,18 @@ function activeNoteStorageKey() {
 }
 
 function saveActiveNoteId() {
-  if (activeNoteId) {
-    localStorage.setItem(activeNoteStorageKey(), activeNoteId);
+  if (!activeNoteId) return;
+  if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetProjectScoped('notes.active_note_id', activeNoteId);
   }
+  localStorage.setItem(activeNoteStorageKey(), activeNoteId);
 }
 
 function loadStoredActiveNoteId() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('notes.active_note_id');
+    if (scoped) return scoped;
+  }
   return localStorage.getItem(activeNoteStorageKey());
 }
 
@@ -53,8 +59,29 @@ function updateNoteCount() {
   if (el) el.textContent = notes.length ? String(notes.length) : '—';
 }
 
+function getNotePreviewOpenStored() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetProjectScoped('notes.preview_open');
+    if (scoped === true || scoped === false) return scoped;
+    const legacy = uiGetGlobal('note_preview_open_legacy');
+    if (legacy === true || legacy === false) return legacy;
+  }
+  const raw = localStorage.getItem(NOTE_PREVIEW_STORAGE_KEY);
+  return raw === '1';
+}
+
+function clearStoredActiveNoteId() {
+  if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetProjectScoped('notes.active_note_id', null);
+  }
+  localStorage.removeItem(activeNoteStorageKey());
+}
+
 function setNotePreviewOpen(open) {
   notePreviewOpen = open;
+  if (typeof uiSetProjectScoped === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetProjectScoped('notes.preview_open', open);
+  }
   localStorage.setItem(NOTE_PREVIEW_STORAGE_KEY, open ? '1' : '0');
 
   const split = document.getElementById('notes-split');
@@ -197,12 +224,11 @@ function bindNotesPageEvents() {
     }
   });
 
-  document.getElementById('note-title-edit').addEventListener('click', () => focusNoteTitle(true));
   document.getElementById('note-preview-toggle').addEventListener('click', () => {
     setNotePreviewOpen(!notePreviewOpen);
   });
 
-  setNotePreviewOpen(localStorage.getItem(NOTE_PREVIEW_STORAGE_KEY) === '1');
+  setNotePreviewOpen(getNotePreviewOpenStored());
 }
 
 function initNotesPage() {
@@ -245,7 +271,7 @@ async function loadNotesData() {
     notes = await api(`/notes?project_id=${encodeURIComponent(projectId)}`);
     if (!notes.length) {
       activeNoteId = null;
-      localStorage.removeItem(activeNoteStorageKey());
+      clearStoredActiveNoteId();
     } else {
       const stored = loadStoredActiveNoteId();
       activeNoteId = notes.some(n => n.id === stored) ? stored : notes[0]?.id;
@@ -319,7 +345,6 @@ function loadEditorForNote(id) {
   const note = notes.find(n => n.id === id);
   const contentEl = document.getElementById('note-content');
   const titleEl = document.getElementById('note-title');
-  const titleEditBtn = document.getElementById('note-title-edit');
   if (!note) {
     clearEditorPanel();
     return;
@@ -327,7 +352,6 @@ function loadEditorForNote(id) {
   activeNoteId = id;
   titleEl.value = note.title || '';
   titleEl.disabled = false;
-  titleEditBtn.disabled = false;
   contentEl.value = note.content || '';
   contentEl.disabled = false;
   setSaveStatus('已保存', 'saved');
@@ -338,12 +362,10 @@ function loadEditorForNote(id) {
 function clearEditorPanel() {
   const contentEl = document.getElementById('note-content');
   const titleEl = document.getElementById('note-title');
-  const titleEditBtn = document.getElementById('note-title-edit');
   const hasProject = getActiveProjectId();
   const canEdit = hasProject && activeNoteId;
   titleEl.value = '';
   titleEl.disabled = !canEdit;
-  titleEditBtn.disabled = !canEdit;
   contentEl.value = '';
   contentEl.disabled = !canEdit;
   setSaveStatus(
@@ -459,7 +481,7 @@ async function closeNote(id) {
     if (activeNoteId === id) {
       activeNoteId = notes[0]?.id || null;
       if (activeNoteId) saveActiveNoteId();
-      else localStorage.removeItem(activeNoteStorageKey());
+      else clearStoredActiveNoteId();
       if (activeNoteId) loadEditorForNote(activeNoteId);
       else clearEditorPanel();
     }
@@ -470,4 +492,24 @@ async function closeNote(id) {
   } catch (e) {
     alert(`删除失败: ${e.message}`);
   }
+}
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const tab = e.target.closest('.note-tab');
+    if (!tab || !tab.closest('#page-notes')) return null;
+    if (e.target.closest('.note-tab-close')) return null;
+    const noteId = tab.dataset.id;
+    return {
+      items: [
+        { id: 'open', label: t('ctx.openNote') },
+        { id: 'delete', label: t('ctx.deleteNote'), danger: true },
+      ],
+      state: { noteId },
+      onAction: (action, ctx) => {
+        if (action === 'open') switchNote(ctx.noteId);
+        if (action === 'delete') closeNote(ctx.noteId);
+      },
+    };
+  }, 60);
 }
