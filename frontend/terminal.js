@@ -1,4 +1,4 @@
-// --- 命令行（多终端 Tab） ---
+// --- 终端（多 Tab） ---
 
 let terminalTabManager = null;
 let terminalPageInitialized = false;
@@ -21,12 +21,54 @@ function pathBasename(path) {
   return parts[parts.length - 1] || '终端';
 }
 
+function getTerminalCwdValue(panelEl) {
+  const input = panelEl.querySelector('.terminal-cwd-input');
+  return input?.value.trim() || '';
+}
+
+function setTerminalCwdField(panelEl, path) {
+  const input = panelEl.querySelector('.terminal-cwd-input');
+  const display = panelEl.querySelector('.terminal-cwd-display');
+  const btn = panelEl.querySelector('.terminal-cwd-picker-btn');
+  if (!input) return;
+  input.value = path || '';
+  if (display) {
+    display.textContent = path || '';
+    display.style.display = path ? 'block' : 'none';
+  }
+  if (btn) btn.classList.toggle('has-value', Boolean(path));
+}
+
+function updateTerminalTabCwd(tab, panelEl, path) {
+  tab.cwd = path || '';
+  tab.title = tab.cwd ? pathBasename(tab.cwd) : '终端';
+  terminalTabManager.updateTab(tab.id, { cwd: tab.cwd, title: tab.title });
+  setTerminalCwdField(panelEl, tab.cwd);
+}
+
+async function pickTerminalCwd(tab, panelEl) {
+  try {
+    const result = await pickSystemPath('folder');
+    if (result.cancelled) return;
+    updateTerminalTabCwd(tab, panelEl, result.path);
+  } catch (e) {
+    alert(`选择文件夹失败: ${e.message}`);
+  }
+}
+
 function renderTerminalPanel(tab, panelEl) {
   panelEl.innerHTML = `
     <div class="terminal-panel">
       <div class="terminal-controls">
         <label>工作目录</label>
-        <input type="text" class="input terminal-cwd-input" placeholder="留空则使用用户主目录">
+        <div class="path-picker terminal-cwd-picker">
+          <button type="button" class="path-picker-btn terminal-cwd-picker-btn" title="点击选择文件夹">
+            <span class="path-picker-placeholder">点击选择工作目录（留空则使用用户主目录）</span>
+            <span class="path-picker-value terminal-cwd-display"></span>
+          </button>
+          <input type="hidden" class="terminal-cwd-input" value="">
+        </div>
+        <button type="button" class="btn btn-sm terminal-cwd-clear" title="清除工作目录">清除</button>
       </div>
       <div class="terminal-input-row">
         <span class="prompt">$</span>
@@ -39,15 +81,16 @@ function renderTerminalPanel(tab, panelEl) {
     </div>
   `;
 
-  const cwdInput = panelEl.querySelector('.terminal-cwd-input');
   const cmdInput = panelEl.querySelector('.terminal-cmd-input');
   const output = panelEl.querySelector('.terminal-output');
-  cwdInput.value = tab.cwd || '';
+  setTerminalCwdField(panelEl, tab.cwd || '');
 
-  cwdInput.addEventListener('change', () => {
-    tab.cwd = cwdInput.value.trim();
-    tab.title = tab.cwd ? pathBasename(tab.cwd) : '终端';
-    terminalTabManager.updateTab(tab.id, { cwd: tab.cwd, title: tab.title });
+  panelEl.querySelector('.terminal-cwd-picker-btn')?.addEventListener('click', () => {
+    pickTerminalCwd(tab, panelEl);
+  });
+
+  panelEl.querySelector('.terminal-cwd-clear')?.addEventListener('click', () => {
+    updateTerminalTabCwd(tab, panelEl, '');
   });
 
   const runCommand = async () => {
@@ -73,7 +116,7 @@ function renderTerminalPanel(tab, panelEl) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           command,
-          cwd: cwdInput.value.trim() || null,
+          cwd: getTerminalCwdValue(panelEl) || null,
         }),
       });
 
@@ -114,19 +157,22 @@ function renderTerminalPanel(tab, panelEl) {
   });
 }
 
-function initTerminalPage() {
-  if (!terminalPageInitialized) {
-    terminalTabManager = new SubTabManager({
-      hostId: 'terminal-subtabs',
-      storageKey: 'devtools_terminal_tabs',
-      getCloseMessage: (tab) => `确定关闭终端标签「${tab.title}」？`,
-      onAddTab: async () => createTerminalTab(getProjectCwd()),
-      onRestoreTab: () => createTerminalTab(getProjectCwd()),
-      renderPanelContent: renderTerminalPanel,
-    });
-    terminalPageInitialized = true;
-  }
+function ensureTerminalTabManager() {
+  if (terminalPageInitialized) return;
+  terminalTabManager = new SubTabManager({
+    hostId: 'terminal-subtabs',
+    storageKey: 'devtools_terminal_tabs',
+    minTabs: 1,
+    getCloseMessage: (tab) => `确定关闭终端标签「${tab.title}」？`,
+    onAddTab: async () => createTerminalTab(getProjectCwd()),
+    onRestoreTab: () => createTerminalTab(getProjectCwd()),
+    renderPanelContent: renderTerminalPanel,
+  });
+  terminalPageInitialized = true;
+}
 
+function initTerminalPage() {
+  ensureTerminalTabManager();
   const defaultTab = createTerminalTab(getProjectCwd());
   terminalTabManager.refreshForProject(defaultTab);
 }
@@ -141,10 +187,7 @@ function setTerminalCwd(path) {
   terminalTabManager.updateTab(tab.id, { cwd: path, title: tab.title });
 
   const panel = terminalTabManager.panelsEl.querySelector(`[data-id="${tab.id}"]`);
-  if (panel) {
-    const cwdInput = panel.querySelector('.terminal-cwd-input');
-    if (cwdInput) cwdInput.value = path;
-  }
+  if (panel) setTerminalCwdField(panel, path);
 }
 
 function resetTerminalForProjectImpl() {
@@ -157,8 +200,7 @@ function resetTerminalForProjectImpl() {
     terminalTabManager.updateTab(tab.id, { cwd, title: tab.title });
     const panel = terminalTabManager.panelsEl.querySelector(`[data-id="${tab.id}"]`);
     if (panel) {
-      const cwdInput = panel.querySelector('.terminal-cwd-input');
-      if (cwdInput) cwdInput.value = cwd;
+      setTerminalCwdField(panel, cwd);
       const output = panel.querySelector('.terminal-output');
       if (output) {
         const name = getActiveProject()?.name || '未命名';
@@ -169,7 +211,7 @@ function resetTerminalForProjectImpl() {
 }
 
 async function refreshTerminalTabs() {
-  if (!terminalTabManager) return;
+  ensureTerminalTabManager();
   const defaultTab = createTerminalTab(getProjectCwd());
   await terminalTabManager.refreshForProject(defaultTab);
 }
