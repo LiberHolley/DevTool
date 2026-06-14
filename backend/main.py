@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 import git_manager
 import project_manager
 import app_manager
+import app_config
 import icon_util
 import vault_manager
 import user_manager
@@ -37,6 +38,8 @@ DATA_DIR.mkdir(exist_ok=True)
 def _is_public_api(path: str, method: str) -> bool:
     if path == "/api/health":
         return True
+    if path == "/api/app-config" and method == "GET":
+        return True
     if path == "/api/users" and method in ("GET", "POST"):
         return True
     if path == "/api/users/login" and method == "POST":
@@ -46,10 +49,26 @@ def _is_public_api(path: str, method: str) -> bool:
     return False
 
 
+def _is_password_setup_api(path: str, method: str) -> bool:
+    return method == "PUT" and path.startswith("/api/users/") and path.endswith("/password")
+
+
+def _is_session_only_api(path: str, method: str) -> bool:
+    if path == "/api/health":
+        return True
+    if path == "/api/users/me" and method == "GET":
+        return True
+    if path == "/api/users/logout" and method == "POST":
+        return True
+    if _is_password_setup_api(path, method):
+        return True
+    return False
+
+
 user_manager.init(DATA_DIR)
 user_manager.migrate_legacy_data()
 
-app = FastAPI(title="DevTool", description="本地开发助手")
+app = FastAPI(title=app_config.get_app_name(), description="本地开发助手")
 
 app.add_middleware(
     CORSMiddleware,
@@ -72,9 +91,12 @@ async def auth_and_user_scope(request: Request, call_next):
             user_id = user_manager.validate_session_token(token)
             if not user_id:
                 return JSONResponse(status_code=401, content={"detail": "请先登录账号"})
+            if user_manager.user_must_set_password(user_id) and not _is_session_only_api(path, request.method):
+                return JSONResponse(status_code=403, content={"detail": "请先设置登录密码"})
             user_dir = user_manager.get_user_data_dir_by_id(user_id)
             request_scope.bind_user(user_id, user_dir)
-            project_manager.ensure_user_ready(ROOT_DIR)
+            if not _is_password_setup_api(path, request.method):
+                project_manager.ensure_user_ready(ROOT_DIR)
 
     try:
         response = await call_next(request)
@@ -138,6 +160,7 @@ class RepoCommit(BaseModel):
 class GitRepoCreate(BaseModel):
     path: str
     name: str = ""
+    init: bool = False
 
 
 class AppCreate(BaseModel):
@@ -250,11 +273,18 @@ def health(request: Request):
     active = user_manager.get_public_user_by_id(user_id) if user_id else None
     return {
         "status": "ok",
-        "version": "0.5.1",
+        "version": app_config.get_version(),
+        "app_name": app_config.get_app_name(),
         "features": ["git_repos", "vault", "users", "user_export", "session_auth"],
         "active_user": active,
         "requires_login": not user_id,
     }
+
+
+@app.get("/api/app-config")
+def get_app_config():
+    """项目默认配置（app_config.json），供关于页等展示。"""
+    return app_config.get_public_about()
 
 
 # --- User accounts ---
@@ -410,6 +440,48 @@ def list_files(path: str = ""):
     }
 
 
+TEXT_PREVIEW_MAX_BYTES = 512 * 1024
+
+
+def _resolve_existing_path(path: str) -> Path:
+    if not path:
+        raise HTTPException(400, "缺少路径")
+    target = Path(path).resolve()
+    if not target.exists():
+        raise HTTPException(404, f"路径不存在: {target}")
+    return target
+
+
+@app.get("/api/files/raw")
+def files_raw(path: str):
+    """返回文件二进制内容，供前端预览图片/音视频（需携带会话头）。"""
+    target = _resolve_existing_path(path)
+    if not target.is_file():
+        raise HTTPException(400, "不是文件")
+    return FileResponse(target)
+
+
+@app.get("/api/files/text-preview")
+def files_text_preview(path: str):
+    target = _resolve_existing_path(path)
+    if not target.is_file():
+        raise HTTPException(400, "不是文件")
+    size = target.stat().st_size
+    if size > TEXT_PREVIEW_MAX_BYTES:
+        raise HTTPException(400, f"文件超过 {TEXT_PREVIEW_MAX_BYTES // 1024}KB，无法预览")
+    raw = target.read_bytes()
+    truncated = len(raw) > TEXT_PREVIEW_MAX_BYTES
+    if truncated:
+        raw = raw[:TEXT_PREVIEW_MAX_BYTES]
+    if b"\x00" in raw[:8192]:
+        raise HTTPException(400, "二进制文件无法以文本预览")
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        content = raw.decode("utf-8", errors="replace")
+    return {"content": content, "truncated": truncated, "size": size}
+
+
 @app.get("/api/notes")
 def get_notes(project_id: Optional[str] = None):
     notes = _load_notes()
@@ -523,6 +595,23 @@ def delete_project(project_id: str):
 
 # --- Git (per project) ---
 
+@app.get("/api/git/check")
+def git_check(path: str):
+  """检查路径是否存在及是否为 Git 仓库（添加仓库前校验）。"""
+  if not path:
+      raise HTTPException(400, "缺少路径")
+  resolved = Path(path).resolve()
+  exists = resolved.exists()
+  is_dir = resolved.is_dir()
+  is_git = is_dir and (resolved / ".git").exists()
+  return {
+      "path": str(resolved),
+      "exists": exists,
+      "is_dir": is_dir,
+      "is_git": is_git,
+  }
+
+
 @app.get("/api/projects/{project_id}/git/repos")
 def project_git_repos_list(project_id: str):
     return project_manager.list_git_repos(project_id)
@@ -530,7 +619,7 @@ def project_git_repos_list(project_id: str):
 
 @app.post("/api/projects/{project_id}/git/repos")
 def project_git_repos_add(project_id: str, body: GitRepoCreate):
-    return project_manager.add_git_repo(project_id, body.path, body.name)
+    return project_manager.add_git_repo(project_id, body.path, body.name, init=body.init)
 
 
 @app.delete("/api/projects/{project_id}/git/repos/{repo_id}")

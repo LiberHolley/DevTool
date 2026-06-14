@@ -231,5 +231,3 @@ async function addManualApp() {
 }
 
 initApps();
-
-if (typeof restoreActivePage === 'function') restoreActivePage();

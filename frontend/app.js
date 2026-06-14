@@ -3,20 +3,65 @@ const SESSION_TOKEN_KEY = 'devtools_session_token';
 
 const VALID_PAGES = ['dashboard', 'terminal', 'files', 'repos', 'apps', 'notes', 'vault'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
+const RESTORE_PAGE_KEY = 'devtools_restore_page';
+const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
 
 function getSessionToken() {
-  return sessionStorage.getItem(SESSION_TOKEN_KEY);
+  let token = localStorage.getItem(SESSION_TOKEN_KEY);
+  if (!token) {
+    const legacy = sessionStorage.getItem(SESSION_TOKEN_KEY);
+    if (legacy) {
+      localStorage.setItem(SESSION_TOKEN_KEY, legacy);
+      sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      token = legacy;
+    }
+  }
+  return token;
 }
 
 function setSessionToken(token) {
   if (token) {
-    sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-  } else {
+    localStorage.setItem(SESSION_TOKEN_KEY, token);
     sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } else {
+    localStorage.removeItem(SESSION_TOKEN_KEY);
+    sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    clearUserSessionReady();
   }
 }
 
+let userSessionReady = false;
+let userSessionWaiters = [];
+
+function markUserSessionReady() {
+  userSessionReady = true;
+  const waiters = userSessionWaiters;
+  userSessionWaiters = [];
+  waiters.forEach((resolve) => resolve());
+}
+
+function clearUserSessionReady() {
+  userSessionReady = false;
+  userSessionWaiters = [];
+}
+
+function whenUserSessionReady() {
+  if (userSessionReady) return Promise.resolve();
+  return new Promise((resolve) => {
+    userSessionWaiters.push(resolve);
+  });
+}
+
+function isUserSessionReady() {
+  return userSessionReady;
+}
+
+function shouldRestoreActivePage() {
+  return localStorage.getItem(RESTORE_PAGE_KEY) !== '0';
+}
+
 function saveActivePage(name) {
+  if (!shouldRestoreActivePage()) return;
   if (VALID_PAGES.includes(name)) {
     localStorage.setItem(ACTIVE_PAGE_KEY, name);
   }
@@ -40,9 +85,11 @@ function switchPage(name, options = {}) {
 
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-  document.getElementById(`page-${name}`).classList.add('active');
+  document.getElementById('page-' + name).classList.add('active');
   const navBtn = document.querySelector(`[data-page="${name}"]`);
   if (navBtn) navBtn.classList.add('active');
+  const logoBtn = document.getElementById('sidebar-logo-btn');
+  if (logoBtn) logoBtn.classList.toggle('active', name === 'dashboard');
 
   if (persist) saveActivePage(name);
 
@@ -53,15 +100,61 @@ function switchPage(name, options = {}) {
   if (name === 'repos') loadRepos();
   if (name === 'apps') loadApps();
   if (name === 'vault') initVaultPage();
+
+  if (typeof updateProjectEmptyState === 'function') updateProjectEmptyState();
 }
 
-function restoreActivePage() {
-  switchPage(getStoredActivePage(), { persist: false });
+async function restoreActivePage() {
+  const page = shouldRestoreActivePage() ? getStoredActivePage() : 'dashboard';
+  if (page === 'vault') {
+    switchPage('dashboard', { persist: false });
+    await refreshVaultStatusForRestore();
+    return;
+  }
+  switchPage(page, { persist: false });
+}
+
+async function refreshVaultStatusForRestore() {
+  try {
+    const status = await api('/vault/status');
+    if (status?.initialized) {
+      switchPage('vault', { persist: false });
+    }
+  } catch {
+    /* 保持概览 */
+  }
 }
 
 document.querySelectorAll('.nav-item').forEach(btn => {
   btn.addEventListener('click', () => switchPage(btn.dataset.page));
 });
+
+document.getElementById('sidebar-logo-btn')?.addEventListener('click', () => switchPage('dashboard'));
+
+function setSidebarCollapsed(collapsed) {
+  const app = document.getElementById('app-layout');
+  if (!app) return;
+  app.classList.toggle('sidebar-collapsed', collapsed);
+  localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
+}
+
+function initSidebarToggle() {
+  const app = document.getElementById('app-layout');
+  if (!app) return;
+  if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1') {
+    app.classList.add('sidebar-collapsed');
+  }
+  document.getElementById('sidebar-collapse-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setSidebarCollapsed(true);
+  });
+  document.getElementById('sidebar-expand-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setSidebarCollapsed(false);
+  });
+}
+
+initSidebarToggle();
 
 // --- API helper ---
 
@@ -80,6 +173,9 @@ async function api(path, options = {}) {
     if (res.status === 401 && !path.startsWith('/users/login') && !path.startsWith('/users/import')) {
       setSessionToken(null);
       if (typeof showUserGate === 'function') showUserGate('login');
+    }
+    if (res.status === 403 && message.includes('设置登录密码') && typeof showSetPasswordGate === 'function') {
+      showSetPasswordGate();
     }
     throw new Error(message);
   }

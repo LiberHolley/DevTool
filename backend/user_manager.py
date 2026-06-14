@@ -25,19 +25,22 @@ EXPORT_FORMAT = "devtools-user-config"
 EXPORT_VERSION = 1
 MIN_PASSWORD_LEN = 6
 PBKDF2_ITERATIONS = 600000
-SESSION_TTL = 12 * 3600  # 12 hours
+SESSION_TTL = 365 * 24 * 3600  # 1 year sliding — local desktop use
 
 _PASSWORD_PREFIX = "pbkdf2_sha256"
 _session_lock = threading.Lock()
 _sessions: dict[str, dict[str, Any]] = {}
+SESSIONS_FILE: Optional[Path] = None
 
 
 def init(data_root: Path) -> None:
-    global DATA_ROOT, USERS_ROOT, REGISTRY_FILE
+    global DATA_ROOT, USERS_ROOT, REGISTRY_FILE, SESSIONS_FILE
     DATA_ROOT = data_root
     USERS_ROOT = data_root / "users"
     REGISTRY_FILE = USERS_ROOT / "registry.json"
+    SESSIONS_FILE = USERS_ROOT / "sessions.json"
     USERS_ROOT.mkdir(parents=True, exist_ok=True)
+    _load_sessions_from_disk()
 
 
 def _load_registry() -> dict:
@@ -122,12 +125,50 @@ def get_user_data_dir_by_id(user_id: str) -> Path:
     return path
 
 
+def _load_sessions_from_disk() -> None:
+    if not SESSIONS_FILE or not SESSIONS_FILE.exists():
+        return
+    try:
+        with open(SESSIONS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        raw = data.get("sessions", {})
+        now = time.time()
+        loaded: dict[str, dict[str, Any]] = {}
+        for token, sess in raw.items():
+            if not isinstance(sess, dict):
+                continue
+            expires = sess.get("expires", 0)
+            if expires > now and sess.get("user_id"):
+                loaded[token] = sess
+        with _session_lock:
+            _sessions.clear()
+            _sessions.update(loaded)
+    except (json.JSONDecodeError, OSError, TypeError):
+        pass
+
+
+def _persist_sessions() -> None:
+    if not SESSIONS_FILE:
+        return
+    USERS_ROOT.mkdir(parents=True, exist_ok=True)
+    with _session_lock:
+        snapshot = dict(_sessions)
+    try:
+        with open(SESSIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump({"sessions": snapshot}, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
 def _cleanup_expired_sessions() -> None:
     now = time.time()
+    expired: list[str] = []
     with _session_lock:
         expired = [t for t, s in _sessions.items() if s["expires"] <= now]
         for token in expired:
             del _sessions[token]
+    if expired:
+        _persist_sessions()
 
 
 def create_session(user_id: str) -> tuple[str, int]:
@@ -138,6 +179,7 @@ def create_session(user_id: str) -> tuple[str, int]:
             "user_id": user_id,
             "expires": time.time() + SESSION_TTL,
         }
+    _persist_sessions()
     return token, SESSION_TTL
 
 
@@ -151,16 +193,21 @@ def validate_session_token(token: Optional[str]) -> Optional[str]:
             return None
         if time.time() > session["expires"]:
             del _sessions[token]
+            _persist_sessions()
             return None
         session["expires"] = time.time() + SESSION_TTL
-        return session["user_id"]
+        user_id = session["user_id"]
+    _persist_sessions()
+    return user_id
 
 
 def revoke_session(token: Optional[str]) -> None:
     if not token:
         return
     with _session_lock:
-        _sessions.pop(token, None)
+        removed = _sessions.pop(token, None)
+    if removed is not None:
+        _persist_sessions()
 
 
 def revoke_sessions_for_user(user_id: str) -> None:
@@ -168,6 +215,8 @@ def revoke_sessions_for_user(user_id: str) -> None:
         tokens = [t for t, s in _sessions.items() if s["user_id"] == user_id]
         for token in tokens:
             _sessions.pop(token, None)
+    if tokens:
+        _persist_sessions()
 
 
 def get_public_user_by_id(user_id: str) -> Optional[dict]:
@@ -177,40 +226,8 @@ def get_public_user_by_id(user_id: str) -> Optional[dict]:
 
 
 def migrate_legacy_data() -> None:
-    registry = _load_registry()
-    if registry.get("users"):
-        return
-
-    has_legacy = any((DATA_ROOT / name).exists() for name in LEGACY_FILES)
-    icons_legacy = DATA_ROOT / "icons"
-    if icons_legacy.exists():
-        has_legacy = True
-
-    if not has_legacy:
-        return
-
-    user_id = str(uuid.uuid4())
-    user_dir = _user_dir(user_id)
-    user_dir.mkdir(parents=True, exist_ok=True)
-
-    for name in LEGACY_FILES:
-        src = DATA_ROOT / name
-        if src.exists():
-            shutil.move(str(src), str(user_dir / name))
-    if icons_legacy.exists():
-        dest_icons = user_dir / "icons"
-        if dest_icons.exists():
-            shutil.rmtree(dest_icons)
-        shutil.move(str(icons_legacy), str(dest_icons))
-
-    registry = {
-        "users": [{
-            "id": user_id,
-            "name": "默认用户",
-            "created_at": datetime.now().isoformat(),
-        }],
-    }
-    _save_registry(registry)
+    """不再自动创建默认用户；首次使用请在门控中创建或导入账号。"""
+    return
 
 
 def list_users_public() -> dict:
@@ -242,17 +259,21 @@ def _check_user_password(user: dict, password: str) -> None:
     if stored:
         if not _verify_password(password or "", stored):
             raise HTTPException(401, "密码错误")
-    elif password:
-        user["password_hash"] = _hash_password(password)
-        user["updated_at"] = datetime.now().isoformat()
+
+
+def user_must_set_password(user_id: str) -> bool:
+    user = get_public_user_by_id(user_id)
+    return user is not None and not user.get("has_password")
 
 
 def _login_response(user: dict) -> dict:
     token, expires_in = create_session(user["id"])
+    pub = _public_user(user)
     return {
-        "user": _public_user(user),
+        "user": pub,
         "session_token": token,
         "expires_in": expires_in,
+        "must_set_password": not pub["has_password"],
     }
 
 
@@ -292,8 +313,6 @@ def login_user(user_id: str, password: str, revoke_token: Optional[str] = None) 
         raise HTTPException(404, "账号不存在")
 
     _check_user_password(user, password or "")
-    if not user.get("password_hash") and password:
-        _save_registry(registry)
 
     revoke_session(revoke_token)
     user_dir = _user_dir(user_id)
@@ -343,10 +362,12 @@ def change_user_password(
 
     _check_user_password(user, old_password or "")
     new_password = _validate_new_password(new_password)
+    had_password = bool(user.get("password_hash"))
     user["password_hash"] = _hash_password(new_password)
     user["updated_at"] = datetime.now().isoformat()
     _save_registry(registry)
-    revoke_sessions_for_user(user_id)
+    if had_password:
+        revoke_sessions_for_user(user_id)
     return _public_user(user)
 
 

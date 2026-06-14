@@ -38,6 +38,10 @@ def _project_git_path(project_id: str, repo_id: Optional[str] = None) -> Path:
     return project_manager.get_git_path(project_id, repo_id)
 
 
+def init_repo(cwd: Path) -> None:
+    _git_ok(cwd, "init")
+
+
 def get_status(project_id: str, repo_id: Optional[str] = None) -> dict:
     cwd = _project_git_path(project_id, repo_id)
     branch = run_git_in(cwd, "branch", "--show-current").stdout.strip()

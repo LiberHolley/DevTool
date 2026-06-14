@@ -5,6 +5,9 @@ const PRESET_COLORS = [
   '#bc8cff', '#39d353', '#ff7b72', '#79c0ff',
 ];
 
+/** 依赖当前项目的侧边栏页面（不含密码库等全局功能） */
+const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'repos', 'apps', 'notes'];
+
 let projects = [];
 let activeProject = null;
 let selectedColor = PRESET_COLORS[0];
@@ -13,7 +16,7 @@ let editingProjectId = null;
 async function initProjects() {
   bindProjectEvents();
   renderProjectColorPicker();
-  await loadProjects();
+  await whenUserSessionReady();
 }
 
 /** 等待项目加载完成后再访问 Git 等页面 */
@@ -21,6 +24,7 @@ const projectsReady = initProjects();
 
 function bindProjectEvents() {
   document.getElementById('project-new-btn').addEventListener('click', () => openProjectCreate());
+  document.getElementById('project-empty-create-btn')?.addEventListener('click', () => openProjectCreate());
   document.getElementById('project-current').addEventListener('click', () => openProjectModal('list'));
   document.getElementById('project-list-new-btn').addEventListener('click', () => openProjectCreate());
   document.getElementById('project-form-cancel').addEventListener('click', showProjectListView);
@@ -110,8 +114,18 @@ function getProjectCwd(project) {
   return project.config?.default_cwd || project.path || '';
 }
 
+function updateProjectEmptyState() {
+  const el = document.getElementById('project-empty-state');
+  if (!el) return;
+  const activePage = document.querySelector('.main > .page.active');
+  const pageId = activePage?.id?.replace('page-', '');
+  const show = projects.length === 0 && PROJECT_PAGES.includes(pageId);
+  el.classList.toggle('hidden', !show);
+}
+
 function refreshAllForActiveProject() {
   renderProjectBar();
+  updateProjectEmptyState();
 
   if (typeof clearNoteEditor === 'function') clearNoteEditor();
   if (typeof loadNotes === 'function') loadNotes();
@@ -121,7 +135,7 @@ function refreshAllForActiveProject() {
 
   const activePage = document.querySelector('.page.active');
   if (activePage?.id === 'page-files') {
-    refreshFilesTabs(cwd);
+    refreshFilesTabs();
   }
   if (activePage?.id === 'page-terminal') {
     refreshTerminalTabs();

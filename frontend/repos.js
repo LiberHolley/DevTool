@@ -13,6 +13,8 @@ let selectedFile = null;
 let selectedStaged = false;
 let repoStatus = null;
 let commitFiles = [];
+let pendingRepoAddPath = '';
+let pendingRepoAddName = '';
 
 const STATUS_LABELS = {
   modified: 'M', added: 'A', deleted: 'D', untracked: '?',
@@ -43,6 +45,18 @@ function bindRepoEvents() {
 
   document.querySelectorAll('[data-close-repo-modal]').forEach(el => {
     el.addEventListener('click', closeRepoAddModal);
+  });
+
+  document.getElementById('repo-init-cancel')?.addEventListener('click', closeRepoInitModal);
+  document.querySelectorAll('[data-close-repo-init]').forEach(el => {
+    el.addEventListener('click', closeRepoInitModal);
+  });
+  document.getElementById('repo-init-confirm')?.addEventListener('click', () => {
+    if (!pendingRepoAddPath) {
+      closeRepoInitModal();
+      return;
+    }
+    addGitRepo(pendingRepoAddPath, pendingRepoAddName, true);
   });
 
   const pickBtn = document.querySelector('#repo-add-modal .path-picker-btn[data-path-id="repo-add-path"]');
@@ -81,8 +95,34 @@ function getActiveRepo() {
   return gitRepos.find(r => r.id === activeRepoId) || null;
 }
 
+function isGitViewActive() {
+  const repo = getActiveRepo();
+  return Boolean(activeRepoId && repo && repo.is_git && !repo.missing);
+}
+
+function getGitDisabledMessage() {
+  if (!getActiveProjectId()) return '请先在侧边栏选择或创建项目';
+  if (!gitRepos.length) return '暂无仓库，点击右侧 + 添加';
+  if (!activeRepoId) return '请选择或添加仓库';
+  const repo = getActiveRepo();
+  if (!repo) return '请选择仓库';
+  if (repo.missing) return `仓库路径无效或不存在：${repo.path || ''}`;
+  if (!repo.is_git) return '当前选中的不是 Git 仓库';
+  return '';
+}
+
+function updateGitShellState(message) {
+  const shell = document.getElementById('git-shell');
+  const overlay = document.getElementById('git-shell-disabled-overlay');
+  const msgEl = document.getElementById('git-shell-disabled-msg');
+  const enabled = isGitViewActive();
+  if (shell) shell.classList.toggle('is-disabled', !enabled);
+  if (overlay) overlay.classList.toggle('hidden', enabled);
+  if (msgEl) msgEl.textContent = message || getGitDisabledMessage();
+}
+
 function pickDefaultRepoId() {
-  const valid = gitRepos.find(r => !r.missing);
+  const valid = gitRepos.find(r => !r.missing && r.is_git);
   return valid?.id || gitRepos[0]?.id || null;
 }
 
@@ -137,6 +177,54 @@ function closeRepoAddModal() {
   document.getElementById('repo-add-modal').classList.add('hidden');
 }
 
+function openRepoInitModal(path, name) {
+  pendingRepoAddPath = path;
+  pendingRepoAddName = name;
+  const msg = document.getElementById('repo-init-message');
+  if (msg) {
+    msg.textContent = `文件夹「${pathBasename(path)}」还不是 Git 仓库。是否初始化并添加？`;
+  }
+  document.getElementById('repo-init-modal')?.classList.remove('hidden');
+}
+
+function closeRepoInitModal() {
+  pendingRepoAddPath = '';
+  pendingRepoAddName = '';
+  document.getElementById('repo-init-modal')?.classList.add('hidden');
+}
+
+function pathBasename(path) {
+  if (!path) return '';
+  const parts = path.replace(/[/\\]+$/, '').split(/[/\\]/);
+  return parts[parts.length - 1] || path;
+}
+
+async function addGitRepo(path, name, init = false) {
+  const projectId = gitProjectId || getActiveProjectId();
+  if (!projectId) return;
+
+  try {
+    const repo = await api(`/projects/${projectId}/git/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, name, init }),
+    });
+    closeRepoAddModal();
+    closeRepoInitModal();
+    gitRepos = await api(`/projects/${projectId}/git/repos`);
+    activeRepoId = repo.id;
+    saveActiveRepoId();
+    renderRepoTabs();
+    selectedHash = 'WORKING';
+    selectedFile = null;
+    updateGitShellState();
+    await loadProjects();
+    await refreshGitView();
+  } catch (err) {
+    alert(`添加失败: ${err.message}`);
+  }
+}
+
 async function submitRepoAdd(e) {
   e.preventDefault();
   const path = document.getElementById('repo-add-path').value.trim();
@@ -147,32 +235,30 @@ async function submitRepoAdd(e) {
   }
 
   try {
-    const repo = await api(`/projects/${gitProjectId || getActiveProjectId()}/git/repos`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, name }),
-    });
-    closeRepoAddModal();
-    gitRepos = await api(`/projects/${getActiveProjectId()}/git/repos`);
-    activeRepoId = repo.id;
-    saveActiveRepoId();
-    renderRepoTabs();
-    selectedHash = 'WORKING';
-    selectedFile = null;
-    await loadProjects();
-    await refreshGitView();
+    const check = await api(`/git/check?path=${encodeURIComponent(path)}`);
+    if (!check.is_dir) {
+      alert('路径不存在或不是文件夹');
+      return;
+    }
+    if (!check.is_git) {
+      openRepoInitModal(check.path || path, name);
+      return;
+    }
+    await addGitRepo(check.path || path, name, false);
   } catch (err) {
-    alert(`添加失败: ${err.message}`);
+    alert(`校验失败: ${err.message}`);
   }
 }
 
 function showGitEmpty(message) {
   document.getElementById('git-commit-tree').innerHTML =
     `<div class="loading">${escapeHtml(message)}</div>`;
-  document.getElementById('git-file-list').innerHTML = '<div class="change-empty">—</div>';
+  document.getElementById('git-file-tabs-list').innerHTML =
+    '<span class="git-file-tabs-empty">—</span>';
   document.getElementById('repo-branch').innerHTML = '';
   updateWorkingGraphLink([], 0);
   clearDiff();
+  updateGitShellState(message);
 }
 
 function renderRepoTabs() {
@@ -181,16 +267,20 @@ function renderRepoTabs() {
 
   if (!gitRepos.length) {
     container.innerHTML = '<span class="repo-tabs-empty">暂无仓库，点击右侧 + 添加</span>';
+    updateGitShellState();
     return;
   }
 
-  container.innerHTML = gitRepos.map(r => `
-    <div class="git-repo-tab ${r.id === activeRepoId ? 'active' : ''} ${r.missing ? 'missing' : ''}" data-id="${r.id}">
-      <span class="git-repo-tab-dot" style="background:${r.missing ? 'var(--warning)' : color}"></span>
-      <span class="git-repo-tab-name">${escapeHtml(r.name)}${r.missing ? ' (无效)' : ''}</span>
+  container.innerHTML = gitRepos.map(r => {
+    const badge = r.missing ? ' (无效)' : (!r.is_git ? ' (非 Git)' : '');
+    return `
+    <div class="git-repo-tab ${r.id === activeRepoId ? 'active' : ''} ${r.missing ? 'missing' : ''} ${!r.is_git && !r.missing ? 'not-git' : ''}" data-id="${r.id}">
+      <span class="git-repo-tab-dot" style="background:${r.missing || !r.is_git ? 'var(--warning)' : color}"></span>
+      <span class="git-repo-tab-name">${escapeHtml(r.name)}${badge}</span>
       <button type="button" class="git-repo-tab-close" data-id="${r.id}" aria-label="关闭">×</button>
     </div>
-  `).join('');
+  `;
+  }).join('');
 
   container.querySelectorAll('.git-repo-tab').forEach(tab => {
     tab.addEventListener('click', (e) => {
@@ -205,6 +295,8 @@ function renderRepoTabs() {
       removeRepo(btn.dataset.id);
     });
   });
+
+  updateGitShellState();
 }
 
 async function switchRepo(repoId) {
@@ -287,7 +379,7 @@ async function loadRepos() {
 
   const stored = loadStoredActiveRepoId();
   const storedRepo = gitRepos.find(r => r.id === stored);
-  if (storedRepo && !storedRepo.missing) {
+  if (storedRepo && !storedRepo.missing && storedRepo.is_git) {
     activeRepoId = stored;
   } else {
     activeRepoId = pickDefaultRepoId();
@@ -312,13 +404,21 @@ async function loadRepos() {
 }
 
 async function refreshGitView() {
-  if (!gitProjectId || !activeRepoId) return;
-
-  const repo = getActiveRepo();
-  if (repo?.missing) {
-    showGitEmpty(`仓库路径无效或不存在：${escapeHtml(repo.path || '')}`);
+  if (!gitProjectId || !activeRepoId) {
+    updateGitShellState();
     return;
   }
+
+  const repo = getActiveRepo();
+  if (!repo || repo.missing || !repo.is_git) {
+    const msg = repo?.missing
+      ? `仓库路径无效或不存在：${repo.path || ''}`
+      : '当前选中的不是 Git 仓库';
+    showGitEmpty(msg);
+    return;
+  }
+
+  updateGitShellState();
 
   try {
     repoStatus = await gitApi('/status');
@@ -633,53 +733,61 @@ function updateBulkActions() {
 }
 
 async function loadCommitFiles() {
-  const list = document.getElementById('git-file-list');
-  list.innerHTML = '<div class="loading">加载文件...</div>';
+  const tabs = document.getElementById('git-file-tabs-list');
+  tabs.innerHTML = '<span class="git-file-tabs-loading">加载文件...</span>';
 
   try {
     commitFiles = await gitApi(`/commits/${selectedHash}/files`);
-    renderFileList();
+    renderFileTabs();
     if (selectedFile) {
       const still = commitFiles.find(f => f.path === selectedFile);
       if (still) await selectFile(still.path, still.staged);
       else clearDiff();
+    } else if (commitFiles.length) {
+      await selectFile(commitFiles[0].path, commitFiles[0].staged);
     }
   } catch (e) {
-    list.innerHTML = `<div class="loading">错误: ${escapeHtml(e.message)}</div>`;
+    tabs.innerHTML = `<span class="git-file-tabs-empty">错误: ${escapeHtml(e.message)}</span>`;
   }
 }
 
-function renderFileList() {
-  const list = document.getElementById('git-file-list');
+function fileTabLabel(path) {
+  const parts = path.replace(/\\/g, '/').split('/');
+  return parts[parts.length - 1] || path;
+}
+
+function renderFileTabs() {
+  const tabs = document.getElementById('git-file-tabs-list');
   if (!commitFiles.length) {
-    list.innerHTML = '<div class="change-empty">无文件变更</div>';
+    tabs.innerHTML = '<span class="git-file-tabs-empty">无文件变更</span>';
     return;
   }
 
   const editable = selectedHash === 'WORKING';
 
-  list.innerHTML = commitFiles.map(f => {
+  tabs.innerHTML = commitFiles.map(f => {
     const label = STATUS_LABELS[f.status] || '~';
     const color = STATUS_COLORS[f.status] || 'var(--text-secondary)';
     const isSel = selectedFile === f.path;
+    const name = fileTabLabel(f.path);
     return `
-      <div class="git-file-row ${isSel ? 'active' : ''}" data-path="${escapeAttr(f.path)}" data-staged="${f.staged || false}">
-        <span class="change-status" style="color:${color}">${label}</span>
-        <span class="git-file-path">${escapeHtml(f.path)}</span>
+      <button type="button" class="git-file-tab ${isSel ? 'active' : ''}" data-path="${escapeAttr(f.path)}" data-staged="${f.staged || false}" title="${escapeAttr(f.path)}">
+        <span class="git-file-tab-status" style="color:${color}">${label}</span>
+        <span class="git-file-tab-name">${escapeHtml(name)}</span>
         ${editable ? `
-          <div class="change-actions">
+          <span class="git-file-tab-actions">
             ${f.staged
-              ? `<button class="btn-icon" data-action="unstage" title="Unstage">−</button>`
-              : `<button class="btn-icon" data-action="stage" title="Stage">+</button>`}
-            <button class="btn-icon danger" data-action="discard" title="Discard">↩</button>
-          </div>` : ''}
-      </div>
+              ? `<button type="button" class="btn-icon" data-action="unstage" title="Unstage">−</button>`
+              : `<button type="button" class="btn-icon" data-action="stage" title="Stage">+</button>`}
+            <button type="button" class="btn-icon danger" data-action="discard" title="Discard">↩</button>
+          </span>` : ''}
+      </button>
     `;
   }).join('');
 
-  list.querySelectorAll('.git-file-row').forEach(el => {
+  tabs.querySelectorAll('.git-file-tab').forEach(el => {
     el.addEventListener('click', (e) => {
-      if (e.target.closest('.change-actions')) return;
+      if (e.target.closest('.git-file-tab-actions')) return;
       selectFile(el.dataset.path, el.dataset.staged === 'true');
     });
     el.querySelectorAll('.btn-icon').forEach(btn => {
@@ -701,9 +809,10 @@ function renderFileList() {
 async function selectFile(path, staged) {
   selectedFile = path;
   selectedStaged = staged;
-  renderFileList();
+  renderFileTabs();
 
-  document.getElementById('diff-header').textContent = path;
+  document.getElementById('diff-header-path').textContent = path;
+  updateDiffFileActions(path, staged);
   const content = document.getElementById('diff-content');
   content.innerHTML = '<span class="diff-loading">加载中...</span>';
 
@@ -722,8 +831,36 @@ async function selectFile(path, staged) {
   }
 }
 
+function updateDiffFileActions(path, staged) {
+  const actions = document.getElementById('diff-file-actions');
+  if (!actions) return;
+  const editable = selectedHash === 'WORKING' && path;
+  actions.classList.toggle('hidden', !editable);
+  if (!editable) {
+    actions.innerHTML = '';
+    return;
+  }
+  actions.innerHTML = staged
+    ? `<button type="button" class="btn btn-sm" data-action="unstage">Unstage</button>
+       <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">Discard</button>`
+    : `<button type="button" class="btn btn-sm" data-action="stage">Stage</button>
+       <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">Discard</button>`;
+  actions.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.action;
+      if (action === 'stage') await stageFiles([path]);
+      if (action === 'unstage') await unstageFiles([path]);
+      if (action === 'discard') {
+        if (!confirm(`丢弃 ${path} 的本地修改？`)) return;
+        await discardFiles([path]);
+      }
+    });
+  });
+}
+
 function clearDiff() {
-  document.getElementById('diff-header').textContent = '选择文件查看变更';
+  document.getElementById('diff-header-path').textContent = '选择文件查看变更';
+  updateDiffFileActions(null, false);
   document.getElementById('diff-content').innerHTML = '';
 }
 

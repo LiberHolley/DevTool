@@ -243,9 +243,14 @@ async function loadNotesData() {
 
   try {
     notes = await api(`/notes?project_id=${encodeURIComponent(projectId)}`);
-    const stored = loadStoredActiveNoteId();
-    activeNoteId = notes.some(n => n.id === stored) ? stored : notes[0]?.id;
-    if (activeNoteId) saveActiveNoteId();
+    if (!notes.length) {
+      activeNoteId = null;
+      localStorage.removeItem(activeNoteStorageKey());
+    } else {
+      const stored = loadStoredActiveNoteId();
+      activeNoteId = notes.some(n => n.id === stored) ? stored : notes[0]?.id;
+      if (activeNoteId) saveActiveNoteId();
+    }
     updateNoteCount();
   } catch (e) {
     console.error('加载笔记失败:', e);
@@ -255,12 +260,29 @@ async function loadNotesData() {
   }
 }
 
+function updateNotesEditorState() {
+  const panel = document.getElementById('notes-editor-panel');
+  const overlay = document.getElementById('notes-empty-overlay');
+  const msgEl = document.getElementById('notes-empty-message');
+  const hasProject = getActiveProjectId();
+  const empty = !hasProject || !notes.length || !activeNoteId;
+
+  if (panel) panel.classList.toggle('is-disabled', empty);
+  if (overlay) overlay.classList.toggle('hidden', !empty);
+  if (msgEl) {
+    msgEl.textContent = !hasProject
+      ? '请先选择或创建项目'
+      : '暂无笔记，点击右侧 + 新建笔记';
+  }
+}
+
 function renderNoteTabs() {
   const container = document.getElementById('note-tabs');
   if (!container) return;
 
   if (!notes.length) {
-    container.innerHTML = '<span class="note-tabs-empty">暂无笔记，点击右侧 + 新建</span>';
+    container.innerHTML = '<span class="note-tabs-empty">点击 + 新建笔记</span>';
+    updateNotesEditorState();
     return;
   }
 
@@ -289,6 +311,8 @@ function renderNoteTabs() {
       closeNote(btn.dataset.id);
     });
   });
+
+  updateNotesEditorState();
 }
 
 function loadEditorForNote(id) {
@@ -308,6 +332,7 @@ function loadEditorForNote(id) {
   contentEl.disabled = false;
   setSaveStatus('已保存', 'saved');
   updateNotePreview();
+  updateNotesEditorState();
 }
 
 function clearEditorPanel() {
@@ -315,16 +340,18 @@ function clearEditorPanel() {
   const titleEl = document.getElementById('note-title');
   const titleEditBtn = document.getElementById('note-title-edit');
   const hasProject = getActiveProjectId();
+  const canEdit = hasProject && activeNoteId;
   titleEl.value = '';
-  titleEl.disabled = !hasProject;
-  titleEditBtn.disabled = !hasProject;
+  titleEl.disabled = !canEdit;
+  titleEditBtn.disabled = !canEdit;
   contentEl.value = '';
-  contentEl.disabled = !hasProject;
+  contentEl.disabled = !canEdit;
   setSaveStatus(
-    hasProject ? '点击 + 新建笔记' : '请先选择项目',
+    !hasProject ? '请先选择项目' : activeNoteId ? '已保存' : '',
     'muted',
   );
   updateNotePreview();
+  updateNotesEditorState();
 }
 
 function clearNoteEditor() {
@@ -431,7 +458,8 @@ async function closeNote(id) {
 
     if (activeNoteId === id) {
       activeNoteId = notes[0]?.id || null;
-      saveActiveNoteId();
+      if (activeNoteId) saveActiveNoteId();
+      else localStorage.removeItem(activeNoteStorageKey());
       if (activeNoteId) loadEditorForNote(activeNoteId);
       else clearEditorPanel();
     }

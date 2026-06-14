@@ -11,6 +11,8 @@ class SubTabManager {
 
     this.storageKey = options.storageKey;
     this.minTabs = options.minTabs != null ? options.minTabs : 1;
+    this.emptyLabel = options.emptyLabel || '';
+    this.emptyPanelMessage = options.emptyPanelMessage || '';
     this.tabs = [];
     this.activeId = null;
 
@@ -66,13 +68,19 @@ class SubTabManager {
   async init(defaultTab) {
     this.loadFromStorage();
     if (this.tabs.length === 0) {
-      const tab = defaultTab || await this.onRestoreTab();
-      if (!tab) return;
-      this.tabs = [tab];
-      this.activeId = tab.id;
-      this.saveToStorage();
+      if (defaultTab) {
+        this.tabs = [defaultTab];
+        this.activeId = defaultTab.id;
+        this.saveToStorage();
+      } else if (this.minTabs > 0) {
+        const tab = await this.onRestoreTab();
+        if (!tab) return;
+        this.tabs = [tab];
+        this.activeId = tab.id;
+        this.saveToStorage();
+      }
     }
-    if (!this.tabs.some(t => t.id === this.activeId)) {
+    if (this.tabs.length && !this.tabs.some(t => t.id === this.activeId)) {
       this.activeId = this.tabs[0]?.id;
     }
     this.render();
@@ -81,13 +89,19 @@ class SubTabManager {
   async refreshForProject(defaultTab) {
     this.loadFromStorage();
     if (this.tabs.length === 0) {
-      const tab = defaultTab || await this.onRestoreTab();
-      if (!tab) return;
-      this.tabs = [tab];
-      this.activeId = tab.id;
-      this.saveToStorage();
+      if (defaultTab) {
+        this.tabs = [defaultTab];
+        this.activeId = defaultTab.id;
+        this.saveToStorage();
+      } else if (this.minTabs > 0) {
+        const tab = await this.onRestoreTab();
+        if (!tab) return;
+        this.tabs = [tab];
+        this.activeId = tab.id;
+        this.saveToStorage();
+      }
     }
-    if (!this.tabs.some(t => t.id === this.activeId)) {
+    if (this.tabs.length && !this.tabs.some(t => t.id === this.activeId)) {
       this.activeId = this.tabs[0]?.id;
     }
     this.render();
@@ -113,10 +127,14 @@ class SubTabManager {
     this.tabs.splice(idx, 1);
 
     if (this.tabs.length === 0) {
-      const newTab = await this.onRestoreTab();
-      if (!newTab) return;
-      this.tabs = [newTab];
-      this.activeId = newTab.id;
+      if (this.minTabs > 0) {
+        const newTab = await this.onRestoreTab();
+        if (!newTab) return;
+        this.tabs = [newTab];
+        this.activeId = newTab.id;
+      } else {
+        this.activeId = null;
+      }
     } else if (this.activeId === id) {
       this.activeId = this.tabs[Math.max(0, idx - 1)].id;
     }
@@ -158,6 +176,16 @@ class SubTabManager {
   }
 
   render() {
+    if (this.tabs.length === 0) {
+      this.listEl.innerHTML = this.emptyLabel
+        ? `<span class="subtab-list-empty">${escapeHtml(this.emptyLabel)}</span>`
+        : '';
+      this.panelsEl.innerHTML = this.emptyPanelMessage
+        ? `<div class="subtab-empty-panel"><p>${escapeHtml(this.emptyPanelMessage)}</p></div>`
+        : '';
+      return;
+    }
+
     this.listEl.innerHTML = this.tabs.map(tab => `
       <div class="subtab-item ${tab.id === this.activeId ? 'active' : ''}" data-id="${tab.id}">
         <span class="subtab-title">${escapeHtml(tab.title || '未命名')}</span>

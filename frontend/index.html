@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>DevTool - 本地开发助手</title>
-  <link rel="stylesheet" href="styles.css?v=31">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css?v=42">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -18,12 +19,12 @@
       </div>
 
       <div class="user-gate-tabs" role="tablist">
-        <button type="button" class="user-gate-tab active" data-gate-tab="login">登录</button>
-        <button type="button" class="user-gate-tab" data-gate-tab="create">创建账号</button>
+        <button type="button" class="user-gate-tab hidden" id="user-gate-tab-login" data-gate-tab="login">登录</button>
+        <button type="button" class="user-gate-tab active" data-gate-tab="create">创建账号</button>
         <button type="button" class="user-gate-tab" data-gate-tab="import">导入配置</button>
       </div>
 
-      <div id="user-gate-login" class="user-gate-section">
+      <div id="user-gate-login" class="user-gate-section hidden">
         <form id="user-gate-login-form" class="project-form user-gate-form">
           <div class="form-row">
             <label>选择账号</label>
@@ -31,15 +32,14 @@
           </div>
           <div class="form-row">
             <label>密码</label>
-            <input type="password" id="user-gate-login-password" class="input" autocomplete="current-password" placeholder="未设置密码的账号可留空">
+            <input type="password" id="user-gate-login-password" class="input" autocomplete="current-password" placeholder="请输入密码">
           </div>
           <p id="user-gate-login-error" class="vault-lock-error hidden"></p>
           <button type="submit" class="btn btn-primary btn-block">登录</button>
         </form>
-        <p id="user-gate-login-empty" class="form-hint hidden">暂无本地账号，请先创建或导入配置。</p>
       </div>
 
-      <div id="user-gate-create" class="user-gate-section hidden">
+      <div id="user-gate-create" class="user-gate-section">
         <form id="user-gate-create-form" class="project-form user-gate-form">
           <div class="form-row">
             <label>昵称</label>
@@ -85,28 +85,49 @@
     </div>
   </div>
 
-  <div class="app">
-  <aside class="sidebar">
-    <div class="logo">
-      <span class="logo-icon">⚡</span>
-      <span class="logo-text">DevTool</span>
+  <!-- 未设置密码：强制设置 -->
+  <div id="user-password-gate" class="user-gate hidden">
+    <div class="user-gate-panel">
+      <div class="user-gate-brand user-password-gate-brand">
+        <h1>设置登录密码</h1>
+        <p class="user-gate-sub">当前账号「<span id="user-set-password-name">—</span>」尚未设置密码，请先设置后才能使用 DevTool。</p>
+      </div>
+      <form id="user-set-password-form" class="project-form user-gate-form">
+        <div class="form-row">
+          <label>新密码</label>
+          <input type="password" id="user-set-password" class="input" autocomplete="new-password" placeholder="至少 6 位" required>
+        </div>
+        <div class="form-row">
+          <label>确认密码</label>
+          <input type="password" id="user-set-password-confirm" class="input" autocomplete="new-password" required>
+        </div>
+        <p id="user-set-password-error" class="vault-lock-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">设置并继续</button>
+        <button type="button" id="user-set-password-logout" class="btn btn-block">退出登录</button>
+      </form>
     </div>
+  </div>
+
+  <div class="app" id="app-layout">
+  <div class="sidebar-shell" id="sidebar-shell">
+  <aside class="sidebar">
+    <button type="button" class="logo" id="sidebar-logo-btn" title="概览">
+      <span class="logo-icon" aria-hidden="true">⚡</span>
+      <span class="logo-text">DevTool</span>
+    </button>
 
     <!-- 当前项目（全局唯一上下文） -->
     <div class="project-bar">
-      <div id="project-current" class="project-current" title="">
-        <span id="project-color-dot" class="project-color-dot"></span>
-        <span id="project-current-name" class="project-current-name">未选择项目</span>
-      </div>
-      <div class="project-bar-actions">
-        <button id="project-new-btn" class="btn btn-accent btn-block">+ 新建项目</button>
+      <div class="project-bar-row">
+        <div id="project-current" class="project-current" title="">
+          <span id="project-color-dot" class="project-color-dot"></span>
+          <span id="project-current-name" class="project-current-name">未选择项目</span>
+        </div>
+        <button type="button" id="project-new-btn" class="project-add-btn" aria-label="新建项目" title="新建项目">+</button>
       </div>
     </div>
 
     <nav class="nav">
-      <button class="nav-item" data-page="dashboard">
-        <span class="nav-icon">◉</span> 概览
-      </button>
       <button class="nav-item" data-page="terminal">
         <span class="nav-icon">▸</span> 命令行
       </button>
@@ -137,21 +158,42 @@
     </div>
 
     <div class="sidebar-footer">
-      <span id="sidebar-user-name" class="sidebar-user-name" title="当前账号">—</span>
+      <button type="button" id="sidebar-user-btn" class="sidebar-user-area" title="打开设置">
+        <span class="sidebar-user-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 1.5c-2.67 0-8 1.34-8 4v1.5h16V13.5c0-2.66-5.33-4-8-4z"/>
+          </svg>
+        </span>
+        <span id="sidebar-user-name" class="sidebar-user-name">—</span>
+      </button>
       <span class="sidebar-footer-status">
         <span id="status-dot" class="status-dot"></span>
         <span id="status-text">连接中...</span>
       </span>
-      <button type="button" id="user-settings-btn" class="sidebar-settings-btn" title="账号设置" aria-label="账号设置">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M8 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/>
-          <path d="M13.2 9.1l1-.7a.6.6 0 0 0 .2-.8l-.9-1.6a.6.6 0 0 0-.8-.2l-1 .7a5.5 5.5 0 0 0-1.2-.7l-.2-1.1a.6.6 0 0 0-.6-.5H7.3a.6.6 0 0 0-.6.5l-.2 1.1c-.4.2-.8.4-1.2.7l-1-.7a.6.6 0 0 0-.8.2l-.9 1.6a.6.6 0 0 0 .2.8l1 .7a5.4 5.4 0 0 0 0 1.4l-1 .7a.6.6 0 0 0-.2.8l.9 1.6a.6.6 0 0 0 .8.2l1-.7c.4.3.8.5 1.2.7l.2 1.1a.6.6 0 0 0 .6.5h1.8a.6.6 0 0 0 .6-.5l.2-1.1c.4-.2.8-.4 1.2-.7l1 .7a.6.6 0 0 0 .8-.2l.9-1.6a.6.6 0 0 0-.2-.8l-1-.7a5.4 5.4 0 0 0 0-1.4z" fill-rule="evenodd"/>
-        </svg>
-      </button>
     </div>
   </aside>
+  <div class="sidebar-collapse-hit" id="sidebar-collapse-hit">
+    <button type="button" id="sidebar-collapse-btn" class="sidebar-edge-btn" title="收起侧边栏" aria-label="收起侧边栏">
+      <span aria-hidden="true">‹</span>
+    </button>
+  </div>
+  </div>
+  <div class="sidebar-expand-hit" id="sidebar-expand-hit">
+    <button type="button" id="sidebar-expand-btn" class="sidebar-edge-btn" title="展开侧边栏" aria-label="展开侧边栏">
+      <span aria-hidden="true">›</span>
+    </button>
+  </div>
 
   <main class="main">
+    <div id="project-empty-state" class="project-empty-state hidden" aria-live="polite">
+      <div class="project-empty-card">
+        <div class="project-empty-icon" aria-hidden="true">📁</div>
+        <h2 class="project-empty-title">还没有项目</h2>
+        <p class="project-empty-desc">请先创建一个项目。创建后可使用概览、命令行、文件浏览、代码仓库、启动软件与笔记等功能。</p>
+        <button type="button" id="project-empty-create-btn" class="btn btn-primary">+ 新建项目</button>
+      </div>
+    </div>
+
     <!-- Dashboard -->
     <section id="page-dashboard" class="page">
       <header class="page-header">
@@ -216,13 +258,20 @@
           <div id="git-repo-tabs" class="git-repo-tabs-list"></div>
           <button type="button" id="repo-tab-add" class="repo-tab-add" aria-label="添加仓库">+</button>
         </div>
-        <div class="git-shell">
-          <div class="git-toolbar">
-          <select id="repo-branch" class="input branch-select"></select>
-          <button id="repo-refresh" class="btn btn-sm">刷新</button>
-        </div>
+        <div class="git-shell" id="git-shell">
+          <div id="git-shell-disabled-overlay" class="git-shell-disabled-overlay hidden">
+            <p id="git-shell-disabled-msg" class="git-shell-disabled-msg"></p>
+          </div>
+          <div class="git-toolbar git-file-tabs-bar">
+            <div id="git-file-tabs-list" class="git-file-tabs-list"></div>
+            <button id="repo-refresh" class="btn btn-sm git-refresh-btn">刷新</button>
+          </div>
         <div class="git-body">
           <aside class="git-sidebar">
+            <div class="git-sidebar-branch-bar">
+              <span class="git-branch-label">分支</span>
+              <select id="repo-branch" class="input branch-select"></select>
+            </div>
             <div class="git-sidebar-history">
               <div id="git-wd-row" class="git-wd-row active" data-hash="WORKING">
                 <div id="git-wd-graph-spacer" class="git-wd-graph-spacer"></div>
@@ -251,11 +300,11 @@
               </div>
             </div>
             <div class="git-split">
-              <div id="git-file-list" class="git-file-list">
-                <div class="loading">选择左侧提交或工作区</div>
-              </div>
               <div class="git-diff-area">
-                <div id="diff-header" class="diff-header">选择文件查看变更</div>
+                <div class="diff-header">
+                  <span id="diff-header-path">选择文件查看变更</span>
+                  <div id="diff-file-actions" class="diff-file-actions hidden"></div>
+                </div>
                 <pre id="diff-content" class="diff-content"></pre>
               </div>
             </div>
@@ -345,7 +394,10 @@
           <div id="note-tabs" class="note-tabs-list"></div>
           <button type="button" id="note-tab-add" class="note-tab-add" aria-label="新建笔记">+</button>
         </div>
-        <div class="notes-editor-panel">
+        <div class="notes-editor-panel" id="notes-editor-panel">
+          <div id="notes-empty-overlay" class="notes-empty-overlay hidden">
+            <p id="notes-empty-message" class="notes-empty-message"></p>
+          </div>
           <div class="notes-editor-toolbar">
             <div class="note-title-field">
               <button type="button" id="note-title-edit" class="note-title-edit-btn" aria-label="修改标题" title="修改标题">
@@ -385,12 +437,18 @@
       var VALID = ['dashboard', 'terminal', 'files', 'repos', 'apps', 'notes', 'vault'];
       var page = localStorage.getItem('devtools_active_page');
       if (!VALID.includes(page)) page = 'dashboard';
+      // 密码库页由登录后 JS 按初始化状态决定是否恢复，避免未初始化时先展示解锁/初始化界面
+      if (page === 'vault') page = 'dashboard';
       document.querySelectorAll('.page').forEach(function (el) { el.classList.remove('active'); });
       document.querySelectorAll('.nav-item').forEach(function (el) { el.classList.remove('active'); });
       var pageEl = document.getElementById('page-' + page);
       var navEl = document.querySelector('.nav-item[data-page="' + page + '"]');
       if (pageEl) pageEl.classList.add('active');
       if (navEl) navEl.classList.add('active');
+      if (page === 'dashboard') {
+        var logoBtn = document.getElementById('sidebar-logo-btn');
+        if (logoBtn) logoBtn.classList.add('active');
+      }
     })();
   </script>
   </div>
@@ -429,39 +487,178 @@
     </div>
   </div>
 
-  <!-- 账号设置弹窗 -->
-  <div id="user-settings-modal" class="modal hidden">
-    <div class="modal-backdrop" data-close-user-settings></div>
-    <div class="modal-panel">
+  <!-- 非 Git 目录：初始化并添加 -->
+  <div id="repo-init-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-repo-init></div>
+    <div class="modal-panel modal-panel-sm">
       <div class="modal-header">
-        <h2>账号设置</h2>
-        <button class="modal-close" data-close-user-settings>×</button>
+        <h2>不是 Git 仓库</h2>
+        <button class="modal-close" data-close-repo-init>×</button>
       </div>
       <div class="modal-body">
-        <p class="form-hint user-settings-hint">每个账号拥有独立的全局配置（密码库等）和项目列表。配置可导出备份，密码库以加密形式保存。</p>
-        <div id="user-account-list" class="user-account-list"></div>
-        <div class="user-settings-actions">
-          <button type="button" id="user-export-btn" class="btn btn-sm">下载配置</button>
-          <button type="button" id="user-copy-config-btn" class="btn btn-sm">复制配置</button>
-          <button type="button" id="user-logout-btn" class="btn btn-sm">退出登录</button>
+        <p id="repo-init-message" class="repo-init-message"></p>
+        <p class="form-hint">可在该文件夹执行 <code>git init</code> 后添加为仓库。</p>
+        <div class="form-actions repo-init-actions">
+          <button type="button" id="repo-init-cancel" class="btn">取消</button>
+          <button type="button" id="repo-init-confirm" class="btn btn-primary">初始化仓库并添加</button>
         </div>
-        <form id="user-create-form" class="project-form user-create-form">
-          <div class="form-row">
-            <label>新建账号</label>
-            <input type="text" id="user-create-name" class="input" placeholder="昵称" maxlength="40" required>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-settings></div>
+    <div class="modal-panel settings-modal-panel">
+      <header class="settings-modal-header">
+        <div class="settings-modal-title-wrap">
+          <h2>设置</h2>
+          <p class="settings-modal-subtitle">管理账号、外观与全局偏好</p>
+        </div>
+        <button type="button" class="modal-close" data-close-settings aria-label="关闭">×</button>
+      </header>
+      <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button type="button" class="settings-tab active" data-settings-tab="account" role="tab">账号信息</button>
+        <button type="button" class="settings-tab" data-settings-tab="appearance" role="tab">个性化</button>
+        <button type="button" class="settings-tab" data-settings-tab="global" role="tab">全局设置</button>
+        <button type="button" class="settings-tab" data-settings-tab="about" role="tab">关于</button>
+      </nav>
+      <div class="modal-body settings-body">
+        <!-- 账号信息 -->
+        <div id="settings-panel-account" class="settings-tab-panel active" role="tabpanel">
+          <dl class="settings-info-list settings-account-summary">
+            <div class="settings-info-row">
+              <dt>用户 ID</dt>
+              <dd id="user-settings-id" class="settings-mono">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>账号状态</dt>
+              <dd id="user-settings-status">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>创建时间</dt>
+              <dd id="user-settings-created">—</dd>
+            </div>
+          </dl>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title">昵称</h3>
+            <form id="user-settings-name-form" class="user-settings-inline-form">
+              <input type="text" id="user-settings-name" class="input" maxlength="40" placeholder="显示名称" required>
+              <button type="submit" class="btn btn-primary btn-sm">保存</button>
+            </form>
+            <p id="user-settings-name-msg" class="user-settings-field-msg hidden"></p>
+          </section>
+          <section class="user-settings-block">
+            <h3 class="user-settings-block-title">登录密码</h3>
+            <form id="user-settings-password-form" class="user-settings-stack-form">
+              <div class="user-settings-field">
+                <label for="user-settings-pwd-old">当前密码</label>
+                <input type="password" id="user-settings-pwd-old" class="input" autocomplete="current-password" placeholder="未设置过密码可留空">
+              </div>
+              <div class="user-settings-field">
+                <label for="user-settings-pwd-new">新密码</label>
+                <input type="password" id="user-settings-pwd-new" class="input" autocomplete="new-password" placeholder="至少 6 位" required>
+              </div>
+              <div class="user-settings-field">
+                <label for="user-settings-pwd-confirm">确认新密码</label>
+                <input type="password" id="user-settings-pwd-confirm" class="input" autocomplete="new-password" required>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm user-settings-pwd-submit">更新密码</button>
+            </form>
+            <p id="user-settings-pwd-msg" class="user-settings-field-msg hidden"></p>
+            <p class="form-hint user-settings-pwd-hint">修改密码后将退出登录，需使用新密码重新登录。</p>
+          </section>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title">配置备份</h3>
+            <p class="form-hint user-settings-backup-hint">导出项目、笔记、软件列表及加密密码库（vault.enc）。</p>
+            <div class="user-settings-btn-group">
+              <button type="button" id="user-export-btn" class="btn btn-sm">下载 JSON</button>
+              <button type="button" id="user-copy-config-btn" class="btn btn-sm">复制到剪贴板</button>
+            </div>
+          </section>
+          <div class="user-settings-footer">
+            <button type="button" id="user-logout-btn" class="btn btn-block">退出登录</button>
           </div>
-          <div class="form-row">
-            <label>密码</label>
-            <input type="password" id="user-create-password" class="input" autocomplete="new-password" required>
-          </div>
-          <div class="form-row">
-            <label>确认密码</label>
-            <input type="password" id="user-create-confirm" class="input" autocomplete="new-password" required>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary btn-sm">创建并切换</button>
-          </div>
-        </form>
+        </div>
+
+        <!-- 个性化 -->
+        <div id="settings-panel-appearance" class="settings-tab-panel hidden" role="tabpanel">
+          <section class="settings-section">
+            <h3 class="user-settings-block-title">主题</h3>
+            <p class="form-hint settings-section-hint">选择界面配色，立即生效并自动保存到本机。</p>
+            <div id="settings-theme-grid" class="settings-theme-grid"></div>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title">字体</h3>
+            <div class="settings-field-row">
+              <label for="settings-font-size">界面字号</label>
+              <select id="settings-font-size" class="input settings-select"></select>
+            </div>
+            <div class="settings-field-row">
+              <label for="settings-font-ui">界面字体</label>
+              <select id="settings-font-ui" class="input settings-select">
+                <option value="system">系统默认</option>
+                <option value="sans">中文黑体（雅黑 / 苹方）</option>
+                <option value="classic">Segoe 经典</option>
+              </select>
+            </div>
+            <div class="settings-field-row">
+              <label for="settings-font-mono">代码字体</label>
+              <select id="settings-font-mono" class="input settings-select">
+                <option value="cascadia">Cascadia / Fira Code</option>
+                <option value="consolas">Consolas</option>
+                <option value="jetbrains">JetBrains Mono</option>
+                <option value="source">Source Code Pro</option>
+              </select>
+            </div>
+            <p class="form-hint settings-section-hint">代码字体用于终端、Diff、文件路径等等宽区域。</p>
+          </section>
+        </div>
+
+        <!-- 全局设置 -->
+        <div id="settings-panel-global" class="settings-tab-panel hidden" role="tabpanel">
+          <section class="settings-section">
+            <h3 class="user-settings-block-title">界面行为</h3>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-restore-page" checked>
+              <span>启动时恢复上次打开的页面</span>
+            </label>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-confirm-exit" checked>
+              <span>退出登录前确认</span>
+            </label>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-sidebar-collapsed">
+              <span>侧栏收起（记住当前状态）</span>
+            </label>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-reduce-motion">
+              <span>减少动画效果</span>
+            </label>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title">本地缓存</h3>
+            <p class="form-hint settings-section-hint">清除浏览器中记住的页面、子标签等界面状态（不影响账号与项目数据）。</p>
+            <button type="button" id="settings-clear-cache-btn" class="btn btn-sm">清除界面缓存</button>
+          </section>
+        </div>
+
+        <!-- 关于 -->
+        <div id="settings-panel-about" class="settings-tab-panel hidden" role="tabpanel">
+          <section class="settings-section">
+            <h3 class="user-settings-block-title">应用信息</h3>
+            <p class="form-hint settings-section-hint">
+              以下字段来自项目根目录配置文件
+              <code class="settings-config-path">app_config.json</code>
+              ，修改后需重启后端。
+            </p>
+            <dl id="settings-about-list" class="settings-info-list">
+              <div class="settings-info-row settings-about-loading">
+                <dd>加载中…</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
       </div>
     </div>
   </div>
@@ -574,15 +771,16 @@
     </div>
   </div>
 
-  <script src="app.js?v=21"></script>
-  <script src="users.js?v=3"></script>
-  <script src="subtabs.js?v=15"></script>
-  <script src="projects.js?v=19"></script>
-  <script src="files.js?v=15"></script>
+  <script src="app.js?v=28"></script>
+  <script src="settings.js?v=6"></script>
+  <script src="users.js?v=13"></script>
+  <script src="subtabs.js?v=16"></script>
+  <script src="projects.js?v=22"></script>
+  <script src="files.js?v=17"></script>
   <script src="terminal.js?v=15"></script>
-  <script src="repos.js?v=21"></script>
-  <script src="vault.js?v=6"></script>
-  <script src="notes.js?v=17"></script>
+  <script src="repos.js?v=23"></script>
+  <script src="vault.js?v=9"></script>
+  <script src="notes.js?v=18"></script>
   <script src="apps.js?v=16"></script>
 </body>
 </html>

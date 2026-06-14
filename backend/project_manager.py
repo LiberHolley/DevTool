@@ -312,12 +312,17 @@ def _validate_git_dir(path: str) -> str:
 def _enrich_git_repo(repo: dict) -> dict:
     out = dict(repo)
     path = out.get("path") or ""
-    try:
-        if path:
-            _validate_git_dir(path)
-        out["missing"] = False
-    except HTTPException:
+    out["missing"] = False
+    out["is_git"] = False
+    if not path:
         out["missing"] = True
+        return out
+    resolved = Path(path).resolve()
+    if not resolved.is_dir():
+        out["missing"] = True
+        return out
+    if (resolved / ".git").exists():
+        out["is_git"] = True
     return out
 
 
@@ -353,8 +358,15 @@ def list_git_repos(project_id: str) -> list[dict]:
     return [_enrich_git_repo(r) for r in _git_repos_from_config(cfg, project)]
 
 
-def add_git_repo(project_id: str, path: str, name: str = "") -> dict:
-    resolved = _validate_git_dir(path)
+def add_git_repo(project_id: str, path: str, name: str = "", init: bool = False) -> dict:
+    resolved = Path(path).resolve()
+    if not resolved.is_dir():
+        raise HTTPException(400, f"路径不存在: {resolved}")
+    if not (resolved / ".git").exists():
+        if not init:
+            raise HTTPException(400, f"不是 Git 仓库: {resolved}")
+        import git_manager
+        git_manager.init_repo(resolved)
     projects = _load_projects()
     for project in projects:
         if project["id"] == project_id:
@@ -365,13 +377,13 @@ def add_git_repo(project_id: str, path: str, name: str = "") -> dict:
                     raise HTTPException(400, "该仓库已添加")
             repo = {
                 "id": str(uuid.uuid4()),
-                "path": resolved,
-                "name": (name or "").strip() or _repo_name_from_path(resolved),
+                "path": str(resolved),
+                "name": (name or "").strip() or _repo_name_from_path(str(resolved)),
             }
             repos.append(repo)
             cfg["git_repos"] = repos
             if not cfg.get("git_path"):
-                cfg["git_path"] = resolved
+                cfg["git_path"] = str(resolved)
             project["config"] = cfg
             project["updated_at"] = datetime.now().isoformat()
             _save_projects(projects)

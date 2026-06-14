@@ -6,6 +6,18 @@ let vaultInitialized = false;
 let vaultPageBound = false;
 const vaultSaveTimers = new Map();
 
+/** 添加字段时的预设标识 */
+const VAULT_FIELD_PRESETS = [
+  '账号',
+  '密码',
+  '手机号',
+  '邮箱',
+  '网址',
+  '用户名',
+  'API Key',
+  '备注',
+];
+
 function vaultApi(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (vaultToken) headers['X-Vault-Token'] = vaultToken;
@@ -20,13 +32,17 @@ function updateVaultSidebarStatus(text, state = '') {
 }
 
 async function refreshVaultStatus() {
+  if (!getSessionToken()) {
+    updateVaultSidebarStatus('未登录', 'vault-error');
+    return null;
+  }
   try {
     const status = await api('/vault/status');
     vaultInitialized = status.initialized;
     if (status.initialized) {
       updateVaultSidebarStatus('已锁定', 'vault-locked');
     } else {
-      updateVaultSidebarStatus('未初始化', 'vault-setup');
+      updateVaultSidebarStatus('未设置', 'vault-setup');
     }
     return status;
   } catch {
@@ -71,9 +87,18 @@ async function clearVaultSession(lockServer = true) {
 
 async function lockVaultOnLeave() {
   await clearVaultSession(true);
-  showVaultLockPanel(vaultInitialized ? 'unlock' : 'setup');
-  resetVaultUnlockForm();
+  if (vaultInitialized) {
+    showVaultLockPanel('unlock');
+    resetVaultUnlockForm();
+  } else {
+    hideVaultPanels();
+  }
   await refreshVaultStatus();
+}
+
+function hideVaultPanels() {
+  document.getElementById('vault-lock-panel')?.classList.add('hidden');
+  document.getElementById('vault-main-panel')?.classList.add('hidden');
 }
 
 function showVaultLockPanel(mode = 'unlock') {
@@ -181,11 +206,18 @@ async function addVaultEntry() {
   }
 }
 
-async function addVaultFieldRow(entryId) {
+async function addVaultFieldRow(entryId, label = '新字段') {
   const entry = vaultEntries.find(e => e.id === entryId);
   if (!entry) return;
+
+  const trimmedLabel = (label || '').trim() || '新字段';
+  if (entry.fields?.some(f => (f.label || '').trim() === trimmedLabel)) {
+    alert(`已有「${trimmedLabel}」字段`);
+    return;
+  }
+
   await saveVaultEntry(entryId);
-  const fields = [...(entry.fields || []), { label: '新字段', value: '' }];
+  const fields = [...(entry.fields || []), { label: trimmedLabel, value: '' }];
   try {
     await vaultApi(`/vault/entries/${entryId}`, {
       method: 'PUT',
@@ -344,19 +376,33 @@ async function initVaultPage() {
   bindVaultPageEvents();
   await clearVaultSession(true);
 
-  const status = await api('/vault/status');
+  let status;
+  try {
+    status = await api('/vault/status');
+  } catch {
+    showVaultLockPanel('unlock');
+    setVaultLockError('无法获取密码库状态');
+    return;
+  }
+
   if (!status) {
     showVaultLockPanel('unlock');
     return;
   }
 
   vaultInitialized = status.initialized;
-  showVaultLockPanel(vaultInitialized ? 'unlock' : 'setup');
-  resetVaultUnlockForm();
 
-  const focusEl = vaultInitialized
-    ? document.getElementById('vault-master-input')
-    : document.getElementById('vault-master-new');
+  if (!vaultInitialized) {
+    showVaultLockPanel('setup');
+    resetVaultUnlockForm();
+    const focusEl = document.getElementById('vault-master-new');
+    if (focusEl) focusEl.focus();
+    return;
+  }
+
+  showVaultLockPanel('unlock');
+  resetVaultUnlockForm();
+  const focusEl = document.getElementById('vault-master-input');
   if (focusEl) focusEl.focus();
 }
 
@@ -432,7 +478,11 @@ function renderVaultTable() {
     rows.push(`
       <tr class="vault-add-field-row" data-entry-id="${entry.id}">
         <td class="vault-col-label">
-          <button type="button" class="vault-add-field-btn btn btn-sm" data-entry-id="${entry.id}">+ 添加字段</button>
+          <select class="vault-add-field-select input" data-entry-id="${entry.id}" aria-label="添加字段">
+            <option value="">+ 添加字段…</option>
+            ${VAULT_FIELD_PRESETS.map(p => `<option value="${escapeAttr(p)}">${escapeHtml(p)}</option>`).join('')}
+            <option value="__custom__">自定义…</option>
+          </select>
         </td>
         <td class="vault-col-value"></td>
       </tr>
@@ -459,8 +509,20 @@ function renderVaultTable() {
     });
   });
 
-  tbody.querySelectorAll('.vault-add-field-btn').forEach(btn => {
-    btn.addEventListener('click', () => addVaultFieldRow(btn.dataset.entryId));
+  tbody.querySelectorAll('.vault-add-field-select').forEach(sel => {
+    sel.addEventListener('change', () => {
+      const value = sel.value;
+      if (!value) return;
+      const entryId = sel.dataset.entryId;
+      sel.value = '';
+      if (value === '__custom__') {
+        const custom = prompt('自定义字段名称', '新字段');
+        if (custom === null) return;
+        addVaultFieldRow(entryId, custom.trim() || '新字段');
+      } else {
+        addVaultFieldRow(entryId, value);
+      }
+    });
   });
 
   tbody.querySelectorAll('.vault-field-del').forEach(btn => {
@@ -476,5 +538,9 @@ async function lockVault() {
   await lockVaultOnLeave();
 }
 
-refreshVaultStatus();
-setInterval(refreshVaultStatus, 60000);
+whenUserSessionReady().then(() => {
+  refreshVaultStatus();
+  setInterval(() => {
+    if (getSessionToken()) refreshVaultStatus();
+  }, 60000);
+});
