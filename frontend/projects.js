@@ -1,0 +1,371 @@
+// --- Global Project Context (single active project) ---
+
+const PRESET_COLORS = [
+  '#58a6ff', '#3fb950', '#d29922', '#f85149',
+  '#bc8cff', '#39d353', '#ff7b72', '#79c0ff',
+];
+
+let projects = [];
+let activeProject = null;
+let selectedColor = PRESET_COLORS[0];
+let editingProjectId = null;
+
+async function initProjects() {
+  bindProjectEvents();
+  renderProjectColorPicker();
+  await loadProjects();
+}
+
+/** 等待项目加载完成后再访问 Git 等页面 */
+const projectsReady = initProjects();
+
+function bindProjectEvents() {
+  document.getElementById('project-new-btn').addEventListener('click', () => openProjectCreate());
+  document.getElementById('project-current').addEventListener('click', () => openProjectModal('list'));
+  document.getElementById('project-list-new-btn').addEventListener('click', () => openProjectCreate());
+  document.getElementById('project-form-cancel').addEventListener('click', showProjectListView);
+  document.getElementById('project-form').addEventListener('submit', saveProjectForm);
+  document.getElementById('project-form-delete').addEventListener('click', () => {
+    if (editingProjectId) confirmDeleteProject(editingProjectId);
+  });
+
+  document.querySelectorAll('[data-close-modal]').forEach(el => {
+    el.addEventListener('click', closeProjectModal);
+  });
+
+  document.querySelectorAll('.path-picker-btn').forEach(btn => {
+    btn.addEventListener('click', () => pickFolder(btn.dataset.pathId));
+  });
+}
+
+function resetProjectForm() {
+  document.getElementById('pd-name').value = '';
+  document.getElementById('pd-description').value = '';
+  document.getElementById('pd-tags').value = '';
+  selectedColor = PRESET_COLORS[0];
+  renderProjectColorPicker();
+}
+
+function loadProjectForm(project) {
+  if (!project) return;
+
+  document.getElementById('pd-name').value = project.name || '';
+  document.getElementById('pd-description').value = project.description || '';
+  document.getElementById('pd-tags').value = (project.tags || []).join(', ');
+  selectedColor = project.color || PRESET_COLORS[0];
+  renderProjectColorPicker();
+}
+
+function setPathField(id, value) {
+  const input = document.getElementById(id);
+  const display = document.getElementById(`${id}-display`);
+  const btn = input?.closest('.path-picker')?.querySelector('.path-picker-btn');
+  if (!input) return;
+  input.value = value || '';
+  if (display) {
+    display.textContent = value || '';
+    display.style.display = value ? 'block' : 'none';
+  }
+  if (btn) {
+    btn.classList.toggle('has-value', Boolean(value));
+  }
+}
+
+async function pickFolder(fieldId) {
+  try {
+    const result = await api('/pick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'folder' }),
+    });
+    if (result.cancelled) return;
+
+    setPathField(fieldId, result.path);
+  } catch (e) {
+    alert(`选择文件夹失败: ${e.message}`);
+  }
+}
+
+function renderProjectColorPicker() {
+  const container = document.getElementById('pd-colors');
+  if (!container) return;
+  container.innerHTML = PRESET_COLORS.map(c =>
+    `<button type="button" class="color-swatch ${c === selectedColor ? 'active' : ''}" data-color="${c}" style="background:${c}"></button>`
+  ).join('');
+
+  container.querySelectorAll('.color-swatch').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedColor = btn.dataset.color;
+      renderProjectColorPicker();
+    });
+  });
+}
+
+function formatProjectPath(path) {
+  return path ? path : '未配置路径';
+}
+
+function getProjectCwd(project) {
+  if (!project) return '';
+  return project.config?.default_cwd || project.path || '';
+}
+
+function refreshAllForActiveProject() {
+  renderProjectBar();
+
+  if (typeof clearNoteEditor === 'function') clearNoteEditor();
+  if (typeof loadNotes === 'function') loadNotes();
+  if (typeof updateDashboard === 'function') updateDashboard();
+
+  const cwd = getProjectCwd(activeProject);
+
+  const activePage = document.querySelector('.page.active');
+  if (activePage?.id === 'page-files') {
+    refreshFilesTabs(cwd);
+  }
+  if (activePage?.id === 'page-terminal') {
+    refreshTerminalTabs();
+    if (activeProject) resetTerminalForProject();
+  }
+  if (activePage?.id === 'page-repos') {
+    loadRepos();
+  }
+}
+
+function resetTerminalForProject() {
+  if (typeof resetTerminalForProjectImpl === 'function') {
+    resetTerminalForProjectImpl();
+  }
+}
+
+async function loadProjects() {
+  try {
+    projects = await api('/projects');
+    try {
+      activeProject = await api('/projects/active');
+    } catch {
+      activeProject = projects[0] || null;
+      if (activeProject) {
+        await api(`/projects/active/${activeProject.id}`, { method: 'PUT' });
+      }
+    }
+    refreshAllForActiveProject();
+  } catch (e) {
+    if ((e.message || '').includes('登录')) {
+      projects = [];
+      activeProject = null;
+      return;
+    }
+    console.error('加载项目失败:', e);
+  }
+}
+
+function renderProjectBar() {
+  const currentEl = document.getElementById('project-current');
+  const nameEl = document.getElementById('project-current-name');
+  const dotEl = document.getElementById('project-color-dot');
+
+  if (!activeProject) {
+    nameEl.textContent = '未选择项目';
+    if (currentEl) currentEl.title = '点击新建或选择项目';
+    dotEl.style.background = 'var(--text-muted)';
+    return;
+  }
+
+  nameEl.textContent = activeProject.name;
+  const desc = (activeProject.description || '').trim();
+  if (currentEl) currentEl.title = desc || '暂无项目描述';
+  dotEl.style.background = activeProject.color || PRESET_COLORS[0];
+}
+
+function getActiveProjectId() {
+  return activeProject?.id || null;
+}
+
+function getActiveProject() {
+  return activeProject;
+}
+
+function getGitProjects() {
+  return projects.filter(p => p.is_git);
+}
+
+async function switchProject(projectId) {
+  try {
+    activeProject = await api(`/projects/active/${projectId}`, { method: 'PUT' });
+    closeProjectModal();
+    refreshAllForActiveProject();
+  } catch (e) {
+    alert(`切换项目失败: ${e.message}`);
+  }
+}
+
+function openProjectModal(mode) {
+  document.getElementById('project-modal').classList.remove('hidden');
+  if (mode === 'list') {
+    showProjectListView();
+  }
+}
+
+function closeProjectModal() {
+  document.getElementById('project-modal').classList.add('hidden');
+  editingProjectId = null;
+}
+
+function showProjectListView() {
+  document.getElementById('project-modal-title').textContent = '项目管理';
+  document.getElementById('project-list-view').classList.remove('hidden');
+  document.getElementById('project-form-view').classList.add('hidden');
+  editingProjectId = null;
+  renderProjectList();
+}
+
+function showProjectFormView(mode) {
+  const isEdit = mode === 'edit';
+  document.getElementById('project-modal-title').textContent = isEdit ? '编辑项目' : '新建项目';
+  document.getElementById('project-list-view').classList.add('hidden');
+  document.getElementById('project-form-view').classList.remove('hidden');
+  document.getElementById('project-form-submit').textContent = isEdit ? '保存' : '创建';
+  document.getElementById('project-form-delete').classList.toggle('hidden', !isEdit);
+}
+
+function renderProjectList() {
+  const list = document.getElementById('project-list');
+  if (projects.length === 0) {
+    list.innerHTML = '<div class="loading">暂无项目，点击「新建项目」添加</div>';
+    return;
+  }
+
+  list.innerHTML = projects.map(p => {
+    const isActive = activeProject?.id === p.id;
+    const pathClass = p.path ? '' : 'muted';
+    return `
+      <div class="project-list-item ${isActive ? 'active' : ''}" data-id="${p.id}">
+        <span class="project-list-dot" style="background:${p.color}"></span>
+        <div class="project-list-body">
+          <div class="project-list-name">
+            ${escapeHtml(p.name)}
+            ${isActive ? '<span class="project-active-badge">当前</span>' : ''}
+          </div>
+          <div class="project-list-path ${pathClass}">${escapeHtml(formatProjectPath(p.path))}</div>
+          <div class="project-list-tags">
+            ${p.is_git ? `<span class="tag tag-git">${escapeHtml(p.branch)}</span>` : '<span class="tag">非 Git</span>'}
+            ${(p.tags || []).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}
+          </div>
+        </div>
+        <div class="project-list-actions">
+          <button class="btn-icon" data-action="edit" title="配置">✎</button>
+          <button class="btn-icon danger" data-action="delete" title="删除">×</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  list.querySelectorAll('.project-list-item').forEach(item => {
+    item.addEventListener('click', (e) => {
+      const action = e.target.closest('[data-action]');
+      if (action) {
+        e.stopPropagation();
+        const id = item.dataset.id;
+        if (action.dataset.action === 'edit') {
+          openProjectEdit(id);
+        }
+        if (action.dataset.action === 'delete') confirmDeleteProject(id);
+        return;
+      }
+      switchProject(item.dataset.id);
+    });
+  });
+}
+
+function openProjectCreate() {
+  editingProjectId = null;
+  resetProjectForm();
+  showProjectFormView('create');
+  document.getElementById('project-modal').classList.remove('hidden');
+}
+
+async function openProjectEdit(projectId) {
+  const project = projects.find(p => p.id === projectId);
+  if (!project) return;
+
+  if (activeProject?.id !== projectId) {
+    try {
+      activeProject = await api(`/projects/active/${projectId}`, { method: 'PUT' });
+      refreshAllForActiveProject();
+    } catch (e) {
+      alert(`切换项目失败: ${e.message}`);
+      return;
+    }
+  }
+
+  editingProjectId = projectId;
+  loadProjectForm(activeProject);
+  showProjectFormView('edit');
+  document.getElementById('project-modal').classList.remove('hidden');
+}
+
+function buildProjectBody() {
+  const name = document.getElementById('pd-name').value.trim();
+  if (!name) {
+    alert('请填写项目名称');
+    return null;
+  }
+
+  return {
+    name,
+    description: document.getElementById('pd-description').value.trim(),
+    tags: document.getElementById('pd-tags').value.split(',').map(t => t.trim()).filter(Boolean),
+    color: selectedColor,
+  };
+}
+
+async function saveProjectForm(e) {
+  e.preventDefault();
+  const body = buildProjectBody();
+  if (!body) return;
+
+  try {
+    if (editingProjectId) {
+      await api(`/projects/${editingProjectId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      closeProjectModal();
+      await loadProjects();
+    } else {
+      const created = await api('/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      closeProjectModal();
+      await loadProjects();
+      await switchProject(created.id);
+    }
+  } catch (err) {
+    alert(`保存失败: ${err.message}`);
+  }
+}
+
+async function confirmDeleteProject(projectId) {
+  const p = projects.find(x => x.id === projectId);
+  if (!p) return;
+  if (!confirm(`确定删除项目「${p.name}」？\n（不会删除磁盘上的文件，仅从 DevTool 移除）`)) return;
+
+  try {
+    await api(`/projects/${projectId}`, { method: 'DELETE' });
+    if (editingProjectId === projectId) {
+      editingProjectId = null;
+    }
+    await loadProjects();
+    showProjectListView();
+  } catch (e) {
+    alert(`删除失败: ${e.message}`);
+  }
+}
+
+projectsReady.then(() => {
+  if (typeof updateDashboard === 'function') updateDashboard();
+}).catch((e) => console.error('项目初始化失败:', e));
