@@ -919,9 +919,22 @@ function updateCursorChatConnectUI() {
   if (sendBtn) sendBtn.disabled = !cursorAccountConnected || cursorChatTyping;
 }
 
+function applyCursorAccountDisconnected() {
+  cursorAccountConnected = false;
+  syncCursorChatPickerLabels();
+  updateCursorChatConnectUI();
+  updateCursorChatChanges();
+  renderCursorChatModelMenu([]);
+  if (isCursorChatOpen()) renderCursorChatMessages();
+}
+
 async function refreshCursorAccount() {
   cursorChatMode = getStoredCursorChatMode();
   cursorChatModel = getStoredCursorChatModel();
+  if (typeof getSessionToken === 'function' && !getSessionToken()) {
+    applyCursorAccountDisconnected();
+    return;
+  }
   try {
     const data = await api('/cursor/account');
     cursorAccountConnected = Boolean(data.connected);
@@ -1662,3 +1675,9 @@ if (typeof registerAppContextHandler === 'function') {
 }
 
 bindCursorEvents();
+
+if (typeof whenUserSessionReady === 'function') {
+  whenUserSessionReady().then(() => {
+    if (isCursorChatOpen()) refreshCursorAccount();
+  });
+}
