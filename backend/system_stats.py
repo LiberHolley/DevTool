@@ -289,6 +289,7 @@ def get_system_stats() -> dict[str, Any]:
         "hostname": uname.node or platform.node(),
         "os": os_name,
         "platform": sys.platform,
+        "python_version": sys.version.split()[0],
         "cpu": {
             "model": _cpu_model(),
             "cores_physical": counts.get("physical", 0),

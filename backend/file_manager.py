@@ -135,3 +135,30 @@ def get_file_properties(path: str, relative_root: Optional[str] = None) -> dict[
         "accessed": datetime.fromtimestamp(st.st_atime).isoformat(),
         "attributes": _windows_attributes(target),
     }
+
+
+def mkdir(path: str) -> dict:
+    if not path or not str(path).strip():
+        raise HTTPException(400, "缺少路径")
+    target = Path(path).resolve()
+    if target.exists():
+        raise HTTPException(400, "路径已存在")
+    try:
+        target.mkdir(parents=True, exist_ok=False)
+    except OSError as e:
+        raise HTTPException(400, f"创建文件夹失败: {e}")
+    return {"ok": True, "path": str(target)}
+
+
+def create_file(path: str, content: str = "") -> dict:
+    if not path or not str(path).strip():
+        raise HTTPException(400, "缺少路径")
+    target = Path(path).resolve()
+    if target.exists():
+        raise HTTPException(400, "文件已存在")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content or "", encoding="utf-8")
+    except OSError as e:
+        raise HTTPException(400, f"创建文件失败: {e}")
+    return {"ok": True, "path": str(target)}

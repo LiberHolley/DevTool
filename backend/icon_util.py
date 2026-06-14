@@ -190,45 +190,46 @@ def _extract_shell_item_thumbnail_windows(path: Path, out: Path, size: int) -> b
     """Extract shell thumbnail (video/document preview on Windows)."""
     ps_path = str(path).replace("'", "''")
     ps_out = str(out).replace("'", "''")
-    script = (
-        "$ErrorActionPreference='SilentlyContinue'; "
-        "Add-Type -AssemblyName System.Drawing; "
-        f"$path='{ps_path}'; $out='{ps_out}'; $size={size}; "
-        "$code=@'
+    script = f"""$ErrorActionPreference='SilentlyContinue'
+Add-Type -AssemblyName System.Drawing
+$path='{ps_path}'
+$out='{ps_out}'
+$size={size}
+$code=@'
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
-[ComImport, Guid(\"bcc18b79-ba16-442f-80c4-8a59dc23cbcc\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IShellItemImageFactory {
+[ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59dc23cbcc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellItemImageFactory {{
     void GetImage([In, MarshalAs(UnmanagedType.Struct)] SIZE size, [In] int flags, out IntPtr phbm);
-}
+}}
 [StructLayout(LayoutKind.Sequential)]
-public struct SIZE { public int Width; public int Height; }
-public static class ShellThumb {
-    [DllImport(\"shell32.dll\", CharSet=CharSet.Unicode, PreserveSig=false)]
+public struct SIZE {{ public int Width; public int Height; }}
+public static class ShellThumb {{
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)]
     public static extern void SHCreateItemFromParsingName(
         [MarshalAs(UnmanagedType.LPWStr)] string name,
         IntPtr pgBindCtx,
         [In] ref Guid riid,
         [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory item);
-    public static void Save(string path, string outPath, int size) {
+    public static void Save(string path, string outPath, int size) {{
         IShellItemImageFactory factory;
         var guid = typeof(IShellItemImageFactory).GUID;
         SHCreateItemFromParsingName(path, IntPtr.Zero, ref guid, out factory);
         IntPtr hBitmap;
-        SIZE s = new SIZE { Width = size, Height = size };
+        SIZE s = new SIZE {{ Width = size, Height = size }};
         factory.GetImage(s, 0x9, out hBitmap);
-        using (var bmp = Image.FromHbitmap(hBitmap)) {
+        using (var bmp = Image.FromHbitmap(hBitmap)) {{
             bmp.Save(outPath, System.Drawing.Imaging.ImageFormat.Png);
-        }
+        }}
         DeleteObject(hBitmap);
-    }
-    [DllImport(\"gdi32.dll\")] public static extern bool DeleteObject(IntPtr hObject);
-}
-'@; "
-        "Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing; "
-        "[ShellThumb]::Save($path, $out, $size)"
-    )
+    }}
+    [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr hObject);
+}}
+'@
+Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing
+[ShellThumb]::Save($path, $out, $size)
+"""
     try:
         subprocess.run(
             ["powershell", "-NoProfile", "-Command", script],
