@@ -126,7 +126,7 @@ function renderAppsGrid() {
         <span class="app-name">${escapeHtml(app.name)}</span>
       </button>
       <div class="app-path" title="${escapeAttr(app.path)}">${escapeHtml(app.path)}</div>
-      <button class="app-remove-btn" data-id="${app.id}" title="移除">×</button>
+      <button type="button" class="btn-icon btn-del btn-del-overlay" data-id="${app.id}" title="移除" aria-label="移除">×</button>
     </div>
   `).join('');
 
@@ -141,7 +141,7 @@ function renderAppsGrid() {
     });
   });
 
-  grid.querySelectorAll('.app-remove-btn').forEach(btn => {
+  grid.querySelectorAll('.app-card .btn-del').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!confirm('从列表中移除此软件？')) return;

@@ -336,6 +336,18 @@ class TerminalPtyClient {
     }
     if (msg.type === 'exit') {
       this.writeRaw('\r\n\x1b[33m[进程已结束 — 点击 ↻ 重启终端]\x1b[0m\r\n');
+      this.notifyTerminalExit(this.tab.title || '终端');
+    }
+  }
+
+  notifyTerminalExit(title) {
+    if (typeof Notification === 'undefined') return;
+    if (Notification.permission === 'granted') {
+      new Notification('DevTool 终端', { body: `${title}：命令已结束` });
+    } else if (Notification.permission !== 'denied') {
+      Notification.requestPermission().then((p) => {
+        if (p === 'granted') new Notification('DevTool 终端', { body: `${title}：命令已结束` });
+      });
     }
   }
 
@@ -476,6 +488,9 @@ function renderTerminalPanel(tab, panelEl, options = {}) {
             <span class="terminal-cwd-display terminal-action-cwd" title="工作目录"></span>
           `}
           <span class="terminal-shell-label"></span>
+          <select class="terminal-snippets-select input" title="常用命令" aria-label="常用命令">
+            <option value="">命令片段…</option>
+          </select>
         </div>
         <div class="terminal-action-spacer"></div>
         <button type="button" class="terminal-action-btn terminal-restart-btn" title="新建终端" aria-label="新建终端">
@@ -511,6 +526,25 @@ function renderTerminalPanel(tab, panelEl, options = {}) {
   panelEl.querySelector('.terminal-kill-btn')?.addEventListener('click', () => {
     client.kill();
   });
+
+  const SNIP_KEY = 'devtools_terminal_snippets';
+  const snipSel = panelEl.querySelector('.terminal-snippets-select');
+  if (snipSel) {
+    const defaults = ['git status', 'git pull', 'npm run dev', 'python -m pip list'];
+    let snippets = [];
+    try {
+      snippets = JSON.parse(localStorage.getItem(SNIP_KEY) || '[]');
+    } catch (_) { /* ignore */ }
+    if (!Array.isArray(snippets) || snippets.length === 0) snippets = defaults;
+    snipSel.innerHTML = '<option value="">命令片段…</option>' +
+      snippets.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+    snipSel.addEventListener('change', () => {
+      const cmd = snipSel.value;
+      if (!cmd) return;
+      client.send(cmd + '\r');
+      snipSel.value = '';
+    });
+  }
 
   requestAnimationFrame(() => client.fit());
 }

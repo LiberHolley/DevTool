@@ -237,6 +237,7 @@ function setCursorEmptyMessage(msg) {
 async function initCursorPage() {
   await refreshCursorAccount();
   await loadCursorFolders();
+  refreshCodeGitStatus();
 }
 
 async function loadCursorFolders() {
@@ -331,7 +332,7 @@ function renderCursorFolderTabs() {
     <div class="git-repo-tab ${f.id === activeCursorFolderId ? 'active' : ''} ${f.missing ? 'missing' : ''}" data-id="${f.id}">
       <span class="git-repo-tab-dot" style="background:${f.missing ? 'var(--warning)' : color}"></span>
       <span class="git-repo-tab-name">${escapeHtml(f.name)}${badge}</span>
-      <button type="button" class="git-repo-tab-close" data-id="${f.id}" aria-label="关闭">×</button>
+      <button type="button" class="git-repo-tab-close btn-icon btn-icon-sm btn-del" data-id="${f.id}" aria-label="移除" title="移除">×</button>
     </div>
   `;
   }).join('');
@@ -1171,6 +1172,8 @@ function bindCursorChatEvents() {
   const toolbarChatBtn = document.getElementById('cursor-chat-toolbar-toggle');
   const closeBtn = document.getElementById('cursor-chat-close');
   const newBtn = document.getElementById('cursor-chat-new');
+  const exportBtn = document.getElementById('cursor-chat-export');
+  const refBtn = document.getElementById('cursor-chat-ref-file');
   const sendBtn = document.getElementById('cursor-chat-send');
   const input = document.getElementById('cursor-chat-input');
   const resizer = document.getElementById('cursor-chat-resizer');
@@ -1185,6 +1188,12 @@ function bindCursorChatEvents() {
 
   closeBtn?.addEventListener('click', () => setCursorChatOpen(false));
   newBtn?.addEventListener('click', () => clearCursorChatHistory());
+  exportBtn?.addEventListener('click', () => {
+    const project = typeof getActiveProject === 'function' ? getActiveProject() : null;
+    const title = `Cursor ${project?.name || '对话'}`;
+    exportChatAsMarkdown(title, cursorChatMessages);
+  });
+  refBtn?.addEventListener('click', () => insertCursorChatFileRef());
   document.getElementById('cursor-chat-disconnect')?.addEventListener('click', disconnectCursorAccount);
   document.getElementById('cursor-api-key-save')?.addEventListener('click', saveCursorApiKey);
   sendBtn?.addEventListener('click', () => sendCursorChatMessage());
@@ -1232,6 +1241,25 @@ function bindCursorChatEvents() {
   });
 }
 
+function insertCursorChatFileRef() {
+  const input = document.getElementById('cursor-chat-input');
+  if (!input) return;
+  const path = activeFilePath;
+  if (!path) {
+    alert('请先在编辑器中打开文件');
+    return;
+  }
+  const ref = `@${tabLabel(path)} (${path})`;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? start;
+  const before = input.value.slice(0, start);
+  const after = input.value.slice(end);
+  const spacer = before && !before.endsWith(' ') ? ' ' : '';
+  input.value = `${before}${spacer}${ref}${after ? ' ' : ''}${after}`;
+  input.focus();
+  autoResizeCursorChatInput();
+}
+
 async function initCodePage() {
   await initCursorPage();
   if (typeof initCodeTerminalPanel === 'function') {
@@ -1245,6 +1273,7 @@ async function refreshCodePage() {
     if (typeof refreshCodeTerminalForProject === 'function') {
       refreshCodeTerminalForProject();
     }
+    refreshCodeGitStatus();
   }
 }
 
@@ -1445,7 +1474,7 @@ function renderCursorTabs() {
           <span class="cursor-tab-name">${escapeHtml(tabLabel(path))}</span>
           ${dirty ? '<span class="cursor-tab-dirty">●</span>' : ''}
         </button>
-        <button type="button" class="cursor-editor-tab-close" aria-label="关闭">×</button>
+        <button type="button" class="cursor-editor-tab-close btn-icon btn-icon-sm" aria-label="关闭" title="关闭">×</button>
       </div>
     `;
   }).join('');
@@ -1532,6 +1561,31 @@ function updateCursorStatusBar() {
   updateCursorChatContext();
 }
 
+async function refreshCodeGitStatus() {
+  const btn = document.getElementById('cursor-status-git');
+  if (!btn) return;
+  const projectId = typeof getActiveProjectId === 'function' ? getActiveProjectId() : null;
+  if (!projectId) {
+    btn.textContent = '—';
+    btn.title = 'Git 状态';
+    return;
+  }
+  try {
+    const st = await api(`/projects/${projectId}/git/status`);
+    if (st.clean) {
+      btn.textContent = `⎇ ${st.branch || 'main'} ✓`;
+      btn.title = '工作区干净';
+    } else {
+      const n = (st.staged?.length || 0) + (st.unstaged?.length || 0) + (st.untracked?.length || 0);
+      btn.textContent = `⎇ ${st.branch || '—'} · ${n} 变更`;
+      btn.title = `${n} 项未提交变更`;
+    }
+  } catch {
+    btn.textContent = '⎇ —';
+    btn.title = '无 Git 仓库';
+  }
+}
+
 async function openInCursorDesktop() {
   const path = activeFilePath || workspaceRoot;
   if (!path) {
@@ -1551,6 +1605,9 @@ async function openInCursorDesktop() {
 
 function bindCursorEvents() {
   document.getElementById('cursor-open-desktop-btn')?.addEventListener('click', openInCursorDesktop);
+  document.getElementById('cursor-status-git')?.addEventListener('click', () => {
+    if (typeof switchPage === 'function') switchPage('repos');
+  });
   document.getElementById('cursor-save-btn')?.addEventListener('click', () => saveCursorFile(activeFilePath));
   document.getElementById('cursor-refresh-tree-btn')?.addEventListener('click', () => refreshCursorFileTree());
   document.getElementById('cursor-folder-add')?.addEventListener('click', openCursorFolderAddModal);

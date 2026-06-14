@@ -56,7 +56,7 @@ function initMobileLayout() {
   document.body.classList.toggle('layout-compact', isMobileLayout());
   updateSidebarBackdrop();
 }
-const DEFAULT_NAV_ORDER = ['notes', 'files', 'repos', 'code', 'chatgpt', 'apps', 'terminal'];
+const DEFAULT_NAV_ORDER = ['notes', 'files', 'code', 'repos', 'chatgpt', 'apps', 'terminal'];
 const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
 
 function getSessionToken() {
@@ -223,6 +223,12 @@ function getNavOrder() {
     const deduped = mapped.filter((p) => REORDERABLE_NAV_PAGES.includes(p));
     for (const page of DEFAULT_NAV_ORDER) {
       if (!deduped.includes(page)) deduped.push(page);
+    }
+    const ci = deduped.indexOf('code');
+    const ri = deduped.indexOf('repos');
+    if (ci !== -1 && ri !== -1 && ri < ci) {
+      deduped.splice(ri, 1);
+      deduped.splice(deduped.indexOf('code') + 1, 0, 'repos');
     }
     return deduped;
   };
@@ -398,6 +404,8 @@ async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   const token = getSessionToken();
   if (token) headers.set('X-DevTool-Session', token);
+  const lanToken = typeof getLanToken === 'function' ? getLanToken() : '';
+  if (lanToken) headers.set('X-DevTool-Lan-Token', lanToken);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -410,6 +418,10 @@ async function api(path, options = {}) {
       message = message.map((d) => d.msg || d.message || JSON.stringify(d)).join('；');
     } else if (message && typeof message === 'object') {
       message = message.message || message.msg || JSON.stringify(message);
+    }
+    if (res.status === 403 && err.code === 'lan_pin_required' && typeof showLanGate === 'function') {
+      showLanGate();
+      throw new Error('需要局域网 PIN');
     }
     if (res.status === 401 && !path.startsWith('/users/login') && !path.startsWith('/users/import')) {
       if (token) setSessionToken(null);
@@ -532,6 +544,26 @@ function initGlobalPathPickers() {
 }
 
 initGlobalPathPickers();
+
+async function exportChatAsMarkdown(title, messages) {
+  if (!messages?.length) {
+    alert('当前没有可导出的对话');
+    return;
+  }
+  const data = await api('/chat/export-markdown', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: title || '对话', messages }),
+  });
+  const safe = (title || 'chat').replace(/[^\w\u4e00-\u9fff-]+/g, '_').slice(0, 60);
+  const blob = new Blob([data.markdown || ''], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safe}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 // --- Init ---
 

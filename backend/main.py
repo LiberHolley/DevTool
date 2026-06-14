@@ -33,6 +33,9 @@ import vault_manager
 import user_manager
 import ui_state
 import request_scope
+import lan_access
+import backup_manager
+import search_service
 from terminal_cwd import apply_cd_prefix
 from shell_exec import run_shell_command, describe_shell
 from terminal_pty import (
@@ -56,6 +59,8 @@ DATA_DIR.mkdir(exist_ok=True)
 
 
 def _is_public_api(path: str, method: str) -> bool:
+    if lan_access.is_lan_public_api(path, method):
+        return True
     if path == "/api/health":
         return True
     if path == "/api/app-config" and method == "GET":
@@ -114,6 +119,18 @@ def _session_token_from_request(request: Request) -> Optional[str]:
 @app.middleware("http")
 async def auth_and_user_scope(request: Request, call_next):
     path = request.url.path
+    client_host = request.client.host if request.client else ""
+    lan_token = request.headers.get("X-DevTool-Lan-Token")
+
+    if path.startswith("/api/"):
+        lan_ok, lan_reason = lan_access.check_client(
+            client_host, lan_token, path, request.method,
+        )
+        if not lan_ok:
+            code = "lan_pin_required" if lan_reason == "need_lan_pin" else "lan_denied"
+            detail = "需要局域网 PIN" if lan_reason == "need_lan_pin" else (lan_reason or "局域网访问被拒绝")
+            return JSONResponse(status_code=403, content={"detail": detail, "code": code})
+
     token = _session_token_from_request(request)
 
     if path.startswith("/api/"):
@@ -354,6 +371,27 @@ class UserExport(BaseModel):
     user_id: Optional[str] = None
 
 
+class LanUnlock(BaseModel):
+    pin: str = ""
+
+
+class LanConfigUpdate(BaseModel):
+    allowed_ips: Optional[list[str]] = None
+    new_pin: Optional[str] = None
+
+
+class BackupConfigUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    destination: Optional[str] = None
+    interval_hours: Optional[int] = None
+    keep_count: Optional[int] = None
+
+
+class ChatExportBody(BaseModel):
+    title: str = "对话"
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
 # --- Notes storage ---
 
 def _notes_path() -> Path:
@@ -385,10 +423,62 @@ def health(request: Request):
         "status": "ok",
         "version": app_config.get_version(),
         "app_name": app_config.get_app_name(),
-        "features": ["git_repos", "vault", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge"],
+        "features": ["git_repos", "vault", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search"],
         "active_user": active,
         "requires_login": not user_id,
+        "lan": lan_access.get_status(),
     }
+
+
+@app.get("/api/lan/status")
+def lan_status():
+    return lan_access.get_status()
+
+
+@app.post("/api/lan/unlock")
+def lan_unlock(body: LanUnlock):
+    return lan_access.verify_pin(body.pin)
+
+
+@app.put("/api/lan/config")
+def lan_config_update(body: LanConfigUpdate):
+    return lan_access.update_config(body.allowed_ips, body.new_pin)
+
+
+@app.get("/api/backup/config")
+def backup_get_config():
+    return backup_manager.get_config(DATA_DIR)
+
+
+@app.put("/api/backup/config")
+def backup_put_config(body: BackupConfigUpdate):
+    return backup_manager.save_config(DATA_DIR, body.model_dump(exclude_unset=True))
+
+
+@app.post("/api/backup/run")
+def backup_run_now():
+    return backup_manager.run_backup(DATA_DIR)
+
+
+@app.get("/api/search")
+def api_global_search(q: str = "", limit: int = 30):
+    return {"results": search_service.global_search(q, limit=min(limit, 50))}
+
+
+@app.get("/api/knowledge/search")
+def knowledge_search_api(q: str = "", limit: int = 30):
+    return {"results": search_service.global_search(q, limit=min(limit, 50))}
+
+
+@app.post("/api/chat/export-markdown")
+def chat_export_markdown(body: ChatExportBody):
+    lines = [f"# {body.title.strip() or '对话'}\n"]
+    for msg in body.messages:
+        role = (msg.get("role") or "user").strip()
+        content = (msg.get("content") or msg.get("text") or "").strip()
+        label = "用户" if role == "user" else "助手" if role == "assistant" else role
+        lines.append(f"\n## {label}\n\n{content}\n")
+    return {"markdown": "\n".join(lines)}
 
 
 @app.get("/api/app-config")
@@ -544,7 +634,17 @@ def terminal_status():
 async def terminal_websocket(
     websocket: WebSocket,
     session: Optional[str] = Query(None),
+    lan: Optional[str] = Query(None),
 ):
+    client_host = websocket.client.host if websocket.client else ""
+    lan_token = lan or websocket.headers.get("X-DevTool-Lan-Token")
+    lan_ok, lan_reason = lan_access.check_client(
+        client_host, lan_token, "/api/terminal/ws", "GET",
+    )
+    if not lan_ok:
+        await websocket.close(code=4403, reason=lan_reason or "LAN denied")
+        return
+
     token = session or websocket.headers.get("X-DevTool-Session") or websocket.headers.get(
         _USER_SESSION_HEADER
     )
@@ -1353,6 +1453,21 @@ def vault_reorder_entries(body: VaultReorderEntries, token: str = Header(alias="
     return vault_manager.reorder_entries(token, body.entry_ids)
 
 
+@app.post("/api/vault/totp-code")
+def vault_totp_code(body: dict[str, Any], token: str = Header(alias="X-Vault-Token")):
+    import pyotp
+
+    vault_manager._touch_session(token)
+    secret = (body.get("secret") or "").strip().replace(" ", "")
+    if not secret:
+        raise HTTPException(400, "缺少 TOTP 密钥")
+    try:
+        code = pyotp.TOTP(secret).now()
+    except Exception:
+        raise HTTPException(400, "无效的 TOTP 密钥")
+    return {"code": code, "period": 30}
+
+
 @app.post("/api/vault/change-master")
 def vault_change_master(body: VaultChangeMaster, token: str = Header(alias="X-Vault-Token")):
     return vault_manager.change_master_password(token, body.old_password, body.new_password)
@@ -1377,6 +1492,9 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     bind_host = "0.0.0.0" if args.lan else "127.0.0.1"
+
+    new_lan_pin = lan_access.set_lan_mode(args.lan, DATA_DIR)
+    backup_manager.start_scheduler(DATA_DIR)
 
     stopped: list[int] = []
     for p in dict.fromkeys([PORT, *LEGACY_PORTS]):
@@ -1404,5 +1522,7 @@ if __name__ == "__main__":
         if lan_ip:
             print(f"局域网: http://{lan_ip}:{PORT}")
         print("已启用局域网访问（监听 0.0.0.0）")
+        if new_lan_pin:
+            print(f"局域网 PIN（请妥善保存）: {new_lan_pin}")
 
     uvicorn.run(app, host=bind_host, port=PORT, log_level="info")

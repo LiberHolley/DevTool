@@ -315,7 +315,7 @@ function renderNoteTabs() {
   container.innerHTML = notes.map(n => `
     <div class="note-tab ${n.id === activeNoteId ? 'active' : ''}" data-id="${n.id}">
       <span class="note-tab-name">${escapeHtml(getNoteTabTitle(n))}</span>
-      <button type="button" class="note-tab-close" data-id="${n.id}" aria-label="关闭">×</button>
+      <button type="button" class="note-tab-close btn-icon btn-icon-sm btn-del" data-id="${n.id}" aria-label="关闭" title="关闭">×</button>
     </div>
   `).join('');
 

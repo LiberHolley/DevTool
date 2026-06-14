@@ -59,6 +59,9 @@ function bindChatGptPageEvents() {
     saveChatGptHistory();
     renderChatGptMessages();
   });
+  document.getElementById('chatgpt-export')?.addEventListener('click', () => {
+    exportChatAsMarkdown('ChatGPT 对话', chatgptMessages);
+  });
   document.getElementById('chatgpt-send')?.addEventListener('click', sendChatGptMessage);
 
   const input = document.getElementById('chatgpt-input');

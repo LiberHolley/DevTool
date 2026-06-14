@@ -12,3 +12,4 @@ pypdf>=4.0.0
 striprtf>=0.0.26
 odfpy>=1.4.1
 ebooklib>=0.18
+pyotp>=2.9.0

@@ -267,7 +267,7 @@ function renderRepoTabs() {
     <div class="git-repo-tab ${r.id === activeRepoId ? 'active' : ''} ${r.missing ? 'missing' : ''} ${!r.is_git && !r.missing ? 'not-git' : ''}" data-id="${r.id}">
       <span class="git-repo-tab-dot" style="background:${r.missing || !r.is_git ? 'var(--warning)' : color}"></span>
       <span class="git-repo-tab-name">${escapeHtml(r.name)}${badge}</span>
-      <button type="button" class="git-repo-tab-close" data-id="${r.id}" aria-label="关闭">×</button>
+      <button type="button" class="git-repo-tab-close btn-icon btn-icon-sm btn-del" data-id="${r.id}" aria-label="移除" title="移除">×</button>
     </div>
   `;
   }).join('');
@@ -769,7 +769,7 @@ function renderFileTabs() {
             ${f.staged
               ? `<button type="button" class="btn-icon" data-action="unstage" title="Unstage">−</button>`
               : `<button type="button" class="btn-icon" data-action="stage" title="Stage">+</button>`}
-            <button type="button" class="btn-icon danger" data-action="discard" title="Discard">↩</button>
+            <button type="button" class="btn-icon btn-del" data-action="discard" title="Discard" aria-label="Discard">↩</button>
           </span>` : ''}
       </button>
     `;

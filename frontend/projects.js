@@ -264,8 +264,8 @@ function renderProjectList() {
           </div>
         </div>
         <div class="project-list-actions">
-          <button class="btn-icon" data-action="edit" title="配置">✎</button>
-          <button class="btn-icon danger" data-action="delete" title="删除">×</button>
+          <button type="button" class="btn-icon" data-action="edit" title="配置" aria-label="配置">✎</button>
+          <button type="button" class="btn-icon btn-del" data-action="delete" title="删除" aria-label="删除">×</button>
         </div>
       </div>
     `;

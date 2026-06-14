@@ -252,6 +252,97 @@ function refreshGlobalSettingsPanel() {
   if (motionEl) {
     motionEl.checked = readUiBool(REDUCE_MOTION_KEY, 'reduce_motion', false);
   }
+  loadBackupSettings();
+  loadLanSettings();
+}
+
+async function loadBackupSettings() {
+  const statusEl = document.getElementById('settings-backup-status');
+  try {
+    const cfg = await api('/backup/config');
+    const enabledEl = document.getElementById('settings-backup-enabled');
+    const destEl = document.getElementById('settings-backup-dest');
+    const intervalEl = document.getElementById('settings-backup-interval');
+    const keepEl = document.getElementById('settings-backup-keep');
+    if (enabledEl) enabledEl.checked = Boolean(cfg.enabled);
+    if (destEl) destEl.value = cfg.destination || '';
+    if (intervalEl) intervalEl.value = cfg.interval_hours || 24;
+    if (keepEl) keepEl.value = cfg.keep_count || 7;
+    if (statusEl) {
+      const last = cfg.last_run_at ? formatDashboardDate(cfg.last_run_at) : '从未';
+      const st = cfg.last_status || '—';
+      statusEl.textContent = `上次备份：${last} · 状态：${st}`;
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = `加载失败: ${e.message}`;
+  }
+}
+
+async function saveBackupSettings() {
+  const statusEl = document.getElementById('settings-backup-status');
+  const body = {
+    enabled: document.getElementById('settings-backup-enabled')?.checked || false,
+    destination: document.getElementById('settings-backup-dest')?.value?.trim() || '',
+    interval_hours: Number(document.getElementById('settings-backup-interval')?.value) || 24,
+    keep_count: Number(document.getElementById('settings-backup-keep')?.value) || 7,
+  };
+  try {
+    const cfg = await api('/backup/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (statusEl) {
+      const last = cfg.last_run_at ? formatDashboardDate(cfg.last_run_at) : '从未';
+      statusEl.textContent = `已保存 · 上次备份：${last}`;
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = `保存失败: ${e.message}`;
+  }
+}
+
+async function runBackupNow() {
+  const statusEl = document.getElementById('settings-backup-status');
+  if (statusEl) statusEl.textContent = '正在备份…';
+  try {
+    const result = await api('/backup/run', { method: 'POST' });
+    if (statusEl) statusEl.textContent = `备份完成：${result.path || result.target || '成功'}`;
+    loadBackupSettings();
+  } catch (e) {
+    if (statusEl) statusEl.textContent = `备份失败: ${e.message}`;
+  }
+}
+
+async function loadLanSettings() {
+  try {
+    const data = await api('/lan/status');
+    const listEl = document.getElementById('settings-lan-whitelist');
+    if (listEl && Array.isArray(data.allowed_ips)) {
+      listEl.value = data.allowed_ips.join('\n');
+    }
+  } catch {
+    /* 非局域网模式可能不可用 */
+  }
+}
+
+async function saveLanSettings() {
+  const pin = document.getElementById('settings-lan-pin')?.value || '';
+  const raw = document.getElementById('settings-lan-whitelist')?.value || '';
+  const allowed_ips = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const body = { allowed_ips };
+  if (pin.trim()) body.new_pin = pin.trim();
+  try {
+    await api('/lan/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const pinEl = document.getElementById('settings-lan-pin');
+    if (pinEl) pinEl.value = '';
+    alert('局域网设置已保存');
+  } catch (e) {
+    alert(`保存失败: ${e.message}`);
+  }
 }
 
 function renderAboutValue(item) {
@@ -398,6 +489,9 @@ function bindSettingsEvents() {
   });
 
   document.getElementById('settings-clear-cache-btn')?.addEventListener('click', clearUiCache);
+  document.getElementById('settings-backup-save-btn')?.addEventListener('click', saveBackupSettings);
+  document.getElementById('settings-backup-run-btn')?.addEventListener('click', runBackupNow);
+  document.getElementById('settings-lan-save-btn')?.addEventListener('click', saveLanSettings);
 
   document.addEventListener('keydown', (e) => {
     const modal = document.getElementById('settings-modal');

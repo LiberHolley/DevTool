@@ -6,8 +6,8 @@ const HOTKEY_CATEGORIES = [
   { id: 'global', labelKey: 'hotkeys.cat.global' },
   { id: 'notes', labelKey: 'hotkeys.cat.notes' },
   { id: 'files', labelKey: 'hotkeys.cat.files' },
-  { id: 'repos', labelKey: 'hotkeys.cat.repos' },
   { id: 'code', labelKey: 'hotkeys.cat.code' },
+  { id: 'repos', labelKey: 'hotkeys.cat.repos' },
   { id: 'chatgpt', labelKey: 'hotkeys.cat.chatgpt' },
   { id: 'apps', labelKey: 'hotkeys.cat.apps' },
   { id: 'terminal', labelKey: 'hotkeys.cat.terminal' },
@@ -19,12 +19,13 @@ const HOTKEY_CATEGORIES = [
 const HOTKEY_DEFS = [
   { id: 'global.openSettings', category: 'global', labelKey: 'hotkeys.global.openSettings', default: 'ctrl+,' },
   { id: 'global.openShortcuts', category: 'global', labelKey: 'hotkeys.global.openShortcuts', default: 'ctrl+shift+/' },
+  { id: 'global.commandPalette', category: 'global', labelKey: 'hotkeys.global.commandPalette', default: 'ctrl+k' },
   { id: 'global.toggleSidebar', category: 'global', labelKey: 'hotkeys.global.toggleSidebar', default: 'ctrl+b' },
   { id: 'global.goDashboard', category: 'global', labelKey: 'hotkeys.global.goDashboard', default: 'ctrl+shift+d' },
   { id: 'global.pageNotes', category: 'global', labelKey: 'hotkeys.global.pageNotes', default: 'alt+1' },
   { id: 'global.pageFiles', category: 'global', labelKey: 'hotkeys.global.pageFiles', default: 'alt+2' },
-  { id: 'global.pageRepos', category: 'global', labelKey: 'hotkeys.global.pageRepos', default: 'alt+3' },
-  { id: 'global.pageCode', category: 'global', labelKey: 'hotkeys.global.pageCode', default: 'alt+4' },
+  { id: 'global.pageCode', category: 'global', labelKey: 'hotkeys.global.pageCode', default: 'alt+3' },
+  { id: 'global.pageRepos', category: 'global', labelKey: 'hotkeys.global.pageRepos', default: 'alt+4' },
   { id: 'global.pageChatgpt', category: 'global', labelKey: 'hotkeys.global.pageChatgpt', default: 'alt+5' },
   { id: 'global.pageApps', category: 'global', labelKey: 'hotkeys.global.pageApps', default: 'alt+6' },
   { id: 'global.pageTerminal', category: 'global', labelKey: 'hotkeys.global.pageTerminal', default: 'alt+7' },
@@ -265,6 +266,9 @@ function runHotkeyAction(id) {
       break;
     case 'global.openShortcuts':
       if (typeof openSettingsModal === 'function') openSettingsModal('shortcuts');
+      break;
+    case 'global.commandPalette':
+      if (typeof openCommandPalette === 'function') openCommandPalette();
       break;
     case 'global.toggleSidebar':
       toggleSidebarHotkey();

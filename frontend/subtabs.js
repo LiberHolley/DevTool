@@ -210,7 +210,7 @@ class SubTabManager {
     this.listEl.innerHTML = this.tabs.map(tab => `
       <div class="subtab-item ${tab.id === this.activeId ? 'active' : ''}" data-id="${tab.id}">
         <span class="subtab-title">${escapeHtml(tab.title || '未命名')}</span>
-        <button type="button" class="subtab-close" data-id="${tab.id}" aria-label="关闭">×</button>
+        <button type="button" class="subtab-close btn-icon btn-icon-sm" data-id="${tab.id}" aria-label="关闭" title="关闭">×</button>
       </div>
     `).join('');
 

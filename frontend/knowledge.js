@@ -84,6 +84,18 @@ function bindKnowledgePageEvents() {
   document.getElementById('knowledge-refresh-tree')?.addEventListener('click', () => refreshKnowledgeFileTree());
   document.getElementById('knowledge-save-btn')?.addEventListener('click', () => flushKnowledgeSave());
 
+  const searchInput = document.getElementById('knowledge-search-input');
+  searchInput?.addEventListener('input', () => {
+    clearTimeout(bindKnowledgePageEvents._searchTimer);
+    bindKnowledgePageEvents._searchTimer = setTimeout(() => runKnowledgeSearch(searchInput.value.trim()), 200);
+  });
+  searchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      searchInput.value = '';
+      clearKnowledgeSearchResults();
+    }
+  });
+
   document.getElementById('knowledge-preview-toggle')?.addEventListener('click', () => {
     setKnowledgePreviewOpen(!knowledgePreviewOpen);
   });
@@ -91,6 +103,57 @@ function bindKnowledgePageEvents() {
   document.querySelectorAll('.knowledge-modal-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchKnowledgeModalTab(btn.dataset.kbTab));
   });
+}
+
+function clearKnowledgeSearchResults() {
+  const tree = document.getElementById('knowledge-file-tree');
+  const results = document.getElementById('knowledge-search-results');
+  if (results) {
+    results.classList.add('hidden');
+    results.innerHTML = '';
+  }
+  if (tree) tree.classList.remove('hidden');
+}
+
+async function runKnowledgeSearch(q) {
+  const tree = document.getElementById('knowledge-file-tree');
+  const results = document.getElementById('knowledge-search-results');
+  if (!results) return;
+  if (!q) {
+    clearKnowledgeSearchResults();
+    return;
+  }
+  try {
+    const data = await api(`/knowledge/search?q=${encodeURIComponent(q)}&limit=30`);
+    const items = (data.results || []).filter((r) => r.type === 'knowledge_file' || r.type === 'knowledge_base');
+    if (tree) tree.classList.add('hidden');
+    results.classList.remove('hidden');
+    if (!items.length) {
+      results.innerHTML = '<div class="knowledge-search-empty">无匹配文档</div>';
+      return;
+    }
+    results.innerHTML = items.map((item) => `
+      <button type="button" class="knowledge-search-item" data-base="${escapeAttr(item.base_id || '')}" data-path="${escapeAttr(item.path || '')}" data-type="${escapeAttr(item.type)}">
+        <span class="knowledge-search-item-title">${escapeHtml(item.title || '')}</span>
+        <span class="knowledge-search-item-meta">${escapeHtml(item.subtitle || '')}</span>
+      </button>
+    `).join('');
+    results.querySelectorAll('.knowledge-search-item').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const baseId = btn.dataset.base;
+        const path = btn.dataset.path;
+        const type = btn.dataset.type;
+        if (baseId) await selectKnowledgeBase(baseId);
+        if (type === 'knowledge_file' && path) await openKnowledgeFile(path);
+        const input = document.getElementById('knowledge-search-input');
+        if (input) input.value = '';
+        clearKnowledgeSearchResults();
+      });
+    });
+  } catch (e) {
+    results.classList.remove('hidden');
+    results.innerHTML = `<div class="knowledge-search-empty">${escapeHtml(e.message)}</div>`;
+  }
 }
 
 function switchKnowledgeModalTab(tab) {
@@ -613,7 +676,7 @@ function renderKnowledgeEditorTabs() {
           <span class="cursor-tab-name">${escapeHtml(name)}</span>
           ${dirty ? '<span class="cursor-tab-dirty">●</span>' : ''}
         </button>
-        <button type="button" class="cursor-editor-tab-close" aria-label="关闭">×</button>
+        <button type="button" class="cursor-editor-tab-close btn-icon btn-icon-sm" aria-label="关闭" title="关闭">×</button>
       </div>`;
   }).join('');
 

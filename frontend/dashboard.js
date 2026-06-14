@@ -206,7 +206,12 @@ async function loadDashboardUser() {
             ? `<span class="dashboard-project-dot" style="background:${escapeAttr(project.color || '#58a6ff')}"></span>${escapeHtml(project.name || '—')}`
             : '—',
         },
+        {
+          label: 'Git 变更',
+          value: '<span id="dashboard-git-status">—</span>',
+        },
       ]);
+      loadDashboardGitStatus(project);
     }
     setDashboardGreeting(user.name);
   } catch (e) {
@@ -217,6 +222,27 @@ async function loadDashboardUser() {
       errorEl.classList.remove('hidden');
     }
     setDashboardGreeting(null);
+  }
+}
+
+async function loadDashboardGitStatus(project) {
+  const el = document.getElementById('dashboard-git-status');
+  if (!el) return;
+  if (!project?.id) {
+    el.textContent = '—';
+    return;
+  }
+  try {
+    const st = await api(`/projects/${project.id}/git/status`);
+    if (st.clean) {
+      el.innerHTML = '<span class="dashboard-tag dashboard-tag-ok">干净</span>';
+      return;
+    }
+    const n = (st.staged?.length || 0) + (st.unstaged?.length || 0) + (st.untracked?.length || 0);
+    const branch = st.branch ? ` · ${st.branch}` : '';
+    el.innerHTML = `<span class="dashboard-tag dashboard-tag-warn">${n} 项未提交</span><span class="dashboard-git-branch">${escapeHtml(branch)}</span>`;
+  } catch {
+    el.textContent = '无仓库或非 Git 项目';
   }
 }
 
