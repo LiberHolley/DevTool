@@ -387,7 +387,7 @@
             <aside class="cursor-chat-panel" id="cursor-chat-panel" aria-label="AI 对话">
               <div class="cursor-chat-resizer" id="cursor-chat-resizer" title="拖动调整宽度" aria-hidden="true"></div>
               <header class="cursor-chat-header">
-                <span class="cursor-chat-title">Chat</span>
+                <span class="cursor-chat-title" id="cursor-chat-title">Chat</span>
                 <div class="cursor-chat-header-actions">
                   <button type="button" id="cursor-chat-disconnect" class="cursor-chat-icon-btn hidden" title="断开 Cursor 连接" aria-label="断开连接">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -430,6 +430,10 @@
                     <span id="cursor-chat-changes-label" class="cursor-chat-changes-label" data-i18n="cursorChat.changesNone">无更改的文件</span>
                   </button>
                   <ul id="cursor-chat-changes-list" class="cursor-chat-changes-list hidden" aria-label="Changed files"></ul>
+                </div>
+                <div id="cursor-chat-queue" class="cursor-chat-queue hidden" aria-live="polite">
+                  <div class="cursor-chat-queue-header" data-i18n="cursorChat.queueTitle">待发送消息</div>
+                  <ol id="cursor-chat-queue-list" class="cursor-chat-queue-list"></ol>
                 </div>
                 <div class="cursor-chat-compose-toolbar">
                   <div class="cursor-chat-picker" id="cursor-chat-mode-picker">

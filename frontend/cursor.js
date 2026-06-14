@@ -16,6 +16,8 @@ let cursorProjectId = null;
 const CURSOR_CHAT_OPEN_KEY = 'devtools_cursor_chat_open';
 const CURSOR_CHAT_WIDTH_KEY = 'devtools_cursor_chat_width';
 const CURSOR_CHAT_HISTORY_PREFIX = 'devtools_cursor_chat_history:';
+const CURSOR_TAB_CHAT_PREFIX = 'devtools_cursor_tab_chat:';
+const CURSOR_CHAT_WORKSPACE_TAB = '__workspace__';
 const CURSOR_CHAT_WIDTH_DEFAULT = 380;
 const CURSOR_CHAT_WIDTH_MIN = 280;
 const CURSOR_CHAT_WIDTH_MAX_RATIO = 0.45;
@@ -24,6 +26,9 @@ let cursorChatMessages = [];
 let cursorChatTyping = false;
 let cursorAccountConnected = false;
 let cursorChatNeedsNewSession = false;
+let tabChatStore = new Map();
+let cursorChatActiveTabPath = null;
+let cursorChatRunningTabPath = null;
 
 const CURSOR_CHAT_MODE_KEY = 'devtools_cursor_chat_mode';
 const CURSOR_CHAT_MODEL_KEY = 'devtools_cursor_chat_model';
@@ -248,7 +253,10 @@ async function loadCursorFolders() {
     cursorFolders = [];
     activeCursorFolderId = null;
     cursorProjectId = null;
+    tabChatStore = new Map();
+    cursorChatActiveTabPath = null;
     cursorChatMessages = [];
+    cursorChatRunningTabPath = null;
     workspaceRoot = '';
     renderCursorFolderTabs();
     updateCursorShellState();
@@ -256,7 +264,6 @@ async function loadCursorFolders() {
   }
 
   cursorProjectId = active.id;
-  loadCursorChatHistory();
 
   try {
     cursorFolders = await api(`/projects/${active.id}/cursor/folders`);
@@ -296,7 +303,9 @@ async function applyActiveCursorFolder() {
   workspaceRoot = folder.path;
   setCursorEmptyMessage('');
   loadExpandedDirs();
+  loadTabChatStoreForFolder();
   clearAllOpenFiles();
+  activateTabChatContext(null);
 
   try {
     await loadMonaco();
@@ -523,36 +532,176 @@ function layoutCursorEditor() {
   if (typeof fitAllTerminals === 'function') fitAllTerminals();
 }
 
+function normalizeChatTabPath(path) {
+  return path || CURSOR_CHAT_WORKSPACE_TAB;
+}
+
+function defaultTabChatState() {
+  return { messages: [], needsNewSession: false, queue: [], typing: false };
+}
+
+function tabChatStoreDiskKey() {
+  const pid = cursorProjectId || getActiveProjectId() || 'global';
+  const fid = activeCursorFolderId || 'none';
+  return `${CURSOR_TAB_CHAT_PREFIX}${pid}:${fid}`;
+}
+
+function getTabChatState(path) {
+  const key = normalizeChatTabPath(path);
+  if (!tabChatStore.has(key)) {
+    tabChatStore.set(key, defaultTabChatState());
+  }
+  return tabChatStore.get(key);
+}
+
+function persistCurrentTabChatToStore() {
+  if (cursorChatActiveTabPath === null) return;
+  const state = tabChatStore.get(cursorChatActiveTabPath);
+  if (!state) return;
+  state.messages = cursorChatMessages;
+  state.needsNewSession = cursorChatNeedsNewSession;
+}
+
+function loadTabChatStoreForFolder() {
+  tabChatStore = new Map();
+  try {
+    let blob = null;
+    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      const pid = cursorProjectId || getActiveProjectId() || '';
+      blob = uiGetProject(pid, `cursor.tab_chats.${activeCursorFolderId || 'none'}`);
+    }
+    if (!blob) {
+      const raw = localStorage.getItem(tabChatStoreDiskKey());
+      if (raw) blob = JSON.parse(raw);
+    }
+    if (blob && typeof blob === 'object') {
+      Object.entries(blob).forEach(([path, data]) => {
+        tabChatStore.set(path, {
+          messages: Array.isArray(data?.messages) ? data.messages : [],
+          needsNewSession: Boolean(data?.needsNewSession),
+          queue: [],
+          typing: false,
+        });
+      });
+      return;
+    }
+    const legacyRaw = localStorage.getItem(cursorChatHistoryKey());
+    if (legacyRaw) {
+      const legacyMessages = JSON.parse(legacyRaw);
+      if (Array.isArray(legacyMessages) && legacyMessages.length) {
+        tabChatStore.set(CURSOR_CHAT_WORKSPACE_TAB, {
+          messages: legacyMessages,
+          needsNewSession: false,
+          queue: [],
+          typing: false,
+        });
+      }
+    }
+  } catch {
+    tabChatStore = new Map();
+  }
+}
+
+function saveTabChatStoreForFolder() {
+  persistCurrentTabChatToStore();
+  const blob = {};
+  tabChatStore.forEach((state, path) => {
+    blob[path] = {
+      messages: state.messages.slice(-80),
+      needsNewSession: state.needsNewSession,
+    };
+  });
+  const pid = cursorProjectId || getActiveProjectId() || '';
+  if (typeof uiSetProject === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded() && pid) {
+    uiSetProject(pid, `cursor.tab_chats.${activeCursorFolderId || 'none'}`, blob);
+  }
+  localStorage.setItem(tabChatStoreDiskKey(), JSON.stringify(blob));
+}
+
+function activateTabChatContext(path) {
+  persistCurrentTabChatToStore();
+  const key = normalizeChatTabPath(path);
+  cursorChatActiveTabPath = key;
+  const state = getTabChatState(key);
+  cursorChatMessages = state.messages;
+  cursorChatNeedsNewSession = state.needsNewSession;
+  cursorChatTyping = state.typing || cursorChatRunningTabPath === key;
+  renderCursorChatMessages();
+  renderCursorChatQueue();
+  updateCursorChatTabTitle();
+  updateCursorChatConnectUI();
+  if (!cursorChatRunningTabPath && state.queue.length) {
+    drainCursorChatQueue(key);
+  }
+}
+
+function updateCursorChatTabTitle() {
+  const el = document.getElementById('cursor-chat-title');
+  if (!el) return;
+  const label = activeFilePath
+    ? tabLabel(activeFilePath)
+    : (typeof t === 'function' ? t('cursorChat.workspace') : '工作区');
+  el.textContent = `Chat · ${label}`;
+}
+
+function renderCursorChatQueue() {
+  const wrap = document.getElementById('cursor-chat-queue');
+  const list = document.getElementById('cursor-chat-queue-list');
+  if (!wrap || !list) return;
+  const state = getTabChatState(activeFilePath);
+  const queue = state.queue;
+  if (!queue.length) {
+    wrap.classList.add('hidden');
+    list.innerHTML = '';
+    return;
+  }
+  wrap.classList.remove('hidden');
+  list.innerHTML = queue.map((text, index) => `
+    <li class="cursor-chat-queue-item">
+      <span class="cursor-chat-queue-index">${index + 1}</span>
+      <span class="cursor-chat-queue-text">${escapeHtml(text)}</span>
+      <button type="button" class="cursor-chat-queue-remove btn-icon btn-icon-sm" data-index="${index}" title="移除" aria-label="移除">×</button>
+    </li>
+  `).join('');
+  list.querySelectorAll('.cursor-chat-queue-remove').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = parseInt(btn.dataset.index, 10);
+      if (Number.isFinite(idx) && idx >= 0 && idx < state.queue.length) {
+        state.queue.splice(idx, 1);
+        renderCursorChatQueue();
+      }
+    });
+  });
+}
+
+function isCursorChatBusy() {
+  return Boolean(cursorChatRunningTabPath);
+}
+
+async function drainCursorChatQueue(tabPath) {
+  const key = normalizeChatTabPath(tabPath);
+  if (cursorChatRunningTabPath) return;
+  const state = getTabChatState(tabPath);
+  while (state.queue.length > 0 && !cursorChatRunningTabPath) {
+    const next = state.queue.shift();
+    renderCursorChatQueue();
+    await executeCursorChatTurn(next, tabPath);
+  }
+}
+
 function cursorChatHistoryKey() {
   const pid = cursorProjectId || getActiveProjectId() || 'global';
   return `${CURSOR_CHAT_HISTORY_PREFIX}${pid}`;
 }
 
 function loadCursorChatHistory() {
-  try {
-    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
-      const pid = cursorProjectId || getActiveProjectId() || '';
-      const arr = uiGetProject(pid, 'cursor.chat_history');
-      if (Array.isArray(arr)) {
-        cursorChatMessages = arr;
-        return;
-      }
-    }
-    const raw = localStorage.getItem(cursorChatHistoryKey());
-    cursorChatMessages = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(cursorChatMessages)) cursorChatMessages = [];
-  } catch {
-    cursorChatMessages = [];
-  }
+  loadTabChatStoreForFolder();
+  activateTabChatContext(activeFilePath);
 }
 
 function saveCursorChatHistory() {
-  const trimmed = cursorChatMessages.slice(-80);
-  const pid = cursorProjectId || getActiveProjectId() || '';
-  if (typeof uiSetProject === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded() && pid) {
-    uiSetProject(pid, 'cursor.chat_history', trimmed);
-  }
-  localStorage.setItem(cursorChatHistoryKey(), JSON.stringify(trimmed));
+  saveTabChatStoreForFolder();
 }
 
 function getCursorChatWidthStored() {
@@ -639,6 +788,8 @@ function setCursorChatOpen(open, persist = true) {
     setCursorChatWidth(getCursorChatWidth(), false);
     refreshCursorAccount().then(() => {
       renderCursorChatMessages();
+      renderCursorChatQueue();
+      updateCursorChatTabTitle();
       updateCursorChatChanges();
       syncCursorChatPickerLabels();
     });
@@ -741,7 +892,11 @@ function setCursorChatMode(mode, { persist = true, newSession = true } = {}) {
   cursorChatMode = next;
   localStorage.setItem(CURSOR_CHAT_MODE_KEY, cursorChatMode);
   syncCursorChatPickerLabels();
-  if (newSession) cursorChatNeedsNewSession = true;
+  if (newSession) {
+    cursorChatNeedsNewSession = true;
+    const state = getTabChatState(activeFilePath);
+    state.needsNewSession = true;
+  }
   if (persist) persistCursorChatPreferences({ mode: cursorChatMode });
 }
 
@@ -915,8 +1070,8 @@ function updateCursorChatConnectUI() {
   if (messages) messages.classList.toggle('hidden', !cursorAccountConnected);
   if (footer) footer.classList.toggle('hidden', !cursorAccountConnected);
   if (disconnectBtn) disconnectBtn.classList.toggle('hidden', !cursorAccountConnected);
-  if (input) input.disabled = !cursorAccountConnected || cursorChatTyping;
-  if (sendBtn) sendBtn.disabled = !cursorAccountConnected || cursorChatTyping;
+  if (input) input.disabled = !cursorAccountConnected;
+  if (sendBtn) sendBtn.disabled = !cursorAccountConnected;
 }
 
 function applyCursorAccountDisconnected() {
@@ -1040,16 +1195,20 @@ function bindCursorChatSuggestions(container) {
   });
 }
 
-function updateStreamingAssistantBubble(text) {
+function updateStreamingAssistantBubble(text, tabPath) {
+  if (normalizeChatTabPath(activeFilePath) !== normalizeChatTabPath(tabPath)) return;
   const container = document.getElementById('cursor-chat-messages');
-  const last = cursorChatMessages[cursorChatMessages.length - 1];
+  const state = getTabChatState(tabPath);
+  const last = state.messages[state.messages.length - 1];
   if (!container || !last || last.role !== 'assistant') return;
   const bubble = container.querySelector(`[data-msg-id="${last.id}"] .cursor-chat-bubble`);
   if (bubble) bubble.textContent = text;
   container.scrollTop = container.scrollHeight;
 }
 
-async function streamCursorChat(message, newSession) {
+async function streamCursorChat(message, newSession, tabPath) {
+  const state = getTabChatState(tabPath);
+  const filePath = tabPath === CURSOR_CHAT_WORKSPACE_TAB ? null : tabPath;
   const token = getSessionToken();
   const headers = {
     'Content-Type': 'application/json',
@@ -1061,7 +1220,7 @@ async function streamCursorChat(message, newSession) {
     body: JSON.stringify({
       message,
       cwd: workspaceRoot || null,
-      file_path: activeFilePath || null,
+      file_path: filePath,
       project_id: getActiveProjectId() || null,
       new_session: newSession,
       mode: cursorChatMode,
@@ -1096,9 +1255,9 @@ async function streamCursorChat(message, newSession) {
         const payload = JSON.parse(jsonText);
         if (payload.type === 'delta' && payload.text) {
           assistantText += payload.text;
-          const last = cursorChatMessages[cursorChatMessages.length - 1];
+          const last = state.messages[state.messages.length - 1];
           if (last?.role === 'assistant') last.content = assistantText;
-          updateStreamingAssistantBubble(assistantText);
+          updateStreamingAssistantBubble(assistantText, tabPath);
         } else if (payload.type === 'error') {
           throw new Error(payload.message || 'Cursor 对话失败');
         } else if (payload.type === 'done' && payload.status === 'error') {
@@ -1114,19 +1273,17 @@ async function streamCursorChat(message, newSession) {
   return assistantText;
 }
 
-async function sendCursorChatMessage() {
-  if (!cursorAccountConnected) {
-    alert('请先连接 Cursor API Key');
-    return;
+async function executeCursorChatTurn(text, tabPath) {
+  const key = normalizeChatTabPath(tabPath);
+  const state = getTabChatState(tabPath);
+  cursorChatRunningTabPath = key;
+  state.typing = true;
+
+  const isActiveTab = normalizeChatTabPath(activeFilePath) === key;
+  if (isActiveTab) {
+    cursorChatTyping = true;
+    updateCursorChatConnectUI();
   }
-
-  const input = document.getElementById('cursor-chat-input');
-  const sendBtn = document.getElementById('cursor-chat-send');
-  const text = input?.value.trim();
-  if (!text || cursorChatTyping) return;
-
-  input.value = '';
-  autoResizeCursorChatInput();
 
   const userMsg = {
     id: `m_${Date.now()}_u`,
@@ -1141,40 +1298,87 @@ async function sendCursorChatMessage() {
     time: Date.now(),
   };
 
-  cursorChatMessages.push(userMsg);
-  cursorChatMessages.push(assistantMsg);
-  saveCursorChatHistory();
+  state.messages.push(userMsg, assistantMsg);
+  saveTabChatStoreForFolder();
 
-  cursorChatTyping = true;
-  updateCursorChatConnectUI();
-  renderCursorChatMessages();
+  if (isActiveTab) {
+    renderCursorChatMessages();
+  }
 
-  const useNewSession = cursorChatNeedsNewSession;
-  cursorChatNeedsNewSession = false;
+  const useNewSession = state.needsNewSession;
+  state.needsNewSession = false;
 
   try {
-    const finalText = await streamCursorChat(text, useNewSession);
+    const finalText = await streamCursorChat(text, useNewSession, tabPath);
     assistantMsg.content = finalText || '（无文本回复）';
   } catch (e) {
     assistantMsg.content = `错误: ${e.message}`;
   }
 
-  cursorChatTyping = false;
-  saveCursorChatHistory();
-  updateCursorChatConnectUI();
-  renderCursorChatMessages();
+  state.typing = false;
+  cursorChatRunningTabPath = null;
+  saveTabChatStoreForFolder();
+
+  if (isActiveTab) {
+    cursorChatTyping = false;
+    updateCursorChatConnectUI();
+    renderCursorChatMessages();
+  }
+
+  await drainCursorChatQueue(tabPath);
+
+  if (!cursorChatRunningTabPath) {
+    const activeKey = normalizeChatTabPath(activeFilePath);
+    if (activeKey !== key) {
+      const activeState = getTabChatState(activeFilePath);
+      if (activeState.queue.length) {
+        await drainCursorChatQueue(activeFilePath);
+      }
+    }
+  }
+}
+
+async function sendCursorChatMessage() {
+  if (!cursorAccountConnected) {
+    alert('请先连接 Cursor API Key');
+    return;
+  }
+
+  const input = document.getElementById('cursor-chat-input');
+  const text = input?.value.trim();
+  if (!text) return;
+
+  input.value = '';
+  autoResizeCursorChatInput();
+
+  const tabPath = activeFilePath;
+  const state = getTabChatState(tabPath);
+
+  if (isCursorChatBusy()) {
+    state.queue.push(text);
+    renderCursorChatQueue();
+    return;
+  }
+
+  await executeCursorChatTurn(text, tabPath);
 }
 
 function clearCursorChatHistory() {
-  cursorChatMessages = [];
+  const state = getTabChatState(activeFilePath);
+  state.messages = [];
+  state.queue = [];
+  state.needsNewSession = true;
+  cursorChatMessages = state.messages;
   cursorChatNeedsNewSession = true;
-  saveCursorChatHistory();
+  saveTabChatStoreForFolder();
   renderCursorChatMessages();
+  renderCursorChatQueue();
   api('/cursor/session/clear', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       cwd: workspaceRoot || null,
+      file_path: activeFilePath || null,
       project_id: getActiveProjectId() || null,
     }),
   }).catch(() => {});
@@ -1203,7 +1407,8 @@ function bindCursorChatEvents() {
   newBtn?.addEventListener('click', () => clearCursorChatHistory());
   exportBtn?.addEventListener('click', () => {
     const project = typeof getActiveProject === 'function' ? getActiveProject() : null;
-    const title = `Cursor ${project?.name || '对话'}`;
+    const fileLabel = activeFilePath ? tabLabel(activeFilePath) : '工作区';
+    const title = `Cursor ${project?.name || ''} · ${fileLabel}`.trim();
     exportChatAsMarkdown(title, cursorChatMessages);
   });
   refBtn?.addEventListener('click', () => insertCursorChatFileRef());
@@ -1466,6 +1671,7 @@ async function openCursorFile(path) {
   renderCursorTabs();
   updateCursorStatusBar();
   highlightTreeFile(path);
+  activateTabChatContext(path);
 }
 
 function renderCursorTabs() {
@@ -1530,6 +1736,7 @@ function closeCursorFile(path) {
   }
   renderCursorTabs();
   updateCursorStatusBar();
+  activateTabChatContext(activeFilePath);
 }
 
 async function saveCursorFile(path) {
