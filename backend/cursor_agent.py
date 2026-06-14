@@ -232,8 +232,13 @@ def _stored_model_display(cfg: dict[str, Any]) -> str:
     return str(raw)
 
 
-def _session_key(project_id: Optional[str], cwd: str) -> str:
-    return _session_store_key(cwd)
+def _session_key(project_id: Optional[str], cwd: str, file_path: Optional[str] = None) -> str:
+    base = _session_store_key(cwd)
+    if file_path:
+        fp_norm = str(Path(file_path).resolve())
+        fp_hash = hashlib.sha256(fp_norm.encode("utf-8")).hexdigest()[:12]
+        return f"{base}:{fp_hash}"
+    return base
 
 
 def get_account_status() -> dict[str, Any]:
@@ -348,12 +353,16 @@ def disconnect() -> dict[str, Any]:
     return {"ok": True, "connected": False}
 
 
-def clear_session(project_id: Optional[str], cwd: Optional[str]) -> dict[str, Any]:
+def clear_session(
+    project_id: Optional[str],
+    cwd: Optional[str],
+    file_path: Optional[str] = None,
+) -> dict[str, Any]:
     if not project_id:
         return {"ok": True}
     sessions = _load_sessions(project_id)
     if cwd:
-        sessions.pop(_session_key(project_id, cwd), None)
+        sessions.pop(_session_key(project_id, cwd, file_path), None)
     else:
         sessions.clear()
     _save_sessions(project_id, sessions)
@@ -457,20 +466,21 @@ def stream_chat_sse(
     chat_mode = _normalize_mode(mode or cfg.get("mode"))
     resolved_model = _resolve_model(model or cfg.get("model"))
     sdk_mode = _sdk_mode(chat_mode)
-    session_key = _session_key(project_id, work_cwd)
+    session_key = _session_key(project_id, work_cwd, file_path)
     project_sessions = _load_sessions(project_id)
     agent_id = None if new_session else project_sessions.get(session_key, {}).get("agent_id")
 
     prompt = _build_prompt(text, str(work_path.resolve()), file_path, chat_mode)
 
     try:
-        from cursor_sdk.types import SendOptions
+        from cursor_sdk.types import AgentOptions, SendOptions
         local_opts = LocalAgentOptions(cwd=str(work_path.resolve()), setting_sources=[])
         send_opts = SendOptions(mode=sdk_mode, model=resolved_model)
 
         if agent_id and not new_session:
             try:
-                with Agent.resume(agent_id, api_key=api_key) as agent:
+                resume_opts = AgentOptions(api_key=api_key, local=local_opts)
+                with Agent.resume(agent_id, resume_opts) as agent:
                     yield from _stream_agent_run(agent, prompt, send_opts)
                 return
             except CursorAgentError:

@@ -242,6 +242,7 @@ class CursorPreferencesBody(BaseModel):
 
 class CursorSessionClearBody(BaseModel):
     cwd: Optional[str] = None
+    file_path: Optional[str] = None
     project_id: Optional[str] = None
 
 
@@ -970,7 +971,7 @@ def cursor_set_preferences(body: CursorPreferencesBody):
 
 @app.post("/api/cursor/session/clear")
 def cursor_clear_session(body: CursorSessionClearBody):
-    return cursor_agent.clear_session(body.project_id, body.cwd)
+    return cursor_agent.clear_session(body.project_id, body.cwd, body.file_path)
 
 
 @app.post("/api/cursor/chat")
