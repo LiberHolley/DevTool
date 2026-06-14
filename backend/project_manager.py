@@ -35,12 +35,11 @@ def _settings_file() -> Path:
     return get_user_data_dir() / "settings.json"
 
 
-def ensure_user_ready(root_dir: Path) -> None:
+def ensure_user_ready() -> None:
     user_dir = get_user_data_dir()
     user_dir.mkdir(parents=True, exist_ok=True)
     (user_dir / "icons").mkdir(exist_ok=True)
     _migrate_from_repos()
-    ensure_default_project(root_dir)
     data_layout.ensure_user_layout(_load_projects())
 
 
@@ -597,17 +596,3 @@ def get_default_cwd(project_id: str) -> str:
         return str(resolved)
     raise HTTPException(400, "项目工作目录无效")
 
-
-def ensure_default_project(default_path: Path) -> None:
-    if _load_projects():
-        return
-    resolved = default_path.resolve()
-    if not resolved.is_dir():
-        return
-    create_project(
-        name=resolved.name,
-        path=str(resolved),
-        description="DevTool 自身项目",
-        color=PRESET_COLORS[0],
-    )
-    set_active_project(_load_projects()[0]["id"])

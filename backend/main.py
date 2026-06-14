@@ -145,7 +145,7 @@ async def auth_and_user_scope(request: Request, call_next):
             user_dir = user_manager.get_user_data_dir_by_id(user_id)
             request_scope.bind_user(user_id, user_dir)
             if not _is_password_setup_api(path, request.method):
-                project_manager.ensure_user_ready(ROOT_DIR)
+                project_manager.ensure_user_ready()
 
     try:
         response = await call_next(request)
@@ -703,7 +703,7 @@ async def terminal_websocket(
 
     user_dir = user_manager.get_user_data_dir_by_id(user_id)
     request_scope.bind_user(user_id, user_dir)
-    project_manager.ensure_user_ready(ROOT_DIR)
+    project_manager.ensure_user_ready()
 
     pty: Optional[PtySession] = None
     pump_task: Optional[asyncio.Task] = None
