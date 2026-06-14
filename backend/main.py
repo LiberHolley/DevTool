@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -18,7 +18,10 @@ import git_manager
 import project_manager
 import app_manager
 import app_config
+import cursor_util
+import file_manager
 import icon_util
+import system_stats
 import vault_manager
 import user_manager
 import request_scope
@@ -153,6 +156,23 @@ class RepoPaths(BaseModel):
     paths: list[str] = []
 
 
+class FileTextBody(BaseModel):
+    path: str
+    content: str = ""
+
+
+class FilePathBody(BaseModel):
+    path: str
+
+
+class FilePathsBody(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+
+
+class CursorOpenBody(BaseModel):
+    path: str = ""
+
+
 class RepoCommit(BaseModel):
     message: str
 
@@ -161,6 +181,11 @@ class GitRepoCreate(BaseModel):
     path: str
     name: str = ""
     init: bool = False
+
+
+class CursorFolderCreate(BaseModel):
+    path: str
+    name: str = ""
 
 
 class AppCreate(BaseModel):
@@ -285,6 +310,12 @@ def health(request: Request):
 def get_app_config():
     """项目默认配置（app_config.json），供关于页等展示。"""
     return app_config.get_public_about()
+
+
+@app.get("/api/system/stats")
+def system_stats_api():
+    """本机硬件信息与资源占用（概览页）。"""
+    return system_stats.get_system_stats()
 
 
 # --- User accounts ---
@@ -482,6 +513,62 @@ def files_text_preview(path: str):
     return {"content": content, "truncated": truncated, "size": size}
 
 
+@app.get("/api/files/text")
+def files_text_get(path: str):
+    """读取文本文件（编辑器用）。"""
+    return files_text_preview(path)
+
+
+@app.put("/api/files/text")
+def files_text_put(body: FileTextBody):
+    target = _resolve_existing_path(body.path)
+    if not target.is_file():
+        raise HTTPException(400, "不是文件")
+    encoded = body.content.encode("utf-8")
+    if len(encoded) > TEXT_PREVIEW_MAX_BYTES:
+        raise HTTPException(400, f"文件超过 {TEXT_PREVIEW_MAX_BYTES // 1024}KB，无法保存")
+    target.write_bytes(encoded)
+    return {"ok": True, "path": str(target), "size": len(encoded)}
+
+
+@app.post("/api/cursor/open")
+def cursor_open(body: CursorOpenBody):
+    """在 Cursor 桌面应用中打开文件夹或文件。"""
+    if not body.path.strip():
+        raise HTTPException(400, "缺少路径")
+    return cursor_util.open_in_cursor(body.path.strip())
+
+
+@app.get("/api/files/thumbnail")
+def files_thumbnail(path: str, size: int = 96):
+    if size < 32 or size > 256:
+        raise HTTPException(400, "缩略图尺寸须在 32–256 之间")
+    data = icon_util.get_thumbnail_bytes(path, size)
+    if not data:
+        raise HTTPException(404, "无法生成缩略图")
+    return Response(content=data, media_type="image/png")
+
+
+@app.post("/api/files/open")
+def files_open_default(body: FilePathBody):
+    return file_manager.open_with_default_app(body.path)
+
+
+@app.post("/api/files/clipboard-copy")
+def files_clipboard_copy(body: FilePathsBody):
+    return file_manager.copy_files_to_clipboard(body.paths)
+
+
+@app.post("/api/files/recycle-delete")
+def files_recycle_delete(body: FilePathBody):
+    return file_manager.delete_to_recycle_bin(body.path)
+
+
+@app.get("/api/files/properties")
+def files_properties(path: str, root: Optional[str] = None):
+    return file_manager.get_file_properties(path, root)
+
+
 @app.get("/api/notes")
 def get_notes(project_id: Optional[str] = None):
     notes = _load_notes()
@@ -625,6 +712,21 @@ def project_git_repos_add(project_id: str, body: GitRepoCreate):
 @app.delete("/api/projects/{project_id}/git/repos/{repo_id}")
 def project_git_repos_remove(project_id: str, repo_id: str):
     return project_manager.remove_git_repo(project_id, repo_id)
+
+
+@app.get("/api/projects/{project_id}/cursor/folders")
+def project_cursor_folders_list(project_id: str):
+    return project_manager.list_cursor_folders(project_id)
+
+
+@app.post("/api/projects/{project_id}/cursor/folders")
+def project_cursor_folders_add(project_id: str, body: CursorFolderCreate):
+    return project_manager.add_cursor_folder(project_id, body.path, body.name)
+
+
+@app.delete("/api/projects/{project_id}/cursor/folders/{folder_id}")
+def project_cursor_folders_remove(project_id: str, folder_id: str):
+    return project_manager.remove_cursor_folder(project_id, folder_id)
 
 
 @app.get("/api/projects/{project_id}/git/status")

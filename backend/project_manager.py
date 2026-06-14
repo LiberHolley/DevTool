@@ -13,6 +13,7 @@ from request_scope import get_user_data_dir
 DEFAULT_CONFIG = {
     "git_path": "",
     "git_repos": [],
+    "cursor_folders": [],
     "default_cwd": "",
     "startup_command": "",
     "env_notes": "",
@@ -459,6 +460,131 @@ def get_git_path(project_id: str, repo_id: Optional[str] = None) -> Path:
     if not git_raw:
         raise HTTPException(400, "请先添加 Git 仓库")
     return Path(_validate_git_dir(git_raw))
+
+
+def _validate_folder(path: str) -> str:
+    resolved = Path(path).resolve()
+    if not resolved.is_dir():
+        raise HTTPException(400, f"路径不存在: {resolved}")
+    return str(resolved)
+
+
+def _stable_cursor_folder_id(path: str) -> str:
+    raw = (path or "").strip()
+    if not raw:
+        return str(uuid.uuid4())
+    try:
+        normalized = str(Path(raw).resolve())
+    except OSError:
+        normalized = raw
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"devtool-cursor:{normalized}"))
+
+
+def _enrich_cursor_folder(folder: dict) -> dict:
+    out = dict(folder)
+    path = out.get("path") or ""
+    out["missing"] = False
+    if not path:
+        out["missing"] = True
+        return out
+    resolved = Path(path).resolve()
+    if not resolved.is_dir():
+        out["missing"] = True
+    return out
+
+
+def _cursor_folders_from_config(cfg: dict, project: dict) -> list[dict]:
+    folders = cfg.get("cursor_folders")
+    if not isinstance(folders, list):
+        folders = []
+    if folders:
+        return folders
+
+    cwd_raw = (cfg.get("default_cwd") or project.get("path") or "").strip()
+    if not cwd_raw:
+        return []
+
+    try:
+        p = _validate_folder(cwd_raw)
+        return [{
+            "id": _stable_cursor_folder_id(p),
+            "path": p,
+            "name": _repo_name_from_path(p),
+        }]
+    except HTTPException:
+        return [{
+            "id": _stable_cursor_folder_id(cwd_raw),
+            "path": cwd_raw,
+            "name": _repo_name_from_path(cwd_raw),
+        }]
+
+
+def list_cursor_folders(project_id: str) -> list[dict]:
+    project = _get_project(project_id)
+    cfg = project.get("config", DEFAULT_CONFIG)
+    return [_enrich_cursor_folder(f) for f in _cursor_folders_from_config(cfg, project)]
+
+
+def add_cursor_folder(project_id: str, path: str, name: str = "") -> dict:
+    resolved = Path(path).resolve()
+    if not resolved.is_dir():
+        raise HTTPException(400, f"路径不存在: {resolved}")
+    projects = _load_projects()
+    for project in projects:
+        if project["id"] == project_id:
+            cfg = dict(project.get("config", DEFAULT_CONFIG))
+            folders = _cursor_folders_from_config(cfg, project)
+            for f in folders:
+                if Path(f["path"]).resolve() == Path(resolved):
+                    raise HTTPException(400, "该文件夹已添加")
+            folder = {
+                "id": str(uuid.uuid4()),
+                "path": str(resolved),
+                "name": (name or "").strip() or _repo_name_from_path(str(resolved)),
+            }
+            folders.append(folder)
+            cfg["cursor_folders"] = folders
+            project["config"] = cfg
+            project["updated_at"] = datetime.now().isoformat()
+            _save_projects(projects)
+            return folder
+    raise HTTPException(404, "项目不存在")
+
+
+def remove_cursor_folder(project_id: str, folder_id: str) -> dict:
+    projects = _load_projects()
+    for project in projects:
+        if project["id"] != project_id:
+            continue
+
+        cfg = dict(project.get("config", DEFAULT_CONFIG))
+        folders_raw = cfg.get("cursor_folders")
+        if not isinstance(folders_raw, list):
+            folders_raw = []
+
+        removed = False
+
+        if folders_raw:
+            filtered = [f for f in folders_raw if f.get("id") != folder_id]
+            if len(filtered) < len(folders_raw):
+                cfg["cursor_folders"] = filtered
+                removed = True
+        else:
+            cwd_raw = (cfg.get("default_cwd") or project.get("path") or "").strip()
+            if cwd_raw and _stable_cursor_folder_id(cwd_raw) == folder_id:
+                if cfg.get("default_cwd"):
+                    cfg["default_cwd"] = ""
+                removed = True
+
+        if not removed:
+            return {"ok": True, "already_removed": True}
+
+        project["config"] = cfg
+        project["updated_at"] = datetime.now().isoformat()
+        _save_projects(projects)
+        return {"ok": True}
+
+    raise HTTPException(404, "项目不存在")
 
 
 def get_default_cwd(project_id: str) -> str:
