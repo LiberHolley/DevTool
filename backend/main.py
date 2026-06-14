@@ -4,27 +4,44 @@ import json
 import os
 import subprocess
 import uuid
+import asyncio
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Header, Request
+from fastapi import FastAPI, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.concurrency import iterate_in_threadpool
 
 import git_manager
 import project_manager
 import app_manager
 import app_config
 import cursor_util
+import cursor_agent
+import chatgpt_agent
+import knowledge_manager
+import user_guide
 import file_manager
+import file_preview
 import icon_util
 import system_stats
 import vault_manager
 import user_manager
+import ui_state
 import request_scope
+from terminal_cwd import apply_cd_prefix
+from shell_exec import run_shell_command, describe_shell
+from terminal_pty import (
+    PtySession,
+    backend_status,
+    decode_input_payload,
+    encode_input_text,
+    pump_pty_output,
+)
 from server_util import ensure_port_for_devtool, stop_previous_devtool_on_port
 
 APP_DIR = Path(__file__).resolve().parent
@@ -70,6 +87,8 @@ def _is_session_only_api(path: str, method: str) -> bool:
 
 user_manager.init(DATA_DIR)
 user_manager.migrate_legacy_data()
+cursor_agent.init(DATA_DIR)
+chatgpt_agent.init(DATA_DIR)
 
 app = FastAPI(title=app_config.get_app_name(), description="本地开发助手")
 
@@ -84,10 +103,18 @@ app.add_middleware(
 _USER_SESSION_HEADER = "x-devtool-session"
 
 
+def _session_token_from_request(request: Request) -> Optional[str]:
+    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    if not token and request.method == "GET":
+        # <img src> 等无法自定义 Header，允许 GET 通过 query 携带会话（仅本机使用）
+        token = request.query_params.get("session")
+    return token
+
+
 @app.middleware("http")
 async def auth_and_user_scope(request: Request, call_next):
     path = request.url.path
-    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    token = _session_token_from_request(request)
 
     if path.startswith("/api/"):
         if not _is_public_api(path, request.method):
@@ -171,6 +198,60 @@ class FilePathsBody(BaseModel):
 
 class CursorOpenBody(BaseModel):
     path: str = ""
+
+
+class CursorApiKeyBody(BaseModel):
+    api_key: str
+
+
+class CursorChatBody(BaseModel):
+    message: str
+    cwd: Optional[str] = None
+    file_path: Optional[str] = None
+    project_id: Optional[str] = None
+    new_session: bool = False
+    mode: Optional[str] = None
+    model: Optional[str] = None
+
+
+class CursorPreferencesBody(BaseModel):
+    model: Optional[str] = None
+    mode: Optional[str] = None
+
+
+class CursorSessionClearBody(BaseModel):
+    cwd: Optional[str] = None
+    project_id: Optional[str] = None
+
+
+class ChatGptApiKeyBody(BaseModel):
+    api_key: str
+
+
+class ChatGptChatBody(BaseModel):
+    message: str
+    history: list[dict[str, Any]] = Field(default_factory=list)
+    model: Optional[str] = None
+    new_session: bool = False
+
+
+class KnowledgeBaseCreate(BaseModel):
+    name: str
+    path: str = ""
+
+
+class KnowledgeBaseUpdate(BaseModel):
+    name: Optional[str] = None
+
+
+class KnowledgeImportBody(BaseModel):
+    name: str
+    path: str
+
+
+class FileCreateBody(BaseModel):
+    path: str
+    content: str = ""
 
 
 class RepoCommit(BaseModel):
@@ -293,14 +374,14 @@ def _save_notes(notes: list[dict]) -> None:
 
 @app.get("/api/health")
 def health(request: Request):
-    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    token = _session_token_from_request(request)
     user_id = user_manager.validate_session_token(token)
     active = user_manager.get_public_user_by_id(user_id) if user_id else None
     return {
         "status": "ok",
         "version": app_config.get_version(),
         "app_name": app_config.get_app_name(),
-        "features": ["git_repos", "vault", "users", "user_export", "session_auth"],
+        "features": ["git_repos", "vault", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge"],
         "active_user": active,
         "requires_login": not user_id,
     }
@@ -310,6 +391,12 @@ def health(request: Request):
 def get_app_config():
     """项目默认配置（app_config.json），供关于页等展示。"""
     return app_config.get_public_about()
+
+
+@app.get("/api/help/user-guide")
+def get_user_guide():
+    """客户向使用帮助（docs/user-guide.md）。"""
+    return user_guide.get_user_guide()
 
 
 @app.get("/api/system/stats")
@@ -322,7 +409,7 @@ def system_stats_api():
 
 @app.get("/api/users")
 def get_users(request: Request):
-    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    token = _session_token_from_request(request)
     user_id = user_manager.validate_session_token(token)
     if user_id:
         return user_manager.list_users_for_session(user_id)
@@ -346,7 +433,7 @@ def login_user(body: UserLogin):
 
 @app.post("/api/users/logout")
 def logout_user(request: Request):
-    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    token = _session_token_from_request(request)
     user_manager.logout_user(token)
     return {"ok": True}
 
@@ -360,7 +447,7 @@ def export_user_config(body: UserExport):
 
 @app.post("/api/users/import")
 def import_user_config(body: UserImport, request: Request):
-    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    token = _session_token_from_request(request)
     session_uid = user_manager.validate_session_token(token)
     return user_manager.import_user_config(
         body.config,
@@ -372,7 +459,7 @@ def import_user_config(body: UserImport, request: Request):
 
 @app.put("/api/users/active/{user_id}")
 def switch_user(user_id: str, body: UserPassword, request: Request):
-    token = request.headers.get("X-DevTool-Session") or request.headers.get(_USER_SESSION_HEADER)
+    token = _session_token_from_request(request)
     return user_manager.login_user(user_id, body.password, revoke_token=token)
 
 
@@ -409,27 +496,183 @@ def exec_command(req: CommandRequest):
     if not os.path.isdir(cwd):
         raise HTTPException(400, f"工作目录不存在: {cwd}")
 
-    try:
-        result = subprocess.run(
-            req.command,
-            shell=True,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            timeout=req.timeout,
-            encoding="utf-8",
-            errors="replace",
-        )
+    effective_cwd, run_command, cd_error = apply_cd_prefix(req.command, cwd)
+    if cd_error:
         return {
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-            "exit_code": result.returncode,
-            "cwd": cwd,
+            "stdout": "",
+            "stderr": cd_error,
+            "exit_code": 1,
+            "cwd": effective_cwd,
+        }
+
+    if not run_command:
+        return {
+            "stdout": "",
+            "stderr": "",
+            "exit_code": 0,
+            "cwd": effective_cwd,
+        }
+
+    if not os.path.isdir(effective_cwd):
+        raise HTTPException(400, f"工作目录不存在: {effective_cwd}")
+
+    try:
+        outcome = run_shell_command(run_command, effective_cwd, req.timeout)
+        return {
+            "stdout": outcome["stdout"],
+            "stderr": outcome["stderr"],
+            "exit_code": outcome["exit_code"],
+            "cwd": effective_cwd,
+            "shell": outcome.get("shell"),
         }
     except subprocess.TimeoutExpired:
         raise HTTPException(408, f"命令超时 ({req.timeout}s)")
     except Exception as e:
         raise HTTPException(500, str(e))
+
+
+@app.get("/api/terminal/status")
+def terminal_status():
+    return backend_status()
+
+
+@app.websocket("/api/terminal/ws")
+async def terminal_websocket(
+    websocket: WebSocket,
+    session: Optional[str] = Query(None),
+):
+    token = session or websocket.headers.get("X-DevTool-Session") or websocket.headers.get(
+        _USER_SESSION_HEADER
+    )
+    user_id = user_manager.validate_session_token(token)
+    if not user_id:
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
+    if user_manager.user_must_set_password(user_id):
+        await websocket.close(code=4403, reason="Password required")
+        return
+
+    user_dir = user_manager.get_user_data_dir_by_id(user_id)
+    request_scope.bind_user(user_id, user_dir)
+    project_manager.ensure_user_ready(ROOT_DIR)
+
+    pty: Optional[PtySession] = None
+    pump_task: Optional[asyncio.Task] = None
+
+    async def send_json(payload: dict[str, Any]) -> None:
+        await websocket.send_json(payload)
+
+    async def send_bytes(data: bytes) -> None:
+        if data:
+            await websocket.send_bytes(data)
+
+    try:
+        status = backend_status()
+        if not status["available"]:
+            await websocket.accept()
+            await send_json(
+                {
+                    "type": "error",
+                    "message": "交互式终端不可用。Windows 请运行: pip install pywinpty",
+                }
+            )
+            await websocket.close()
+            return
+
+        await websocket.accept()
+
+        while True:
+            message = await websocket.receive()
+
+            if message.get("type") == "websocket.disconnect":
+                break
+
+            raw_bytes = message.get("bytes")
+            if raw_bytes:
+                if pty is not None:
+                    pty.write(raw_bytes)
+                continue
+
+            raw_text = message.get("text")
+            if not raw_text:
+                continue
+
+            try:
+                msg = json.loads(raw_text)
+            except json.JSONDecodeError:
+                continue
+
+            mtype = msg.get("type")
+
+            if mtype == "init" or mtype == "restart":
+                cwd = (msg.get("cwd") or "").strip() or str(Path.home())
+                cols = int(msg.get("cols") or 80)
+                rows = int(msg.get("rows") or 24)
+
+                if pump_task and not pump_task.done():
+                    pump_task.cancel()
+                    try:
+                        await pump_task
+                    except asyncio.CancelledError:
+                        pass
+
+                if pty is not None:
+                    pty.close()
+
+                try:
+                    pty = PtySession(cwd, cols, rows)
+                except Exception as exc:
+                    await send_json({"type": "error", "message": str(exc)})
+                    continue
+
+                await send_json(
+                    {
+                        "type": "ready",
+                        "cwd": pty.cwd,
+                        "shell": status.get("shell") or describe_shell(),
+                        "cols": pty.cols,
+                        "rows": pty.rows,
+                    }
+                )
+                pump_task = asyncio.create_task(
+                    pump_pty_output(pty, send_bytes, send_json)
+                )
+                continue
+
+            if pty is None:
+                await send_json({"type": "error", "message": "终端未初始化"})
+                continue
+
+            if mtype == "input":
+                text = msg.get("text")
+                if isinstance(text, str):
+                    pty.write(encode_input_text(text))
+                else:
+                    pty.write(decode_input_payload(msg.get("data") or ""))
+                continue
+
+            if mtype == "resize":
+                pty.resize(int(msg.get("cols") or pty.cols), int(msg.get("rows") or pty.rows))
+                continue
+
+            if mtype == "close":
+                break
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger = __import__("logging").getLogger(__name__)
+        logger.exception("Terminal websocket error")
+        try:
+            await send_json({"type": "error", "message": str(exc)})
+        except Exception:
+            pass
+    finally:
+        if pump_task and not pump_task.done():
+            pump_task.cancel()
+        if pty is not None:
+            pty.close()
+        request_scope.clear_user()
 
 
 @app.get("/api/files")
@@ -513,6 +756,18 @@ def files_text_preview(path: str):
     return {"content": content, "truncated": truncated, "size": size}
 
 
+@app.get("/api/files/rich-preview")
+def files_rich_preview(path: str):
+    """Markdown / HTML / Office / PDF / 压缩包等富文本预览。"""
+    return file_preview.preview_file(path)
+
+
+@app.get("/api/files/preview-formats")
+def files_preview_formats():
+    """当前后端支持富预览的扩展名列表。"""
+    return {"extensions": file_preview.list_preview_extensions()}
+
+
 @app.get("/api/files/text")
 def files_text_get(path: str):
     """读取文本文件（编辑器用）。"""
@@ -537,6 +792,126 @@ def cursor_open(body: CursorOpenBody):
     if not body.path.strip():
         raise HTTPException(400, "缺少路径")
     return cursor_util.open_in_cursor(body.path.strip())
+
+
+@app.get("/api/cursor/account")
+def cursor_account():
+    return cursor_agent.get_account_status()
+
+
+@app.put("/api/cursor/api-key")
+def cursor_set_api_key(body: CursorApiKeyBody):
+    return cursor_agent.set_api_key(body.api_key)
+
+
+@app.delete("/api/cursor/api-key")
+def cursor_disconnect():
+    return cursor_agent.disconnect()
+
+
+@app.get("/api/cursor/models")
+def cursor_models():
+    return cursor_agent.list_models()
+
+
+@app.put("/api/cursor/preferences")
+def cursor_set_preferences(body: CursorPreferencesBody):
+    return cursor_agent.set_preferences(body.model, body.mode)
+
+
+@app.post("/api/cursor/session/clear")
+def cursor_clear_session(body: CursorSessionClearBody):
+    return cursor_agent.clear_session(body.project_id, body.cwd)
+
+
+@app.post("/api/cursor/chat")
+def cursor_chat(body: CursorChatBody):
+    stream = cursor_agent.stream_chat_sse(
+        body.message,
+        body.cwd,
+        body.file_path,
+        body.project_id,
+        body.new_session,
+        body.mode,
+        body.model,
+    )
+    return StreamingResponse(
+        iterate_in_threadpool(stream),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# --- ChatGPT (OpenAI) ---
+
+@app.get("/api/chatgpt/account")
+def chatgpt_account():
+    return chatgpt_agent.get_account_status()
+
+
+@app.put("/api/chatgpt/api-key")
+def chatgpt_set_api_key(body: ChatGptApiKeyBody):
+    return chatgpt_agent.set_api_key(body.api_key)
+
+
+@app.delete("/api/chatgpt/api-key")
+def chatgpt_disconnect():
+    return chatgpt_agent.disconnect()
+
+
+@app.get("/api/chatgpt/models")
+def chatgpt_models():
+    return chatgpt_agent.list_models()
+
+
+@app.post("/api/chatgpt/chat")
+def chatgpt_chat(body: ChatGptChatBody):
+    stream = chatgpt_agent.stream_chat_sse(
+        body.message,
+        body.history,
+        body.model,
+        body.new_session,
+    )
+    return StreamingResponse(
+        iterate_in_threadpool(stream),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# --- Knowledge bases (user-global) ---
+
+@app.get("/api/knowledge/bases")
+def knowledge_list_bases():
+    return {"bases": knowledge_manager.list_bases()}
+
+
+@app.post("/api/knowledge/bases")
+def knowledge_create_base(body: KnowledgeBaseCreate):
+    return knowledge_manager.create_base(body.name, body.path)
+
+
+@app.post("/api/knowledge/import")
+def knowledge_import_folder(body: KnowledgeImportBody):
+    return knowledge_manager.import_folder(body.name, body.path)
+
+
+@app.put("/api/knowledge/bases/{base_id}")
+def knowledge_update_base(base_id: str, body: KnowledgeBaseUpdate):
+    return knowledge_manager.update_base(base_id, body.name)
+
+
+@app.delete("/api/knowledge/bases/{base_id}")
+def knowledge_delete_base(base_id: str, delete_files: bool = False):
+    return knowledge_manager.delete_base(base_id, delete_files=delete_files)
 
 
 @app.get("/api/files/thumbnail")
@@ -567,6 +942,16 @@ def files_recycle_delete(body: FilePathBody):
 @app.get("/api/files/properties")
 def files_properties(path: str, root: Optional[str] = None):
     return file_manager.get_file_properties(path, root)
+
+
+@app.post("/api/files/mkdir")
+def files_mkdir(body: FilePathBody):
+    return file_manager.mkdir(body.path)
+
+
+@app.post("/api/files/new")
+def files_new(body: FileCreateBody):
+    return file_manager.create_file(body.path, body.content)
 
 
 @app.get("/api/notes")
@@ -639,6 +1024,16 @@ def get_active_project():
 @app.put("/api/projects/active/{project_id}")
 def set_active_project(project_id: str):
     return project_manager.set_active_project(project_id)
+
+
+@app.get("/api/ui-state")
+def get_ui_state():
+    return ui_state.get_state()
+
+
+@app.put("/api/ui-state")
+def put_ui_state(body: dict[str, Any]):
+    return ui_state.merge_state(body)
 
 
 @app.get("/api/projects/{project_id}")

@@ -20,7 +20,15 @@ DATA_ROOT: Optional[Path] = None
 USERS_ROOT: Optional[Path] = None
 REGISTRY_FILE: Optional[Path] = None
 
-LEGACY_FILES = ("projects.json", "settings.json", "notes.json", "apps.json", "vault.enc")
+LEGACY_FILES = (
+    "projects.json",
+    "settings.json",
+    "notes.json",
+    "apps.json",
+    "vault.enc",
+    "knowledge.json",
+    "ui_state.json",
+)
 EXPORT_FORMAT = "devtools-user-config"
 EXPORT_VERSION = 1
 MIN_PASSWORD_LEN = 6
@@ -251,7 +259,8 @@ def get_user_for_session(session_user_id: str) -> dict:
     user = get_public_user_by_id(session_user_id)
     if not user:
         raise HTTPException(404, "账号不存在")
-    return user
+    data_dir = get_user_data_dir_by_id(session_user_id)
+    return {**user, "data_dir": str(data_dir)}
 
 
 def _check_user_password(user: dict, password: str) -> None:
