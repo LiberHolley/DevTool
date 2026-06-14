@@ -1,5 +1,6 @@
 const API = '/api';
 const SESSION_TOKEN_KEY = 'devtools_session_token';
+const LAST_USER_ID_KEY = 'devtools_last_user_id';
 
 const VALID_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'notes', 'vault', 'chatgpt', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
@@ -153,6 +154,14 @@ function setActiveUserId(userId) {
 
 function getActiveUserId() {
   return _activeUserId;
+}
+
+function setLastLoggedInUserId(userId) {
+  if (userId) localStorage.setItem(LAST_USER_ID_KEY, userId);
+}
+
+function getLastLoggedInUserId() {
+  return localStorage.getItem(LAST_USER_ID_KEY) || '';
 }
 
 // --- Navigation ---

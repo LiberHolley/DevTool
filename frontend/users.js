@@ -341,6 +341,37 @@ function showUserGate(defaultTab = 'create') {
   switchGateTab(defaultTab);
 }
 
+function clearGateLoginPassword() {
+  const pwd = document.getElementById('user-gate-login-password');
+  if (pwd) pwd.value = '';
+}
+
+function fillGateLoginNameFromLastUser() {
+  const input = document.getElementById('user-gate-login-name');
+  if (!input || !gateUsers.length) return;
+
+  const lastId = typeof getLastLoggedInUserId === 'function' ? getLastLoggedInUserId() : '';
+  const lastUser = lastId ? gateUsers.find((u) => u.id === lastId) : null;
+  input.value = lastUser?.name || '';
+}
+
+function resolveGateLoginUserId(nameInput) {
+  const raw = (nameInput || '').trim();
+  if (!raw) {
+    return { error: typeof t === 'function' ? t('gate.loginNameRequired') : '请输入昵称' };
+  }
+
+  const byId = gateUsers.find((u) => u.id === raw);
+  if (byId) return { userId: byId.id };
+
+  const byName = gateUsers.filter((u) => u.name.toLowerCase() === raw.toLowerCase());
+  if (byName.length === 1) return { userId: byName[0].id };
+  if (byName.length > 1) {
+    return { error: typeof t === 'function' ? t('gate.loginNameAmbiguous') : '存在多个同名账号' };
+  }
+  return { error: typeof t === 'function' ? t('gate.loginNameNotFound') : '账号不存在' };
+}
+
 function updateGateForUserList(users) {
   gateUsers = users || [];
   const hasUsers = gateUsers.length > 0;
@@ -349,11 +380,9 @@ function updateGateForUserList(users) {
     loginTab.classList.toggle('hidden', !hasUsers);
   }
 
-  const select = document.getElementById('user-gate-login-select');
-  if (select && hasUsers) {
-    select.innerHTML = gateUsers.map(u =>
-      `<option value="${escapeAttr(u.id)}">${escapeHtml(u.name)}${u.has_password ? '' : '（无密码）'}</option>`
-    ).join('');
+  if (hasUsers) {
+    fillGateLoginNameFromLastUser();
+    clearGateLoginPassword();
   }
 
   const activeTab = document.querySelector('.user-gate-tab.active:not(.hidden)');
@@ -489,7 +518,10 @@ function switchGateTab(tab) {
   });
   document.getElementById('user-gate-login').classList.toggle('hidden', tab !== 'login');
   document.getElementById('user-gate-create').classList.toggle('hidden', tab !== 'create');
-  document.getElementById('user-gate-import').classList.toggle('hidden', tab !== 'import');
+  if (tab === 'login') {
+    fillGateLoginNameFromLastUser();
+    clearGateLoginPassword();
+  }
 }
 
 function showGateError(id, message) {
@@ -540,7 +572,10 @@ async function enterUserSession() {
 function applyAuthResponse(res) {
   if (res?.session_token) setSessionToken(res.session_token);
   const user = res?.user || res;
-  if (user?.id && typeof setActiveUserId === 'function') setActiveUserId(user.id);
+  if (user?.id) {
+    if (typeof setActiveUserId === 'function') setActiveUserId(user.id);
+    if (typeof setLastLoggedInUserId === 'function') setLastLoggedInUserId(user.id);
+  }
   return user;
 }
 
@@ -585,15 +620,22 @@ function bindUserGateEvents() {
 
   document.getElementById('user-gate-login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const userId = document.getElementById('user-gate-login-select').value;
+    const nameInput = document.getElementById('user-gate-login-name')?.value || '';
     const password = document.getElementById('user-gate-login-password').value;
     showGateError('user-gate-login-error', '');
+
+    const resolved = resolveGateLoginUserId(nameInput);
+    if (resolved.error) {
+      showGateError('user-gate-login-error', resolved.error);
+      return;
+    }
+
     try {
       const res = await api('/users/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          user_id: userId,
+          user_id: resolved.userId,
           password,
           revoke_token: getSessionToken(),
           revoke_other_sessions: document.getElementById('user-gate-login-revoke-others')?.checked || false,
@@ -624,50 +666,6 @@ function bindUserGateEvents() {
       await afterAuth(res);
     } catch (err) {
       showGateError('user-gate-create-error', err.message);
-    }
-  });
-
-  document.getElementById('user-gate-import-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const password = document.getElementById('user-gate-import-password').value;
-    const replace = document.getElementById('user-gate-import-replace').checked;
-    const text = document.getElementById('user-gate-import-text').value.trim();
-    showGateError('user-gate-import-error', '');
-
-    let config = null;
-    if (text) {
-      try {
-        config = JSON.parse(text);
-      } catch {
-        showGateError('user-gate-import-error', 'JSON 格式无效');
-        return;
-      }
-    } else {
-      showGateError('user-gate-import-error', '请上传文件或粘贴配置 JSON');
-      return;
-    }
-
-    try {
-      const res = await api('/users/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config, password, replace_existing: replace }),
-      });
-      applyAuthResponse(res);
-      await afterAuth(res);
-    } catch (err) {
-      showGateError('user-gate-import-error', err.message);
-    }
-  });
-
-  document.getElementById('user-gate-import-file').addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      document.getElementById('user-gate-import-text').value = text;
-    } catch (err) {
-      showGateError('user-gate-import-error', `读取文件失败: ${err.message}`);
     }
   });
 }
