@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DevTool - 本地开发助手</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+  <aside class="sidebar">
+    <div class="logo">
+      <span class="logo-icon">⚡</span>
+      <span class="logo-text">DevTool</span>
+    </div>
+    <nav class="nav">
+      <button class="nav-item active" data-page="dashboard">
+        <span class="nav-icon">◉</span> 概览
+      </button>
+      <button class="nav-item" data-page="terminal">
+        <span class="nav-icon">▸</span> 命令行
+      </button>
+      <button class="nav-item" data-page="files">
+        <span class="nav-icon">▤</span> 文件浏览
+      </button>
+      <button class="nav-item" data-page="notes">
+        <span class="nav-icon">✎</span> 笔记
+      </button>
+    </nav>
+    <div class="sidebar-footer">
+      <span id="status-dot" class="status-dot"></span>
+      <span id="status-text">连接中...</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- Dashboard -->
+    <section id="page-dashboard" class="page active">
+      <header class="page-header">
+        <h1>概览</h1>
+        <p class="subtitle">本地开发助手 — 命令执行、文件浏览、笔记管理</p>
+      </header>
+      <div class="cards">
+        <div class="card" onclick="switchPage('terminal')">
+          <div class="card-icon">▸</div>
+          <h3>命令行</h3>
+          <p>在本机执行 Shell 命令，查看输出结果</p>
+        </div>
+        <div class="card" onclick="switchPage('files')">
+          <div class="card-icon">▤</div>
+          <h3>文件浏览</h3>
+          <p>浏览本地目录，快速定位项目文件</p>
+        </div>
+        <div class="card" onclick="switchPage('notes')">
+          <div class="card-icon">✎</div>
+          <h3>笔记</h3>
+          <p>记录开发过程中的想法与备忘</p>
+        </div>
+      </div>
+      <div class="info-panel">
+        <h3>快速信息</h3>
+        <div class="info-grid">
+          <div class="info-item">
+            <label>后端状态</label>
+            <span id="health-status">—</span>
+          </div>
+          <div class="info-item">
+            <label>数据目录</label>
+            <span>./data/</span>
+          </div>
+          <div class="info-item">
+            <label>笔记数量</label>
+            <span id="note-count">—</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Terminal -->
+    <section id="page-terminal" class="page">
+      <header class="page-header">
+        <h1>命令行</h1>
+        <p class="subtitle">在本机执行 Shell 命令（PowerShell / CMD）</p>
+      </header>
+      <div class="terminal-panel">
+        <div class="terminal-controls">
+          <label>工作目录</label>
+          <input type="text" id="terminal-cwd" class="input" placeholder="留空则使用用户主目录">
+        </div>
+        <div class="terminal-input-row">
+          <span class="prompt">$</span>
+          <input type="text" id="terminal-command" class="terminal-input" placeholder="输入命令，按 Enter 执行..." autocomplete="off">
+          <button id="terminal-run" class="btn btn-primary">执行</button>
+        </div>
+        <div id="terminal-output" class="terminal-output">
+          <div class="terminal-placeholder">命令输出将显示在这里...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Files -->
+    <section id="page-files" class="page">
+      <header class="page-header">
+        <h1>文件浏览</h1>
+        <p class="subtitle">浏览本地目录结构</p>
+      </header>
+      <div class="files-panel">
+        <div class="files-toolbar">
+          <input type="text" id="files-path" class="input" placeholder="目录路径">
+          <button id="files-go" class="btn btn-primary">打开</button>
+          <button id="files-up" class="btn">上级</button>
+        </div>
+        <div id="files-breadcrumb" class="breadcrumb"></div>
+        <div id="files-list" class="files-list">
+          <div class="loading">加载中...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Notes -->
+    <section id="page-notes" class="page">
+      <header class="page-header">
+        <h1>笔记</h1>
+        <p class="subtitle">记录开发备忘与想法</p>
+      </header>
+      <div class="notes-layout">
+        <div class="notes-sidebar">
+          <button id="note-new" class="btn btn-primary btn-block">+ 新建笔记</button>
+          <div id="notes-list" class="notes-list"></div>
+        </div>
+        <div class="notes-editor">
+          <input type="text" id="note-title" class="input note-title-input" placeholder="标题">
+          <input type="text" id="note-tags" class="input" placeholder="标签（逗号分隔）">
+          <textarea id="note-content" class="note-content" placeholder="开始写笔记..."></textarea>
+          <div class="notes-actions">
+            <button id="note-save" class="btn btn-primary">保存</button>
+            <button id="note-delete" class="btn btn-danger">删除</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
