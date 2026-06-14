@@ -27,6 +27,11 @@ function bindAppsEvents() {
   document.getElementById('apps-manual-add').addEventListener('click', addManualApp);
 }
 
+function appsProjectQuery() {
+  const pid = typeof getActiveProjectId === 'function' ? getActiveProjectId() : '';
+  return pid ? `?project_id=${encodeURIComponent(pid)}` : '';
+}
+
 async function loadApps() {
   const grid = document.getElementById('apps-grid');
   const overlay = document.getElementById('apps-empty-overlay');
@@ -34,7 +39,7 @@ async function loadApps() {
   if (overlay) overlay.classList.add('hidden');
 
   try {
-    savedApps = await api('/apps');
+    savedApps = await api(`/apps${appsProjectQuery()}`);
     renderAppsGrid();
   } catch (e) {
     if (grid) {
@@ -146,7 +151,7 @@ function renderAppsGrid() {
       e.stopPropagation();
       if (!confirm('从列表中移除此软件？')) return;
       try {
-        await api(`/apps/${btn.dataset.id}`, { method: 'DELETE' });
+        await api(`/apps/${btn.dataset.id}${appsProjectQuery()}`, { method: 'DELETE' });
         await loadApps();
       } catch (err) {
         alert(`移除失败: ${err.message}`);
@@ -157,7 +162,7 @@ function renderAppsGrid() {
 
 async function launchApp(appId) {
   try {
-    await api(`/apps/${appId}/launch`, { method: 'POST' });
+    await api(`/apps/${appId}/launch${appsProjectQuery()}`, { method: 'POST' });
   } catch (e) {
     alert(`启动失败: ${e.message}`);
   }
@@ -228,7 +233,7 @@ function sourceLabel(source) {
 
 async function addAppFromInstalled(app) {
   try {
-    await api('/apps', {
+    await api(`/apps${appsProjectQuery()}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: app.name, path: app.path, source: app.source || 'installed' }),
@@ -281,7 +286,7 @@ async function addManualApp() {
   if (!manualPickPath) return;
   const name = document.getElementById('apps-manual-name').value.trim();
   try {
-    await api('/apps', {
+    await api(`/apps${appsProjectQuery()}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: name || manualPickPath, path: manualPickPath, source: 'manual' }),
@@ -311,7 +316,7 @@ if (typeof registerAppContextHandler === 'function') {
           if (action === 'launch') launchApp(ctx.id);
           if (action === 'remove') {
             if (!confirm('从列表中移除此软件？')) return;
-            api(`/apps/${ctx.id}`, { method: 'DELETE' }).then(() => loadApps()).catch((err) => alert(err.message));
+            api(`/apps/${ctx.id}${appsProjectQuery()}`, { method: 'DELETE' }).then(() => loadApps()).catch((err) => alert(err.message));
           }
         },
       };

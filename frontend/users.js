@@ -8,6 +8,304 @@ let setPasswordBound = false;
 let gateUsers = [];
 let pendingPasswordUserId = null;
 let settingsUserId = null;
+let userExportBound = false;
+let userExportProjects = [];
+
+function showUserExportError(message) {
+  const el = document.getElementById('user-export-error');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function renderUserExportProjects(projects) {
+  const listEl = document.getElementById('user-export-projects');
+  if (!listEl) return;
+  userExportProjects = Array.isArray(projects) ? projects : [];
+  if (!userExportProjects.length) {
+    listEl.innerHTML = '<p class="form-hint">暂无项目，可仅导出全局数据或密码库。</p>';
+    return;
+  }
+  listEl.innerHTML = userExportProjects.map((p) => {
+    const id = escapeAttr(p.id || '');
+    const name = escapeHtml(p.name || p.id || '未命名项目');
+    return `
+      <label class="settings-check-row">
+        <input type="checkbox" class="user-export-project-cb" value="${id}" checked>
+        <span>${name}</span>
+      </label>
+    `;
+  }).join('');
+}
+
+function setAllUserExportProjects(checked) {
+  document.querySelectorAll('.user-export-project-cb').forEach((el) => {
+    el.checked = checked;
+  });
+}
+
+function getUserExportOptions() {
+  const projectIds = Array.from(document.querySelectorAll('.user-export-project-cb:checked'))
+    .map((el) => el.value)
+    .filter(Boolean);
+  const includeGlobal = document.getElementById('user-export-include-global')?.checked ?? true;
+  const includeVault = document.getElementById('user-export-include-vault')?.checked ?? false;
+  return { project_ids: projectIds, include_global: includeGlobal, include_vault: includeVault };
+}
+
+function validateUserExportOptions(options) {
+  const hasProjects = options.project_ids.length > 0;
+  if (!hasProjects && !options.include_global && !options.include_vault) {
+    return '请至少选择一项导出内容';
+  }
+  return '';
+}
+
+async function openUserExportModal() {
+  const modal = document.getElementById('user-export-modal');
+  if (!modal) return;
+  showUserExportError('');
+  const pwdEl = document.getElementById('user-export-password');
+  if (pwdEl) pwdEl.value = '';
+  const globalEl = document.getElementById('user-export-include-global');
+  const vaultEl = document.getElementById('user-export-include-vault');
+  if (globalEl) globalEl.checked = true;
+  if (vaultEl) vaultEl.checked = false;
+
+  const listEl = document.getElementById('user-export-projects');
+  if (listEl) listEl.innerHTML = '<p class="form-hint">加载中…</p>';
+
+  modal.classList.remove('hidden');
+  try {
+    const projects = await api('/projects');
+    renderUserExportProjects(projects);
+  } catch (err) {
+    renderUserExportProjects([]);
+    showUserExportError(`加载项目失败: ${err.message}`);
+  }
+  pwdEl?.focus();
+}
+
+function closeUserExportModal() {
+  document.getElementById('user-export-modal')?.classList.add('hidden');
+  showUserExportError('');
+}
+
+async function performUserExport(copyOnly = false) {
+  showUserExportError('');
+  const password = document.getElementById('user-export-password')?.value ?? '';
+  if (!password) {
+    showUserExportError('请输入账号密码');
+    return;
+  }
+
+  const options = getUserExportOptions();
+  const validationError = validateUserExportOptions(options);
+  if (validationError) {
+    showUserExportError(validationError);
+    return;
+  }
+
+  try {
+    const config = await api('/users/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, ...options }),
+    });
+
+    const json = JSON.stringify(config, null, 2);
+    if (copyOnly) {
+      await navigator.clipboard.writeText(json);
+      closeUserExportModal();
+      alert('配置已复制到剪贴板');
+      return;
+    }
+
+    const blob = new Blob([json], { type: 'application/json' });
+    const name = (config.user?.name || 'devtools').replace(/[^\w\u4e00-\u9fff-]+/g, '_');
+    const stamp = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `devtools-user-${name}-${stamp}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    closeUserExportModal();
+  } catch (err) {
+    showUserExportError(err.message || '导出失败');
+  }
+}
+
+function bindUserExportModal() {
+  if (userExportBound) return;
+  userExportBound = true;
+
+  document.querySelectorAll('[data-close-user-export]').forEach((el) => {
+    el.addEventListener('click', closeUserExportModal);
+  });
+
+  document.getElementById('user-export-open-btn')?.addEventListener('click', openUserExportModal);
+  document.getElementById('user-export-select-all')?.addEventListener('click', () => setAllUserExportProjects(true));
+  document.getElementById('user-export-select-none')?.addEventListener('click', () => setAllUserExportProjects(false));
+  document.getElementById('user-export-download-btn')?.addEventListener('click', () => performUserExport(false));
+  document.getElementById('user-export-copy-btn')?.addEventListener('click', () => performUserExport(true));
+
+  document.getElementById('user-export-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    performUserExport(false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const exportModal = document.getElementById('user-export-modal');
+    const importModal = document.getElementById('user-import-modal');
+    if (e.key === 'Escape' && exportModal && !exportModal.classList.contains('hidden')) {
+      closeUserExportModal();
+    }
+    if (e.key === 'Escape' && importModal && !importModal.classList.contains('hidden')) {
+      closeUserImportModal();
+    }
+  });
+}
+
+let userImportBound = false;
+
+function showUserImportError(message) {
+  const el = document.getElementById('user-import-error');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function resetUserImportForm() {
+  showUserImportError('');
+  const fileEl = document.getElementById('user-import-file');
+  const textEl = document.getElementById('user-import-text');
+  const pwdEl = document.getElementById('user-import-password');
+  if (fileEl) fileEl.value = '';
+  if (textEl) textEl.value = '';
+  if (pwdEl) pwdEl.value = '';
+}
+
+function openUserImportModal() {
+  const modal = document.getElementById('user-import-modal');
+  if (!modal) return;
+  resetUserImportForm();
+  modal.classList.remove('hidden');
+  document.getElementById('user-import-file')?.focus();
+}
+
+function closeUserImportModal() {
+  document.getElementById('user-import-modal')?.classList.add('hidden');
+  resetUserImportForm();
+}
+
+function parseUserImportConfig() {
+  const text = document.getElementById('user-import-text')?.value?.trim() || '';
+  if (!text) {
+    return { error: '请上传配置文件、粘贴 JSON 或从剪贴板粘贴' };
+  }
+  try {
+    const config = JSON.parse(text);
+    if (!config || typeof config !== 'object') {
+      return { error: 'JSON 格式无效' };
+    }
+    return { config };
+  } catch {
+    return { error: 'JSON 格式无效' };
+  }
+}
+
+async function pasteUserImportFromClipboard() {
+  showUserImportError('');
+  try {
+    const text = await navigator.clipboard.readText();
+    const trimmed = text.trim();
+    if (!trimmed) {
+      showUserImportError('剪贴板为空');
+      return;
+    }
+    const textEl = document.getElementById('user-import-text');
+    if (textEl) textEl.value = trimmed;
+  } catch {
+    showUserImportError('无法读取剪贴板，请手动粘贴');
+  }
+}
+
+async function performUserImport() {
+  showUserImportError('');
+  const password = document.getElementById('user-import-password')?.value ?? '';
+  if (!password) {
+    showUserImportError('请输入配置密码');
+    return;
+  }
+
+  const parsed = parseUserImportConfig();
+  if (parsed.error) {
+    showUserImportError(parsed.error);
+    return;
+  }
+
+  if (!confirm('确定将配置合并到当前账号？\n同 ID 的项目与全局数据会被覆盖。')) {
+    return;
+  }
+
+  try {
+    await api('/users/import-current', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ config: parsed.config, password }),
+    });
+    closeUserImportModal();
+    if (typeof closeSettingsModal === 'function') closeSettingsModal();
+    alert('配置已导入，页面将刷新以加载最新数据。');
+    if (typeof enterUserSession === 'function') {
+      await enterUserSession();
+    } else {
+      location.reload();
+    }
+  } catch (err) {
+    showUserImportError(err.message || '导入失败');
+  }
+}
+
+function bindUserImportModal() {
+  if (userImportBound) return;
+  userImportBound = true;
+
+  document.querySelectorAll('[data-close-user-import]').forEach((el) => {
+    el.addEventListener('click', closeUserImportModal);
+  });
+
+  document.getElementById('user-import-open-btn')?.addEventListener('click', openUserImportModal);
+  document.getElementById('user-import-paste-btn')?.addEventListener('click', pasteUserImportFromClipboard);
+
+  document.getElementById('user-import-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    showUserImportError('');
+    try {
+      const text = await file.text();
+      const textEl = document.getElementById('user-import-text');
+      if (textEl) textEl.value = text.trim();
+    } catch (err) {
+      showUserImportError(`读取文件失败: ${err.message}`);
+    }
+  });
+
+  document.getElementById('user-import-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    performUserImport();
+  });
+}
 
 function showFieldMsg(elId, message, type = 'error') {
   const el = document.getElementById(elId);
@@ -298,6 +596,7 @@ function bindUserGateEvents() {
           user_id: userId,
           password,
           revoke_token: getSessionToken(),
+          revoke_other_sessions: document.getElementById('user-gate-login-revoke-others')?.checked || false,
         }),
       });
       applyAuthResponse(res);
@@ -389,51 +688,106 @@ async function promptUserPassword(message = '请输入账号密码') {
   return password;
 }
 
-async function exportUserConfig(copyOnly = false) {
-  const password = await promptUserPassword('请输入当前账号密码以导出配置');
-  if (password === null) return;
-
-  try {
-    const config = await api('/users/export', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
-    });
-
-    const json = JSON.stringify(config, null, 2);
-    if (copyOnly) {
-      await navigator.clipboard.writeText(json);
-      alert('配置已复制到剪贴板');
-      return;
-    }
-
-    const blob = new Blob([json], { type: 'application/json' });
-    const name = (config.user?.name || 'devtools').replace(/[^\w\u4e00-\u9fff-]+/g, '_');
-    const stamp = new Date().toISOString().slice(0, 10);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `devtools-user-${name}-${stamp}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  } catch (err) {
-    alert(`导出失败: ${err.message}`);
-  }
-}
-
 function bindUsersPageEvents() {
   if (usersPageBound) return;
   usersPageBound = true;
+
+  bindUserExportModal();
+  bindUserImportModal();
 
   document.getElementById('sidebar-user-btn')?.addEventListener('click', () => {
     if (typeof openSettingsModal === 'function') openSettingsModal('account');
   });
 
-  document.getElementById('user-export-btn').addEventListener('click', () => exportUserConfig(false));
-  document.getElementById('user-copy-config-btn').addEventListener('click', () => exportUserConfig(true));
   document.getElementById('user-logout-btn').addEventListener('click', logoutCurrentUser);
 
   document.getElementById('user-settings-name-form').addEventListener('submit', saveUserSettingsName);
   document.getElementById('user-settings-password-form').addEventListener('submit', saveUserSettingsPassword);
+  document.getElementById('user-revoke-sessions-btn')?.addEventListener('click', revokeOtherUserSessions);
+}
+
+function formatSessionTime(iso) {
+  if (!iso) return '—';
+  return typeof formatDate === 'function' ? formatDate(iso) : iso;
+}
+
+function renderUserSwitchList(data, currentUserId) {
+  const listEl = document.getElementById('user-switch-list');
+  if (!listEl) return;
+  const users = (data?.users || []).filter((u) => u.id !== currentUserId);
+  if (!users.length) {
+    listEl.innerHTML = '<p class="form-hint">暂无其他账号可切换。</p>';
+    return;
+  }
+  listEl.innerHTML = users.map((user) => `
+    <div class="user-switch-row">
+      <span class="user-switch-name">${escapeHtml(user.name || user.id)}</span>
+      <button type="button" class="btn btn-sm" data-switch-user-id="${escapeAttr(user.id)}" data-switch-user-name="${escapeAttr(user.name || '')}">切换</button>
+    </div>
+  `).join('');
+  listEl.querySelectorAll('[data-switch-user-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      switchToUser(btn.dataset.switchUserId, btn.dataset.switchUserName || '账号');
+    });
+  });
+}
+
+function renderUserSessionsList(sessions) {
+  const listEl = document.getElementById('user-sessions-list');
+  if (!listEl) return;
+  const rows = Array.isArray(sessions) ? sessions : [];
+  if (!rows.length) {
+    listEl.innerHTML = '<p class="form-hint">当前无有效登录会话。</p>';
+    return;
+  }
+  listEl.innerHTML = rows.map((sess) => `
+    <div class="user-session-row${sess.current ? ' is-current' : ''}">
+      <div class="user-session-main">
+        <strong>${sess.current ? '当前设备' : '其他设备'}</strong>
+        <span class="user-session-meta">最近活跃 ${formatSessionTime(sess.last_seen_at)}</span>
+      </div>
+      <code class="user-session-id">${escapeHtml(sess.id || '—')}</code>
+    </div>
+  `).join('');
+}
+
+async function loadUserSessionsPanel() {
+  const listEl = document.getElementById('user-sessions-list');
+  if (listEl) listEl.innerHTML = '<p class="form-hint">加载中…</p>';
+  try {
+    const data = await api('/users/me/sessions');
+    renderUserSessionsList(data.sessions);
+  } catch (err) {
+    if (listEl) listEl.innerHTML = `<p class="form-hint">加载失败: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function revokeOtherUserSessions() {
+  if (!confirm('确定注销该账号在其他设备上的登录？')) return;
+  try {
+    const result = await api('/users/me/sessions/revoke-others', { method: 'POST' });
+    await loadUserSessionsPanel();
+    alert(result.removed ? `已注销 ${result.removed} 个其他登录` : '没有其他登录需要注销');
+  } catch (err) {
+    alert(`操作失败: ${err.message}`);
+  }
+}
+
+async function switchToUser(userId, userName) {
+  const password = await promptUserPassword(`切换到「${userName}」请输入密码`);
+  if (password === null) return;
+  try {
+    const res = await api(`/users/active/${userId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    applyAuthResponse(res);
+    if (typeof closeSettingsModal === 'function') closeSettingsModal();
+    await afterAuth(res);
+  } catch (err) {
+    alert(`切换失败: ${err.message}`);
+  }
 }
 
 function openUserSettingsModal() {
@@ -473,6 +827,14 @@ async function loadUserSettingsData() {
         ? formatDate(user.created_at)
         : '—';
     }
+
+    try {
+      const usersData = await api('/users');
+      renderUserSwitchList(usersData, user.id);
+    } catch {
+      renderUserSwitchList({ users: [] }, user.id);
+    }
+    await loadUserSessionsPanel();
   } catch (err) {
     settingsUserId = null;
     if (idEl) idEl.textContent = '—';

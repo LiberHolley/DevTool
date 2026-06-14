@@ -120,6 +120,7 @@ function refreshAllForActiveProject() {
 
   if (typeof clearNoteEditor === 'function') clearNoteEditor();
   if (typeof loadNotes === 'function') loadNotes();
+  if (typeof loadApps === 'function') loadApps();
   if (typeof updateDashboard === 'function') updateDashboard();
 
   const cwd = getProjectCwd(activeProject);

@@ -36,6 +36,8 @@ import request_scope
 import lan_access
 import backup_manager
 import search_service
+import data_layout
+import write_guard
 from terminal_cwd import apply_cd_prefix
 from shell_exec import run_shell_command, describe_shell
 from terminal_pty import (
@@ -166,12 +168,14 @@ class NoteCreate(BaseModel):
     content: str = ""
     tags: list[str] = []
     project_id: Optional[str] = None
+    expected_revision: Optional[int] = None
 
 
 class NoteUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
     tags: Optional[list[str]] = None
+    expected_revision: Optional[int] = None
 
 
 class ProjectCreate(BaseModel):
@@ -349,6 +353,7 @@ class UserLogin(BaseModel):
     user_id: str
     password: str = ""
     revoke_token: Optional[str] = None
+    revoke_other_sessions: bool = False
 
 
 class UserPassword(BaseModel):
@@ -366,9 +371,17 @@ class UserImport(BaseModel):
     replace_existing: bool = False
 
 
+class UserImportCurrent(BaseModel):
+    config: dict
+    password: str
+
+
 class UserExport(BaseModel):
     password: str = ""
     user_id: Optional[str] = None
+    project_ids: Optional[list[str]] = None
+    include_vault: bool = False
+    include_global: bool = True
 
 
 class LanUnlock(BaseModel):
@@ -394,22 +407,19 @@ class ChatExportBody(BaseModel):
 
 # --- Notes storage ---
 
-def _notes_path() -> Path:
-    return request_scope.get_user_data_dir() / "notes.json"
+def _require_project_id(project_id: Optional[str]) -> str:
+    pid = (project_id or "").strip() or data_layout.get_active_project_id()
+    if not pid:
+        raise HTTPException(400, "请先选择项目")
+    return pid
 
 
-def _load_notes() -> list[dict]:
-    path = _notes_path()
-    if not path.exists():
-        return []
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+def _load_notes(project_id: str) -> list[dict]:
+    return data_layout.load_project_notes(project_id)
 
 
-def _save_notes(notes: list[dict]) -> None:
-    path = _notes_path()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(notes, f, ensure_ascii=False, indent=2)
+def _save_notes(project_id: str, notes: list[dict]) -> None:
+    data_layout.save_project_notes(project_id, notes)
 
 
 # --- API Routes ---
@@ -419,6 +429,9 @@ def health(request: Request):
     token = _session_token_from_request(request)
     user_id = user_manager.validate_session_token(token)
     active = user_manager.get_public_user_by_id(user_id) if user_id else None
+    client_host = request.client.host if request.client else ""
+    lan_on = lan_access.is_lan_mode()
+    loopback = lan_access.is_loopback(client_host)
     return {
         "status": "ok",
         "version": app_config.get_version(),
@@ -427,6 +440,11 @@ def health(request: Request):
         "active_user": active,
         "requires_login": not user_id,
         "lan": lan_access.get_status(),
+        "client": {
+            "host": client_host,
+            "is_loopback": loopback,
+            "is_remote": bool(lan_on and not loopback),
+        },
     }
 
 
@@ -522,7 +540,12 @@ def create_user(body: UserCreate):
 
 @app.post("/api/users/login")
 def login_user(body: UserLogin):
-    return user_manager.login_user(body.user_id, body.password, revoke_token=body.revoke_token)
+    return user_manager.login_user(
+        body.user_id,
+        body.password,
+        revoke_token=body.revoke_token,
+        revoke_others=body.revoke_other_sessions,
+    )
 
 
 @app.post("/api/users/logout")
@@ -536,7 +559,14 @@ def logout_user(request: Request):
 def export_user_config(body: UserExport):
     session_uid = request_scope.get_user_id()
     user_id = body.user_id or session_uid
-    return user_manager.export_user_config(user_id, body.password, session_uid)
+    return user_manager.export_user_config(
+        user_id,
+        body.password,
+        session_uid,
+        project_ids=body.project_ids,
+        include_vault=body.include_vault,
+        include_global=body.include_global,
+    )
 
 
 @app.post("/api/users/import")
@@ -551,10 +581,25 @@ def import_user_config(body: UserImport, request: Request):
     )
 
 
-@app.put("/api/users/active/{user_id}")
-def switch_user(user_id: str, body: UserPassword, request: Request):
+@app.post("/api/users/import-current")
+def import_user_config_current(body: UserImportCurrent):
+    session_uid = request_scope.get_user_id()
+    return user_manager.import_config_into_current(session_uid, body.config, body.password)
+
+
+@app.get("/api/users/me/sessions")
+def list_my_sessions(request: Request):
     token = _session_token_from_request(request)
-    return user_manager.login_user(user_id, body.password, revoke_token=token)
+    user_id = request_scope.get_user_id()
+    return {"sessions": user_manager.list_user_sessions(user_id, token)}
+
+
+@app.post("/api/users/me/sessions/revoke-others")
+def revoke_my_other_sessions(request: Request):
+    token = _session_token_from_request(request)
+    user_id = request_scope.get_user_id()
+    removed = user_manager.revoke_other_sessions(user_id, token)
+    return {"ok": True, "removed": removed}
 
 
 @app.put("/api/users/{user_id}")
@@ -1058,56 +1103,95 @@ def files_new(body: FileCreateBody):
     return file_manager.create_file(body.path, body.content)
 
 
+@app.put("/api/users/active/{user_id}")
+def switch_user(user_id: str, body: UserPassword, request: Request):
+    token = _session_token_from_request(request)
+    return user_manager.login_user(user_id, body.password, revoke_token=token)
+
+
 @app.get("/api/notes")
 def get_notes(project_id: Optional[str] = None):
-    notes = _load_notes()
-    if project_id:
-        notes = [n for n in notes if n.get("project_id") == project_id]
-    return notes
+    pid = _require_project_id(project_id)
+    notes_path = data_layout.project_notes_path(pid)
+    return {
+        "notes": _load_notes(pid),
+        "revision": write_guard.json_file_revision(notes_path),
+    }
 
 
 @app.post("/api/notes")
 def create_note(note: NoteCreate):
-    notes = _load_notes()
+    pid = _require_project_id(note.project_id)
+    notes_path = data_layout.project_notes_path(pid)
+    write_guard.assert_json_revision(notes_path, note.expected_revision)
+    notes = _load_notes(pid)
     new_note = {
         "id": str(uuid.uuid4()),
         "title": note.title,
         "content": note.content,
         "tags": note.tags,
-        "project_id": note.project_id,
         "created_at": datetime.now().isoformat(),
         "updated_at": datetime.now().isoformat(),
     }
     notes.insert(0, new_note)
-    _save_notes(notes)
-    return new_note
+    _save_notes(pid, notes)
+    return {
+        **new_note,
+        "project_id": pid,
+        "revision": write_guard.json_file_revision(notes_path),
+    }
 
 
 @app.put("/api/notes/{note_id}")
-def update_note(note_id: str, update: NoteUpdate):
-    notes = _load_notes()
-    for note in notes:
-        if note["id"] == note_id:
+def update_note(note_id: str, update: NoteUpdate, project_id: Optional[str] = None):
+    pid, note = data_layout.find_note(note_id)
+    if not note:
+        raise HTTPException(404, "笔记不存在")
+    if project_id and project_id != pid:
+        raise HTTPException(404, "笔记不存在")
+    notes_path = data_layout.project_notes_path(pid)
+    write_guard.assert_json_revision(notes_path, update.expected_revision)
+    notes = _load_notes(pid)
+    for item in notes:
+        if item["id"] == note_id:
             if update.title is not None:
-                note["title"] = update.title
+                item["title"] = update.title
             if update.content is not None:
-                note["content"] = update.content
+                item["content"] = update.content
             if update.tags is not None:
-                note["tags"] = update.tags
-            note["updated_at"] = datetime.now().isoformat()
-            _save_notes(notes)
-            return note
+                item["tags"] = update.tags
+            item["updated_at"] = datetime.now().isoformat()
+            _save_notes(pid, notes)
+            return {
+                **item,
+                "project_id": pid,
+                "revision": write_guard.json_file_revision(notes_path),
+            }
     raise HTTPException(404, "笔记不存在")
 
 
 @app.delete("/api/notes/{note_id}")
-def delete_note(note_id: str):
-    notes = _load_notes()
+def delete_note(
+    note_id: str,
+    project_id: Optional[str] = None,
+    expected_revision: Optional[int] = Query(None),
+):
+    pid, note = data_layout.find_note(note_id)
+    if not note:
+        raise HTTPException(404, "笔记不存在")
+    if project_id and project_id != pid:
+        raise HTTPException(404, "笔记不存在")
+    notes_path = data_layout.project_notes_path(pid)
+    write_guard.assert_json_revision(notes_path, expected_revision)
+    notes = _load_notes(pid)
     filtered = [n for n in notes if n["id"] != note_id]
     if len(filtered) == len(notes):
         raise HTTPException(404, "笔记不存在")
-    _save_notes(filtered)
-    return {"ok": True}
+    _save_notes(pid, filtered)
+    return {
+        "ok": True,
+        "revision": write_guard.json_file_revision(notes_path),
+    }
 
 
 # --- Projects ---
@@ -1344,14 +1428,32 @@ def legacy_repo_commit(project_id: str, body: RepoCommit):
 
 # --- Apps / Software launcher ---
 
+@app.get("/api/chatgpt/history")
+def chatgpt_get_history():
+    return {"messages": chatgpt_agent.get_history()}
+
+
+@app.put("/api/chatgpt/history")
+def chatgpt_put_history(body: dict[str, Any]):
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        raise HTTPException(400, "messages 必须是数组")
+    return chatgpt_agent.save_history(messages)
+
+
+@app.put("/api/chatgpt/model")
+def chatgpt_set_model(body: dict[str, Any]):
+    return chatgpt_agent.set_model(str(body.get("model") or ""))
+
+
 @app.get("/api/apps")
-def get_saved_apps():
-    return app_manager.list_saved_apps()
+def get_saved_apps(project_id: Optional[str] = None):
+    return app_manager.list_saved_apps(_require_project_id(project_id))
 
 
 @app.post("/api/apps")
-def create_saved_app(body: AppCreate):
-    return app_manager.add_app(body.name, body.path, body.source)
+def create_saved_app(body: AppCreate, project_id: Optional[str] = None):
+    return app_manager.add_app(_require_project_id(project_id), body.name, body.path, body.source)
 
 
 @app.post("/api/apps/launch")
@@ -1388,13 +1490,13 @@ def get_app_icon(path: str):
 
 
 @app.delete("/api/apps/{app_id}")
-def delete_saved_app(app_id: str):
-    return app_manager.remove_app(app_id)
+def delete_saved_app(app_id: str, project_id: Optional[str] = None):
+    return app_manager.remove_app(_require_project_id(project_id), app_id)
 
 
 @app.post("/api/apps/{app_id}/launch")
-def launch_saved_app(app_id: str):
-    return app_manager.launch_app(app_id)
+def launch_saved_app(app_id: str, project_id: Optional[str] = None):
+    return app_manager.launch_app(_require_project_id(project_id), app_id)
 
 
 # --- Password vault (global, encrypted) ---

@@ -56,7 +56,8 @@ function initMobileLayout() {
   document.body.classList.toggle('layout-compact', isMobileLayout());
   updateSidebarBackdrop();
 }
-const DEFAULT_NAV_ORDER = ['notes', 'files', 'code', 'repos', 'chatgpt', 'apps', 'terminal'];
+const DEFAULT_NAV_ORDER = ['notes', 'files', 'code', 'repos', 'apps', 'terminal'];
+const DEFAULT_GLOBAL_NAV_ORDER = ['knowledge', 'vault', 'chatgpt'];
 const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
 
 function getSessionToken() {
@@ -432,7 +433,13 @@ async function api(path, options = {}) {
     if (res.status === 403 && message.includes('设置登录密码') && typeof showSetPasswordGate === 'function') {
       showSetPasswordGate();
     }
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = res.status;
+    if (err.detail && typeof err.detail === 'object' && !Array.isArray(err.detail)) {
+      error.code = err.detail.code;
+      error.detail = err.detail;
+    }
+    throw error;
   }
   return res.json();
 }
@@ -448,11 +455,24 @@ async function checkHealth() {
     if (data.active_user?.name && typeof setSidebarUserName === 'function') {
       setSidebarUserName(data.active_user.name);
     }
+    if (typeof updateRemoteAccessBanner === 'function') {
+      updateRemoteAccessBanner(data);
+    }
   } catch {
     if (typeof setDashboardHealthBadge === 'function') {
       setDashboardHealthBadge(false);
     }
+    if (typeof updateRemoteAccessBanner === 'function') {
+      updateRemoteAccessBanner(null);
+    }
   }
+}
+
+function updateRemoteAccessBanner(health) {
+  const el = document.getElementById('remote-access-banner');
+  if (!el) return;
+  const show = Boolean(health?.client?.is_remote);
+  el.classList.toggle('hidden', !show);
 }
 
 // --- Utilities ---

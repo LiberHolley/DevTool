@@ -94,6 +94,30 @@ def _get_api_key(user_id: str) -> Optional[str]:
         return None
 
 
+def get_history() -> list[dict[str, Any]]:
+    user_id = get_user_id()
+    cfg = _load_config(user_id)
+    history = cfg.get("history")
+    return history if isinstance(history, list) else []
+
+
+def save_history(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    user_id = get_user_id()
+    cfg = _load_config(user_id)
+    trimmed = messages[-80:] if isinstance(messages, list) else []
+    cfg["history"] = trimmed
+    _save_config(user_id, cfg)
+    return {"ok": True, "count": len(trimmed)}
+
+
+def set_model(model: str) -> dict[str, Any]:
+    user_id = get_user_id()
+    cfg = _load_config(user_id)
+    cfg["model"] = (model or "").strip() or DEFAULT_MODEL
+    _save_config(user_id, cfg)
+    return get_account_status()
+
+
 def get_account_status() -> dict[str, Any]:
     user_id = get_user_id()
     cfg = _load_config(user_id)

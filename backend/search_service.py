@@ -6,6 +6,8 @@ from typing import Any
 
 from request_scope import get_user_data_dir
 
+import data_layout
+
 _NAV_PAGES = [
     {"id": "page:dashboard", "type": "page", "page": "dashboard", "title": "概览"},
     {"id": "page:notes", "type": "page", "page": "notes", "title": "笔记"},
@@ -65,19 +67,18 @@ def global_search(query: str, limit: int = 30) -> list[dict[str, Any]]:
                     "project_id": p.get("id"),
                 })
 
-    notes = _load_json(user_dir / "notes.json", [])
-    if isinstance(notes, list):
-        for n in notes:
-            title = n.get("title") or ""
-            content = (n.get("content") or "")[:200]
-            if _match(q, title) or _match(q, content):
-                results.append({
-                    "id": f"note:{n.get('id')}",
-                    "type": "note",
-                    "title": title or "无标题笔记",
-                    "subtitle": content[:80],
-                    "note_id": n.get("id"),
-                })
+    for n in data_layout.iter_all_project_notes():
+        title = n.get("title") or ""
+        content = (n.get("content") or "")[:200]
+        if _match(q, title) or _match(q, content):
+            results.append({
+                "id": f"note:{n.get('id')}",
+                "type": "note",
+                "title": title or "无标题笔记",
+                "subtitle": content[:80],
+                "note_id": n.get("id"),
+                "project_id": n.get("project_id"),
+            })
 
     knowledge_cfg = _load_json(user_dir / "knowledge.json", {"bases": []})
     for base in knowledge_cfg.get("bases") or []:

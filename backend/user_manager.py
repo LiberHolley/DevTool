@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
+import data_layout
 from request_scope import require_same_user
 
 DATA_ROOT: Optional[Path] = None
@@ -21,6 +22,7 @@ USERS_ROOT: Optional[Path] = None
 REGISTRY_FILE: Optional[Path] = None
 
 LEGACY_FILES = (
+    "account.json",
     "projects.json",
     "settings.json",
     "notes.json",
@@ -28,6 +30,8 @@ LEGACY_FILES = (
     "vault.enc",
     "knowledge.json",
     "ui_state.json",
+    "chatgpt.json",
+    "cursor.json",
 )
 EXPORT_FORMAT = "devtools-user-config"
 EXPORT_VERSION = 1
@@ -182,13 +186,53 @@ def _cleanup_expired_sessions() -> None:
 def create_session(user_id: str) -> tuple[str, int]:
     _cleanup_expired_sessions()
     token = secrets.token_urlsafe(48)
+    now_iso = datetime.now().isoformat()
     with _session_lock:
         _sessions[token] = {
             "user_id": user_id,
             "expires": time.time() + SESSION_TTL,
+            "created_at": now_iso,
+            "last_seen_at": now_iso,
         }
     _persist_sessions()
     return token, SESSION_TTL
+
+
+def _session_public_id(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def list_user_sessions(user_id: str, current_token: Optional[str]) -> list[dict[str, Any]]:
+    _cleanup_expired_sessions()
+    now = time.time()
+    rows: list[dict[str, Any]] = []
+    with _session_lock:
+        for token, sess in _sessions.items():
+            if sess.get("user_id") != user_id:
+                continue
+            if sess.get("expires", 0) <= now:
+                continue
+            rows.append({
+                "id": _session_public_id(token),
+                "created_at": sess.get("created_at"),
+                "last_seen_at": sess.get("last_seen_at"),
+                "expires_at": datetime.fromtimestamp(sess["expires"]).isoformat(),
+                "current": token == current_token,
+            })
+    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return rows
+
+
+def revoke_other_sessions(user_id: str, keep_token: Optional[str]) -> int:
+    removed = 0
+    with _session_lock:
+        tokens = [t for t, s in _sessions.items() if s.get("user_id") == user_id and t != keep_token]
+        for token in tokens:
+            _sessions.pop(token, None)
+            removed += 1
+    if removed:
+        _persist_sessions()
+    return removed
 
 
 def validate_session_token(token: Optional[str]) -> Optional[str]:
@@ -204,6 +248,7 @@ def validate_session_token(token: Optional[str]) -> Optional[str]:
             _persist_sessions()
             return None
         session["expires"] = time.time() + SESSION_TTL
+        session["last_seen_at"] = datetime.now().isoformat()
         user_id = session["user_id"]
     _persist_sessions()
     return user_id
@@ -315,7 +360,13 @@ def create_user(name: str, password: str) -> dict:
     return _login_response(user)
 
 
-def login_user(user_id: str, password: str, revoke_token: Optional[str] = None) -> dict:
+def login_user(
+    user_id: str,
+    password: str,
+    revoke_token: Optional[str] = None,
+    *,
+    revoke_others: bool = False,
+) -> dict:
     registry = _load_registry()
     user = _find_user(registry, user_id)
     if not user:
@@ -324,6 +375,8 @@ def login_user(user_id: str, password: str, revoke_token: Optional[str] = None) 
     _check_user_password(user, password or "")
 
     revoke_session(revoke_token)
+    if revoke_others:
+        revoke_other_sessions(user_id, keep_token=None)
     user_dir = _user_dir(user_id)
     user_dir.mkdir(parents=True, exist_ok=True)
     return _login_response(user)
@@ -414,31 +467,58 @@ def _write_json_file(path: Path, data: Any) -> None:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def _pack_user_data(user_id: str) -> dict[str, Any]:
+def _pack_user_data(
+    user_id: str,
+    *,
+    project_ids: Optional[list[str]] = None,
+    include_vault: bool = False,
+    include_global: bool = True,
+) -> dict[str, Any]:
     user_dir = _user_dir(user_id)
-    files: dict[str, Any] = {}
+    files: dict[str, Any] = (
+        data_layout.pack_user_files_for_export(
+            user_dir,
+            project_ids=project_ids,
+            include_global=include_global,
+        )
+        if user_dir.exists()
+        else {}
+    )
+
+    # Include legacy top-level json if migration not run yet
     for name in LEGACY_FILES:
-        if name.endswith(".json"):
+        if name.endswith(".json") and name not in files:
             path = user_dir / name
             if path.exists():
                 files[name] = _read_json_file(path)
 
-    vault_path = user_dir / "vault.enc"
     vault_enc: Optional[str] = None
-    if vault_path.exists():
-        vault_enc = base64.b64encode(vault_path.read_bytes()).decode("ascii")
+    if include_vault:
+        vault_path = user_dir / "vault.enc"
+        if vault_path.exists():
+            vault_enc = base64.b64encode(vault_path.read_bytes()).decode("ascii")
 
     icons: dict[str, str] = {}
-    icons_dir = user_dir / "icons"
-    if icons_dir.is_dir():
-        for icon_file in icons_dir.iterdir():
-            if icon_file.is_file():
-                icons[icon_file.name] = base64.b64encode(icon_file.read_bytes()).decode("ascii")
+    has_projects = bool(files.get("projects_data"))
+    if has_projects:
+        icons_dir = user_dir / "icons"
+        if icons_dir.is_dir():
+            for icon_file in icons_dir.iterdir():
+                if icon_file.is_file():
+                    icons[icon_file.name] = base64.b64encode(icon_file.read_bytes()).decode("ascii")
 
     return {"files": files, "vault_enc": vault_enc, "icons": icons}
 
 
-def export_user_config(user_id: str, password: str, session_user_id: str) -> dict:
+def export_user_config(
+    user_id: str,
+    password: str,
+    session_user_id: str,
+    *,
+    project_ids: Optional[list[str]] = None,
+    include_vault: bool = False,
+    include_global: bool = True,
+) -> dict:
     require_same_user(session_user_id, user_id)
 
     registry = _load_registry()
@@ -448,7 +528,17 @@ def export_user_config(user_id: str, password: str, session_user_id: str) -> dic
 
     _check_user_password(user, password or "")
 
-    packed = _pack_user_data(user_id)
+    if project_ids is not None and len(project_ids) == 0 and not include_vault and not include_global:
+        raise HTTPException(400, "请至少选择一项导出内容")
+
+    packed = _pack_user_data(
+        user_id,
+        project_ids=project_ids,
+        include_vault=include_vault,
+        include_global=include_global,
+    )
+    if not packed["files"] and not packed.get("vault_enc"):
+        raise HTTPException(400, "没有可导出的内容")
     return {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
@@ -472,9 +562,7 @@ def _restore_user_data(user_id: str, bundle: dict) -> None:
     user_dir.mkdir(parents=True, exist_ok=True)
 
     files = bundle.get("files") or {}
-    for name, content in files.items():
-        if name.endswith(".json") and content is not None:
-            _write_json_file(user_dir / name, content)
+    data_layout.restore_user_files_from_export(files, user_dir)
 
     vault_enc = bundle.get("vault_enc")
     if vault_enc:
@@ -487,6 +575,50 @@ def _restore_user_data(user_id: str, bundle: dict) -> None:
         for filename, data in icons.items():
             if data:
                 (icons_dir / filename).write_bytes(base64.b64decode(data))
+
+
+def _merge_user_data(user_id: str, bundle: dict) -> None:
+    user_dir = _user_dir(user_id)
+    user_dir.mkdir(parents=True, exist_ok=True)
+
+    files = bundle.get("files") or {}
+    if files:
+        data_layout.merge_user_files_from_export(files, user_dir)
+
+    vault_enc = bundle.get("vault_enc")
+    if vault_enc:
+        (user_dir / "vault.enc").write_bytes(base64.b64decode(vault_enc))
+
+    icons = bundle.get("icons") or {}
+    if icons:
+        icons_dir = user_dir / "icons"
+        icons_dir.mkdir(parents=True, exist_ok=True)
+        for filename, data in icons.items():
+            if data:
+                (icons_dir / filename).write_bytes(base64.b64decode(data))
+
+
+def import_config_into_current(session_user_id: str, bundle: dict, password: str) -> dict:
+    if not session_user_id:
+        raise HTTPException(401, "请先登录账号")
+
+    if bundle.get("format") != EXPORT_FORMAT:
+        raise HTTPException(400, "无效的配置文件格式")
+
+    bundle_user = bundle.get("user") or {}
+    bundle_hash = bundle_user.get("password_hash")
+    if bundle_hash:
+        if not _verify_password(password or "", bundle_hash):
+            raise HTTPException(401, "密码错误，无法导入该配置")
+    else:
+        _validate_new_password(password)
+
+    files = bundle.get("files") or {}
+    if not files and not bundle.get("vault_enc"):
+        raise HTTPException(400, "配置文件中没有可导入的数据")
+
+    _merge_user_data(session_user_id, bundle)
+    return {"ok": True, "user_id": session_user_id}
 
 
 def import_user_config(

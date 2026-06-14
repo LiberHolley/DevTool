@@ -1,0 +1,23 @@
+@echo off
+setlocal EnableExtensions
+cd /d "%~dp0."
+
+set "PY=python\python.exe"
+set "MAIN=backend\main.py"
+
+if not exist "%PY%" (
+  echo [DevTool] Embedded Python not found: %CD%\%PY%
+  pause
+  exit /b 1
+)
+
+if not exist "%MAIN%" (
+  echo [DevTool] backend\main.py not found in %CD%
+  pause
+  exit /b 1
+)
+
+start "" "http://127.0.0.1:55555"
+"%PY%" "%MAIN%" -l %*
+
+endlocal

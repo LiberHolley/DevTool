@@ -7,8 +7,8 @@
 | 区域 | 功能 |
 |------|------|
 | **概览** | 当前用户、应用信息、服务器资源、客户帮助文档 |
-| **项目区** | 笔记、文件、代码仓库、Code、ChatGPT、启动软件、终端 |
-| **全局** | 知识库（用户级文档库）、密码库（加密账号） |
+| **项目区** | 笔记、文件、代码仓库、Code、启动软件、终端 |
+| **全局** | 知识库、密码库、ChatGPT（OpenAI API Key） |
 
 详细说明见 [`docs/user-guide.md`](docs/user-guide.md)（概览页也会渲染该文件）。
 
@@ -100,46 +100,59 @@ DevTool: http://127.0.0.1:55555
 
 运行时数据默认在项目根目录下的 **`data/`**（已在 `.gitignore` 中忽略，不会进入 Git）。
 
+数据按 **账号** 与 **项目** 两级组织：
+
+| 范围 | 内容 |
+|------|------|
+| **账号级（全局）** | 知识库、密码库、ChatGPT（API Key + 对话历史）、Cursor API Key、界面主题/快捷键 |
+| **项目级** | 笔记、启动软件、代码仓库配置、Code 文件夹、终端/文件子标签、Cursor 对话历史与会话 |
+
 ```text
 data/
-├── .devtool_pepper          # 服务端 Pepper（加密 Cursor API Key 等，勿删）
+├── .devtool_pepper          # 服务端 Pepper（加密 API Key 等，勿删）
+├── backup_config.json       # 自动备份配置（可选）
+├── lan_access.json          # 局域网访问配置（可选）
 └── users/
-    ├── registry.json        # 用户注册表（id、昵称、密码哈希摘要）
+    ├── registry.json        # 用户注册表
     ├── sessions.json        # 登录会话 token
     └── {user_id}/           # 每个用户独立目录
-        ├── projects.json    # 项目列表与配置
-        ├── notes.json       # 笔记（Markdown 文本）
-        ├── apps.json        # 启动软件列表
-        ├── settings.json    # 用户级设置（遗留，部分已迁入 ui_state）
-        ├── cursor.json      # Cursor API Key（加密）与对话偏好、会话 id
-        ├── knowledge.json   # 知识库元数据（名称、路径）
-        ├── knowledge/       # 新建知识库的默认文件目录
-        ├── ui_state.json    # 界面状态（主题、侧栏、子标签、快捷键等）
-        └── vault.enc        # 密码库（AES-256-GCM 加密二进制，非 JSON）
+        ├── account.json     # 账号偏好（当前项目 id 等）
+        ├── projects.json    # 项目列表与配置（git_repos、cursor_folders、default_cwd…）
+        ├── ui_state.json      # 界面状态（global + projects/{id}/ 分桶）
+        ├── chatgpt.json       # ChatGPT API Key（加密）、模型、对话 history
+        ├── cursor.json        # Cursor API Key（加密）、默认 mode/model
+        ├── knowledge.json     # 知识库元数据
+        ├── knowledge/         # 新建知识库的默认文件目录
+        ├── vault.enc          # 密码库（AES-256-GCM 加密）
+        ├── icons/             # 应用图标缓存
+        └── projects/
+            └── {project_id}/
+                ├── notes.json           # 该项目下的笔记
+                ├── apps.json            # 该项目下的启动软件列表
+                └── cursor_sessions.json # Code 页 Agent 会话 id（按工作目录）
 ```
+
+首次登录或升级后，后端会自动将旧版扁平文件（如根目录 `notes.json`、`apps.json`、`settings.json`）**迁移**到上述结构，并将原文件重命名为 `*.bak`。
 
 ### 主要文件格式
 
-**`registry.json`**
+**`account.json`**
 
 ```json
 {
-  "users": [
-    {
-      "id": "uuid",
-      "name": "显示名称",
-      "created_at": "ISO8601",
-      "password_hash": "pbkdf2_sha256$..." 
-    }
-  ]
+  "active_project_id": "uuid",
+  "data_layout_version": 2,
+  "migrated_at": "ISO8601"
 }
 ```
 
-**`projects.json`** — 项目数组：名称、颜色、路径、`config`（如默认终端 cwd、Cursor 文件夹列表等）。
+**`projects.json`** — 项目数组：名称、颜色、路径、`config`（如 `git_repos`、`cursor_folders`、`default_cwd` 等）。
 
-**`notes.json`** — 笔记数组：`id`、`title`、`content`（Markdown）、时间戳。
+**`projects/{id}/notes.json`** — 笔记数组：`id`、`title`、`content`（Markdown）、时间戳（不再含 `project_id` 字段）。
 
-**`apps.json`** — 软件项：`id`、`name`、`path`（exe 或文件夹）。
+**`projects/{id}/apps.json`** — 软件项：`id`、`name`、`path`（exe 或文件夹）。
+
+**`chatgpt.json`** — 加密的 `api_key_enc`、`model`、`history`（对话消息数组）。
 
 **`knowledge.json`**
 
@@ -165,22 +178,26 @@ data/
     "theme": "dark",
     "font_size": "md",
     "hotkeys": { "...": "ctrl+b" },
-    "active_page": "dashboard"
+    "active_page": "dashboard",
+    "knowledge": { "active_base_id": "..." }
   },
   "projects": {
     "{project_id}": {
-      "cursor.chat_history": [],
-      "terminal_tabs": { ... }
+      "notes": { "active_note_id": "...", "preview_open": true },
+      "repos": { "active_repo_id": "..." },
+      "cursor": { "chat_history": [], "active_folder_id": "..." },
+      "terminal": { "tabs": [], "activeId": null },
+      "files": { "tabs": [], "activeId": null }
     }
   }
 }
 ```
 
-**`vault.enc`** — 加密载荷，结构为 JSON 经 AES-GCM 加密后的二进制；解锁后条目含 `id`、`name`、`fields[]`（label/value）等。主密码 **不会** 明文写入磁盘。
+**`vault.enc`** — 加密载荷；解锁后条目含 `id`、`name`、`fields[]`（label/value）等。主密码 **不会** 明文写入磁盘。
 
 ### 配置备份与迁移
 
-设置 → 账号信息 → **下载 JSON** 或 **复制到剪贴板**：导出项目、笔记、软件列表及 `vault.enc`（需配置密码）。导入时可覆盖同 ID 账号。
+设置 → 账号信息 → **下载 JSON** 或 **复制到剪贴板**：导出项目、各项目下的笔记/软件、知识库、ChatGPT/Cursor 配置及 `vault.enc`（需配置密码）。导入时可覆盖同 ID 账号。
 
 ## 项目结构
 
@@ -204,6 +221,11 @@ DevTool/
 ├── data/              # 运行时数据（自动创建）
 ├── app_config.json
 ├── requirements.txt
+├── packaging/         # Windows 安装包构建脚本（见下文）
+│   ├── build-portable.ps1
+│   ├── start-devtool.bat
+│   ├── start-devtool-lan.bat
+│   └── devtool-installer.iss
 ├── CHANGELOG.md
 └── README.md
 ```
@@ -239,6 +261,220 @@ DevTool/
 - 命令与终端具有 **与启动 Python 的用户相同的系统权限**，请仅在可信环境使用。
 - 默认绑定 `127.0.0.1`；需局域网访问时使用 `python backend/main.py -l`（绑定 `0.0.0.0`）。
 - 定期备份 `data/users/`；密码库丢失主密码将无法解密 `vault.enc`。
+
+## 多用户与局域网
+
+DevTool 支持 **单机多账号**：每个账号独立 `data/users/{id}/` 目录。局域网模式下多台设备访问 **同一台** 运行 DevTool 的服务端，数据都写在服务端磁盘上。
+
+| 能力 | 说明 |
+|------|------|
+| 多账号 | 门控页创建/登录不同账号，数据隔离 |
+| 设置内切换账号 | 账号设置 → 切换账号（需目标账号密码） |
+| 多设备同账号 | 默认允许多 session；登录时可勾选「单设备登录」，或在设置 → 登录设备 → 注销其他设备 |
+| 局域网远程提示 | 非本机访问时顶部横幅提醒：终端/文件在 **服务端** 执行 |
+| 笔记冲突检测 | 多设备同时编辑同一项目笔记时，保存若检测到文件已被修改会提示重新加载（其他模块仍为后写覆盖） |
+
+**尚未支持（架构限制）**：在访问者本机执行终端/命令、公网级安全、全模块实时协同与自动合并。客户端远程代理不在当前版本范围内。
+
+## Windows 安装包打包（A1：嵌入式 Python）
+
+面向最终用户的推荐方案：**内嵌 Python 运行时 + 便携目录 + 可选 Inno Setup 安装向导**。用户无需单独安装 Python；前端与后端仍由同一进程提供，无需 `npm build`。
+
+### 方案说明
+
+| 项目 | 说明 |
+|------|------|
+| 运行时 | [Python Embeddable Package](https://www.python.org/downloads/windows/)（zip，amd64） |
+| 应用结构 | `python/` + `backend/` + `frontend/` + 启动脚本 |
+| 输出目录 | `dist/DevTool-{version}-win64/` |
+| 安装包（可选） | Inno Setup 将 `dist` 目录打成 `DevTool-x.x.x-setup.exe` |
+| 目标系统 | Windows 10/11 x64 |
+
+打包完成后目录示例：
+
+```text
+dist/DevTool-0.0.1-win64/
+├── python/                 # 嵌入式 Python + site-packages
+├── backend/
+├── frontend/
+├── docs/
+├── app_config.json
+├── start-devtool.bat       # 本机访问（127.0.0.1）
+├── start-devtool-lan.bat   # 局域网访问（0.0.0.0）
+└── BUILD_INFO.txt
+```
+
+用户数据仍写入 **`data/`**（与开发模式相同），**首次运行自动创建**；构建脚本与安装包均**不会**包含开发机或测试产生的 `data/` 内容。
+
+### 一、打包机环境（只需在你自己的电脑上配置一次）
+
+在一台 **Windows 10/11 x64** 机器上准备：
+
+| 工具 | 用途 | 获取 |
+|------|------|------|
+| PowerShell 5.1+ | 运行构建脚本 | 系统自带 |
+| 网络 | 下载 Python embed 与 pip 包 | — |
+| Git（可选） | 拉取源码 | [git-scm.com](https://git-scm.com/) |
+| Inno Setup 6（可选） | 生成 `.exe` 安装程序 | [jrsoftware.org/isinfo.php](https://jrsoftware.org/isinfo.php) |
+
+**不需要**在打包机上预先安装 Python（脚本会自动下载 embed 包）。若已安装 Python 3.10+，仅用于日常开发调试，与打包流程无关。
+
+构建脚本默认使用 **Python 3.11.9 embed**。可在命令行指定其他 3.10+ 版本：
+
+```powershell
+-File packaging\build-portable.ps1 -PythonVersion 3.12.7
+```
+
+### 二、一键构建便携版（推荐）
+
+在项目根目录打开 **PowerShell**：
+
+```powershell
+cd D:\Work\DevTool
+
+# 若首次运行脚本被策略拦截：
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+# 构建（约 3–10 分钟，取决于网络）
+powershell -ExecutionPolicy Bypass -File packaging\build-portable.ps1
+```
+
+成功后在 `dist\DevTool-{version}-win64\` 生成完整目录。
+
+**本地验证：**
+
+1. 进入 `dist\DevTool-0.0.1-win64\`
+2. 双击 **`start-devtool.bat`**
+3. 浏览器应自动打开 `http://127.0.0.1:55555`
+4. 创建账号，检查笔记、密码库、终端等核心功能
+
+**局域网验证：** 双击 `start-devtool-lan.bat`，同网段设备访问终端显示的局域网地址；首次启用会打印 **LAN PIN**。
+
+### 三、手动构建步骤（便于排查问题）
+
+若自动脚本失败，可按下列顺序手工操作：
+
+#### 1. 下载嵌入式 Python
+
+从 [Python Windows 下载页](https://www.python.org/downloads/windows/) 获取 **Windows embeddable package (64-bit)**，例如 `python-3.11.9-embed-amd64.zip`，解压到：
+
+```text
+dist\DevTool-manual\python\
+```
+
+#### 2. 启用 pip
+
+编辑 `python\python311._pth`（版本号随 Python 变化）：
+
+```text
+python311.zip
+.
+Lib\site-packages
+import site
+```
+
+取消 `# import site` 注释，并增加一行 `Lib\site-packages`。
+
+下载 [get-pip.py](https://bootstrap.pypa.io/get-pip.py)，执行：
+
+```powershell
+cd dist\DevTool-manual
+.\python\python.exe get-pip.py
+.\python\python.exe -m pip install -r ..\..\requirements.txt
+```
+
+#### 3. 复制应用文件
+
+将以下内容复制到 `dist\DevTool-manual\`：
+
+- `backend/`（排除 `__pycache__`）
+- `frontend/`
+- `docs/`
+- `app_config.json`
+- `requirements.txt`（可选，便于用户排查）
+- `packaging\start-devtool.bat`
+- `packaging\start-devtool-lan.bat`
+
+**不要**打包 `data/`、`.venv/`、`.git/`。构建脚本会在输出目录删除 `data/` 并校验是否含 `vault.enc`、`registry.json` 等用户文件；若检测到则构建失败。
+
+#### 4. 测试启动
+
+```powershell
+cd dist\DevTool-manual
+.\start-devtool.bat
+```
+
+### 四、制作安装程序（Inno Setup）
+
+1. 安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+2. 用文本编辑器打开 `packaging/devtool-installer.iss`
+3. 修改顶部宏，使其与 `dist` 输出一致：
+
+   ```iss
+   #define MyAppVersion "0.0.1"
+   #define SourceDir "..\dist\DevTool-0.0.1-win64"
+   ```
+
+4. 在 Inno Setup 中 **Compile** 生成 `DevTool-0.0.1-setup.exe`
+5. 在干净虚拟机或另一台未装 Python 的 Windows 上安装并测试
+
+安装程序会：
+
+- 复制到 `{autopf}\DevTool`
+- 创建开始菜单快捷方式（本机 / 局域网）
+- 可选桌面图标
+- 安装完成后可立即启动
+
+> **卸载与数据**：模板中 `[UninstallDelete]` 会在卸载时删除 `{app}\data`。若希望保留用户数据，请删除或注释该段。
+
+### 五、分发给用户
+
+**最简说明（可附在安装包或帮助文档中）：**
+
+1. 运行 `DevTool-x.x.x-setup.exe` 完成安装（或解压便携 zip）
+2. 双击桌面 / 开始菜单 **DevTool**
+3. 浏览器自动打开；首次使用请 **创建账号**
+4. 数据保存在安装目录下的 `data\` 文件夹
+
+**可选高级功能：**
+
+| 功能 | 用户额外要求 |
+|------|----------------|
+| Code 页 Cursor SDK 对话 | 安装 [Node.js LTS](https://nodejs.org/) |
+| Monaco 代码编辑器 | 首次需能访问 CDN（`cdn.jsdelivr.net`） |
+| 局域网访问 | 使用「局域网」快捷方式；防火墙放行 TCP **55555** |
+
+### 六、版本升级与发布检查清单
+
+发布新版本前：
+
+- [ ] 更新 `app_config.json` 中的 `version`
+- [ ] 更新 `CHANGELOG.md`
+- [ ] 运行 `packaging\build-portable.ps1` 重新构建
+- [ ] 更新 `devtool-installer.iss` 中的 `MyAppVersion` 与 `SourceDir`
+- [ ] 在未安装 Python 的 Windows 上完整走一遍：安装 → 启动 → 建号 → 密码库 → 终端
+- [ ] 确认 `dist` 体积合理（通常约 **120–200 MB**，含依赖）
+
+升级时建议：**安装到新目录或先备份 `data/`**，再覆盖除 `data/` 外的文件；或使用安装程序覆盖安装并保留数据目录。
+
+### 七、常见问题
+
+**Q: 双击 `start-devtool.bat` 闪退？**  
+在 cmd 中手动运行查看报错。常见原因：杀毒软件拦截、`python\python.exe` 缺失、端口 55555 被非 DevTool 进程占用。
+
+**Q: `pip install` 失败？**  
+检查网络与代理；可加 `-SkipPipCache` 重试。Corporate 环境可能需要配置 `pip` 镜像源。
+
+**Q: 终端不可用？**  
+`pywinpty` 仅支持 Windows；确认构建在 win32 平台完成（embed amd64 包即可）。
+
+**Q: 能否用 PyInstaller 单文件 exe？**  
+不推荐作为首选：需额外处理 `frontend/`、`docs/` 静态目录与 `data/` 路径，调试成本高。嵌入式 Python 目录方案更易维护和升级。
+
+**Q: 构建脚本下载慢？**  
+可手动下载 embed zip 放到 `packaging\.cache\python-{version}-embed-amd64.zip` 后重新运行脚本（会跳过下载）。
+
+---
 
 ## 更新记录
 

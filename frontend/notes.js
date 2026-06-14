@@ -2,6 +2,7 @@
 
 let notes = [];
 let activeNoteId = null;
+let notesRevision = 0;
 let saveTimer = null;
 let notesPageBound = false;
 let notePreviewOpen = false;
@@ -268,7 +269,9 @@ async function loadNotesData() {
   }
 
   try {
-    notes = await api(`/notes?project_id=${encodeURIComponent(projectId)}`);
+    const data = await api(`/notes?project_id=${encodeURIComponent(projectId)}`);
+    notes = Array.isArray(data) ? data : (data.notes || []);
+    notesRevision = Array.isArray(data) ? 0 : (data.revision || 0);
     if (!notes.length) {
       activeNoteId = null;
       clearStoredActiveNoteId();
@@ -397,6 +400,19 @@ function scheduleAutoSave() {
   saveTimer = setTimeout(() => flushSave(), 400);
 }
 
+async function handleNotesConflict(err) {
+  if (err?.code !== 'stale_revision' && err?.status !== 409) return false;
+  if (!confirm('笔记已被其他设备修改。\n是否放弃当前编辑并重新加载？')) {
+    return true;
+  }
+  await loadNotesData();
+  if (activeNoteId && notes.some((n) => n.id === activeNoteId)) {
+    loadEditorForNote(activeNoteId);
+  }
+  setSaveStatus('已重新加载', 'saved');
+  return true;
+}
+
 async function flushSave() {
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -409,15 +425,22 @@ async function flushSave() {
     const updated = await api(`/notes/${activeNoteId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, content, tags: [] }),
+      body: JSON.stringify({
+        title,
+        content,
+        tags: [],
+        expected_revision: notesRevision,
+      }),
     });
     const idx = notes.findIndex(n => n.id === activeNoteId);
     if (idx >= 0) notes[idx] = updated;
+    if (updated.revision != null) notesRevision = updated.revision;
     renderNoteTabs();
     setSaveStatus('已保存', 'saved');
     updateNoteCount();
     if (typeof updateDashboard === 'function') updateDashboard();
   } catch (e) {
+    if (await handleNotesConflict(e)) return;
     setSaveStatus('保存失败', 'error');
     console.error('自动保存失败:', e);
   }
@@ -450,8 +473,10 @@ async function addNote() {
         content: '',
         tags: [],
         project_id: projectId,
+        expected_revision: notesRevision,
       }),
     });
+    if (note.revision != null) notesRevision = note.revision;
     notes.unshift(note);
     activeNoteId = note.id;
     saveActiveNoteId();
@@ -475,7 +500,12 @@ async function closeNote(id) {
   }
 
   try {
-    await api(`/notes/${id}`, { method: 'DELETE' });
+    const projectId = getActiveProjectId();
+    const qs = projectId
+      ? `?expected_revision=${encodeURIComponent(notesRevision)}&project_id=${encodeURIComponent(projectId)}`
+      : `?expected_revision=${encodeURIComponent(notesRevision)}`;
+    const result = await api(`/notes/${id}${qs}`, { method: 'DELETE' });
+    if (result.revision != null) notesRevision = result.revision;
     notes = notes.filter(n => n.id !== id);
 
     if (activeNoteId === id) {

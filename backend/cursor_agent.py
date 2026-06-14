@@ -18,6 +18,8 @@ from fastapi import HTTPException
 
 from request_scope import get_user_data_dir, get_user_id
 
+import data_layout
+
 logger = logging.getLogger(__name__)
 
 _CONFIG_NAME = "cursor.json"
@@ -160,21 +162,40 @@ def _key_hint(api_key: str) -> str:
 def _load_config(user_id: str) -> dict[str, Any]:
     path = get_user_data_dir() / _CONFIG_NAME
     if not path.is_file():
-        return {"sessions": {}}
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            return {"sessions": {}}
-        data.setdefault("sessions", {})
+            return {}
+        data.pop("sessions", None)
         return data
     except (json.JSONDecodeError, OSError):
-        return {"sessions": {}}
+        return {}
 
 
 def _save_config(user_id: str, data: dict[str, Any]) -> None:
     path = get_user_data_dir() / _CONFIG_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = dict(data)
+    payload.pop("sessions", None)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _session_store_key(cwd: str) -> str:
+    cwd_norm = str(Path(cwd).resolve())
+    return hashlib.sha256(cwd_norm.encode("utf-8")).hexdigest()[:16]
+
+
+def _load_sessions(project_id: Optional[str]) -> dict[str, Any]:
+    if not project_id:
+        return {}
+    return data_layout.load_cursor_sessions(project_id).get("sessions", {})
+
+
+def _save_sessions(project_id: Optional[str], sessions: dict[str, Any]) -> None:
+    if not project_id:
+        return
+    data_layout.save_cursor_sessions(project_id, {"sessions": sessions})
 
 
 def _get_api_key(user_id: str) -> Optional[str]:
@@ -212,9 +233,7 @@ def _stored_model_display(cfg: dict[str, Any]) -> str:
 
 
 def _session_key(project_id: Optional[str], cwd: str) -> str:
-    cwd_norm = str(Path(cwd).resolve())
-    digest = hashlib.sha256(cwd_norm.encode("utf-8")).hexdigest()[:16]
-    return f"{project_id or 'global'}:{digest}"
+    return _session_store_key(cwd)
 
 
 def get_account_status() -> dict[str, Any]:
@@ -316,7 +335,6 @@ def set_api_key(api_key: str) -> dict[str, Any]:
     cfg["key_hint"] = _key_hint(key)
     cfg.setdefault("model", "auto")
     cfg.setdefault("mode", DEFAULT_MODE)
-    cfg.setdefault("sessions", {})
     _save_config(user_id, cfg)
     return get_account_status()
 
@@ -326,21 +344,19 @@ def disconnect() -> dict[str, Any]:
     cfg = _load_config(user_id)
     cfg.pop("api_key_enc", None)
     cfg.pop("key_hint", None)
-    cfg["sessions"] = {}
     _save_config(user_id, cfg)
     return {"ok": True, "connected": False}
 
 
 def clear_session(project_id: Optional[str], cwd: Optional[str]) -> dict[str, Any]:
-    user_id = get_user_id()
-    cfg = _load_config(user_id)
-    sessions = cfg.get("sessions", {})
+    if not project_id:
+        return {"ok": True}
+    sessions = _load_sessions(project_id)
     if cwd:
         sessions.pop(_session_key(project_id, cwd), None)
     else:
         sessions.clear()
-    cfg["sessions"] = sessions
-    _save_config(user_id, cfg)
+    _save_sessions(project_id, sessions)
     return {"ok": True}
 
 
@@ -394,14 +410,15 @@ def _sse(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-def _save_agent_session(user_id: str, session_key: str, agent_id: str) -> None:
-    cfg = _load_config(user_id)
-    sessions = cfg.setdefault("sessions", {})
+def _save_agent_session(user_id: str, project_id: Optional[str], session_key: str, agent_id: str) -> None:
+    if not project_id:
+        return
+    sessions = _load_sessions(project_id)
     sessions[session_key] = {
         "agent_id": agent_id,
         "updated_at": datetime.now().isoformat(),
     }
-    _save_config(user_id, cfg)
+    _save_sessions(project_id, sessions)
 
 
 def stream_chat_sse(
@@ -441,7 +458,8 @@ def stream_chat_sse(
     resolved_model = _resolve_model(model or cfg.get("model"))
     sdk_mode = _sdk_mode(chat_mode)
     session_key = _session_key(project_id, work_cwd)
-    agent_id = None if new_session else (cfg.get("sessions", {}).get(session_key, {}).get("agent_id"))
+    project_sessions = _load_sessions(project_id)
+    agent_id = None if new_session else project_sessions.get(session_key, {}).get("agent_id")
 
     prompt = _build_prompt(text, str(work_path.resolve()), file_path, chat_mode)
 
@@ -463,7 +481,7 @@ def stream_chat_sse(
             api_key=api_key,
             local=local_opts,
         ) as agent:
-            _save_agent_session(user_id, session_key, agent.agent_id)
+            _save_agent_session(user_id, project_id, session_key, agent.agent_id)
             yield from _stream_agent_run(agent, prompt, send_opts)
     except CursorAgentError as exc:
         yield _sse({

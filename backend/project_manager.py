@@ -10,6 +10,8 @@ from fastapi import HTTPException
 
 from request_scope import get_user_data_dir
 
+import data_layout
+
 DEFAULT_CONFIG = {
     "git_path": "",
     "git_repos": [],
@@ -39,6 +41,7 @@ def ensure_user_ready(root_dir: Path) -> None:
     (user_dir / "icons").mkdir(exist_ok=True)
     _migrate_from_repos()
     ensure_default_project(root_dir)
+    data_layout.ensure_user_layout(_load_projects())
 
 
 def _load_projects() -> list[dict]:
@@ -55,16 +58,11 @@ def _save_projects(projects: list[dict]) -> None:
 
 
 def _load_settings() -> dict:
-    path = _settings_file()
-    if not path.exists():
-        return {}
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return data_layout.load_account()
 
 
 def _save_settings(settings: dict) -> None:
-    with open(_settings_file(), "w", encoding="utf-8") as f:
-        json.dump(settings, f, ensure_ascii=False, indent=2)
+    data_layout.save_account(settings)
 
 
 def _migrate_from_repos() -> None:
@@ -282,6 +280,8 @@ def delete_project(project_id: str) -> dict:
     if settings.get("active_project_id") == project_id:
         settings["active_project_id"] = filtered[0]["id"] if filtered else None
         _save_settings(settings)
+
+    data_layout.delete_project_data(project_id)
 
     return {"ok": True}
 

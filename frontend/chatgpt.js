@@ -1,4 +1,4 @@
-// --- ChatGPT 对话（OpenAI API，用户级全局） ---
+// --- ChatGPT 对话（OpenAI API，账号级全局） ---
 
 const CHATGPT_HISTORY_KEY = 'devtools_chatgpt_history';
 const CHATGPT_MODEL_KEY = 'devtools_chatgpt_model';
@@ -8,44 +8,59 @@ let chatgptMessages = [];
 let chatgptTyping = false;
 let chatgptConnected = false;
 
-function loadChatGptHistory() {
+async function loadChatGptHistory() {
   try {
-    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
-      const arr = uiGetGlobal('chatgpt.history');
-      if (Array.isArray(arr)) {
-        chatgptMessages = arr;
-        return;
-      }
-    }
-    const raw = localStorage.getItem(CHATGPT_HISTORY_KEY);
-    chatgptMessages = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(chatgptMessages)) chatgptMessages = [];
+    const res = await api('/chatgpt/history');
+    chatgptMessages = Array.isArray(res.messages) ? res.messages : [];
   } catch {
-    chatgptMessages = [];
+    try {
+      if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+        const arr = uiGetGlobal('chatgpt.history');
+        if (Array.isArray(arr)) {
+          chatgptMessages = arr;
+          return;
+        }
+      }
+      const raw = localStorage.getItem(CHATGPT_HISTORY_KEY);
+      chatgptMessages = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(chatgptMessages)) chatgptMessages = [];
+    } catch {
+      chatgptMessages = [];
+    }
   }
 }
 
-function saveChatGptHistory() {
+async function saveChatGptHistory() {
   const trimmed = chatgptMessages.slice(-80);
-  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
-    uiSetGlobal('chatgpt.history', trimmed);
+  try {
+    await api('/chatgpt/history', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: trimmed }),
+    });
+  } catch (e) {
+    console.warn('保存 ChatGPT 历史失败', e);
   }
-  localStorage.setItem(CHATGPT_HISTORY_KEY, JSON.stringify(trimmed));
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('chatgpt.history', null);
+  }
+  localStorage.removeItem(CHATGPT_HISTORY_KEY);
 }
 
 function getChatGptModelStored() {
-  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
-    const scoped = uiGetGlobal('chatgpt.model');
-    if (scoped) return scoped;
-  }
-  return localStorage.getItem(CHATGPT_MODEL_KEY) || '';
+  return '';
 }
 
-function saveChatGptModel(model) {
-  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
-    uiSetGlobal('chatgpt.model', model);
+async function saveChatGptModel(model) {
+  try {
+    await api('/chatgpt/model', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+    });
+  } catch (e) {
+    console.warn('保存 ChatGPT 模型失败', e);
   }
-  localStorage.setItem(CHATGPT_MODEL_KEY, model);
 }
 
 function bindChatGptPageEvents() {
@@ -112,8 +127,7 @@ async function refreshChatGptAccount() {
     chatgptConnected = Boolean(data.connected);
     const modelSelect = document.getElementById('chatgpt-model');
     if (modelSelect && data.model) {
-      const stored = getChatGptModelStored();
-      modelSelect.value = stored || data.model;
+      modelSelect.value = data.model;
       modelSelect.disabled = !chatgptConnected;
     }
   } catch {
@@ -168,11 +182,11 @@ async function loadChatGptModels() {
   try {
     const data = await api('/chatgpt/models');
     const models = data.models || [];
-    const stored = getChatGptModelStored();
+    const account = await api('/chatgpt/account');
     select.innerHTML = models.map((m) =>
       `<option value="${escapeAttr(m)}">${escapeHtml(m)}</option>`
     ).join('');
-    if (stored && models.includes(stored)) select.value = stored;
+    if (account.model && models.includes(account.model)) select.value = account.model;
     select.onchange = () => saveChatGptModel(select.value);
   } catch {
     /* keep defaults */
@@ -189,7 +203,7 @@ function renderChatGptMessages() {
     container.innerHTML = `
       <div class="chatgpt-welcome">
         <h3>ChatGPT</h3>
-        <p>使用 OpenAI API Key 在页面内对话。消息历史保存在本机浏览器。</p>
+        <p>使用 OpenAI API Key 在页面内对话。对话历史保存在当前账号下，切换项目不会丢失。</p>
         <div id="chatgpt-suggestions" class="chatgpt-suggestions">
           <button type="button" class="chatgpt-suggestion" data-prompt="用三句话介绍 TypeScript 的优势">TypeScript 简介</button>
           <button type="button" class="chatgpt-suggestion" data-prompt="帮我写一个 Python 读取 JSON 文件的示例">Python 读 JSON</button>
@@ -231,7 +245,7 @@ function updateStreamingChatGptBubble(text) {
 async function streamChatGpt(message, newSession) {
   const token = getSessionToken();
   const modelSelect = document.getElementById('chatgpt-model');
-  const model = modelSelect?.value || getChatGptModelStored() || '';
+  const model = modelSelect?.value || '';
   const history = newSession ? [] : chatgptMessages
     .filter((m) => m.role === 'user' || m.role === 'assistant')
     .map((m) => ({ role: m.role, content: m.content }));
@@ -320,7 +334,7 @@ async function sendChatGptMessage() {
 
   try {
     await streamChatGpt(text, false);
-    saveChatGptHistory();
+    await saveChatGptHistory();
   } catch (e) {
     const last = chatgptMessages[chatgptMessages.length - 1];
     if (last?.role === 'assistant' && !last.content) {
@@ -331,13 +345,13 @@ async function sendChatGptMessage() {
     chatgptTyping = false;
     updateChatGptConnectUI();
     renderChatGptMessages();
-    saveChatGptHistory();
+    await saveChatGptHistory();
   }
 }
 
 async function initChatGptPage() {
   bindChatGptPageEvents();
-  loadChatGptHistory();
+  await loadChatGptHistory();
   await refreshChatGptAccount();
   if (chatgptConnected) await loadChatGptModels();
   renderChatGptMessages();

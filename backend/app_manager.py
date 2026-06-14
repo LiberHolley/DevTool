@@ -1,4 +1,4 @@
-"""Software launcher: scan installed apps, save shortcuts, launch."""
+"""Software launcher: scan installed apps, save shortcuts, launch (per project)."""
 
 import json
 import os
@@ -12,7 +12,7 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from request_scope import get_user_data_dir
+import data_layout
 
 _installed_cache: Optional[list[dict]] = None
 _installed_cache_at: float = 0
@@ -20,35 +20,26 @@ _CACHE_TTL = 300  # seconds
 _pick_dialog_lock = threading.Lock()
 
 
-def _apps_file() -> Path:
-    return get_user_data_dir() / "apps.json"
+def _load_apps(project_id: str) -> list[dict]:
+    return data_layout.load_project_apps(project_id)
 
 
-def _load_apps() -> list[dict]:
-    path = _apps_file()
-    if not path.exists():
-        return []
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+def _save_apps(project_id: str, apps: list[dict]) -> None:
+    data_layout.save_project_apps(project_id, apps)
 
 
-def _save_apps(apps: list[dict]) -> None:
-    with open(_apps_file(), "w", encoding="utf-8") as f:
-        json.dump(apps, f, ensure_ascii=False, indent=2)
+def list_saved_apps(project_id: str) -> list[dict]:
+    return _load_apps(project_id)
 
 
-def list_saved_apps() -> list[dict]:
-    return _load_apps()
-
-
-def add_app(name: str, path: str, source: str = "manual") -> dict:
+def add_app(project_id: str, name: str, path: str, source: str = "manual") -> dict:
     resolved = Path(path)
     if not resolved.exists():
         raise HTTPException(400, f"路径不存在: {path}")
     if not name.strip():
         name = resolved.stem
 
-    apps = _load_apps()
+    apps = _load_apps(project_id)
     norm = str(resolved.resolve()).lower()
     for app in apps:
         if str(Path(app["path"]).resolve()).lower() == norm:
@@ -62,21 +53,21 @@ def add_app(name: str, path: str, source: str = "manual") -> dict:
         "added_at": datetime.now().isoformat(),
     }
     apps.append(entry)
-    _save_apps(apps)
+    _save_apps(project_id, apps)
     return entry
 
 
-def remove_app(app_id: str) -> dict:
-    apps = _load_apps()
+def remove_app(project_id: str, app_id: str) -> dict:
+    apps = _load_apps(project_id)
     filtered = [a for a in apps if a["id"] != app_id]
     if len(filtered) == len(apps):
         raise HTTPException(404, "软件不存在")
-    _save_apps(filtered)
+    _save_apps(project_id, filtered)
     return {"ok": True}
 
 
-def launch_app(app_id: str) -> dict:
-    apps = _load_apps()
+def launch_app(project_id: str, app_id: str) -> dict:
+    apps = _load_apps(project_id)
     for app in apps:
         if app["id"] == app_id:
             _launch_path(app["path"])
