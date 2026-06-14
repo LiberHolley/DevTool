@@ -1,0 +1,235 @@
+// --- Software launcher ---
+
+let savedApps = [];
+let installedApps = [];
+let manualPickPath = null;
+let searchDebounce = null;
+
+function initApps() {
+  bindAppsEvents();
+}
+
+function bindAppsEvents() {
+  document.getElementById('apps-add-btn').addEventListener('click', openAppsModal);
+  document.querySelectorAll('[data-close-apps-modal]').forEach(el => {
+    el.addEventListener('click', closeAppsModal);
+  });
+  document.getElementById('apps-search').addEventListener('input', () => {
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => loadInstalledApps(), 250);
+  });
+  document.getElementById('apps-rescan').addEventListener('click', rescanInstalled);
+  document.getElementById('apps-pick-exe').addEventListener('click', () => pickPath('exe'));
+  document.getElementById('apps-pick-folder').addEventListener('click', () => pickPath('folder'));
+  document.getElementById('apps-manual-add').addEventListener('click', addManualApp);
+}
+
+async function loadApps() {
+  try {
+    savedApps = await api('/apps');
+    renderAppsGrid();
+  } catch (e) {
+    document.getElementById('apps-grid').innerHTML =
+      `<div class="loading">加载失败: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function appIconUrl(path) {
+  return `/api/apps/icon?path=${encodeURIComponent(path)}`;
+}
+
+function appIconHtml(path, name, sizeClass = 'app-icon-lg') {
+  const letter = (name || '?').charAt(0).toUpperCase();
+  return `
+    <span class="app-icon-wrap ${sizeClass}">
+      <img src="${appIconUrl(path)}" alt="" class="app-icon-img" loading="lazy"
+        onerror="this.classList.add('hidden'); this.nextElementSibling.classList.add('visible')">
+      <span class="app-icon-fallback">${escapeHtml(letter)}</span>
+    </span>`;
+}
+
+function renderAppsGrid() {
+  const grid = document.getElementById('apps-grid');
+  if (savedApps.length === 0) {
+    grid.innerHTML = `
+      <div class="apps-empty">
+        <p>还没有添加软件</p>
+        <button class="btn btn-primary" onclick="openAppsModal()">+ 添加软件</button>
+      </div>`;
+    return;
+  }
+
+  grid.innerHTML = savedApps.map(app => `
+    <div class="app-card" data-id="${app.id}">
+      <button class="app-launch-btn" title="启动">
+        ${appIconHtml(app.path, app.name, 'app-icon-lg')}
+        <span class="app-name">${escapeHtml(app.name)}</span>
+      </button>
+      <div class="app-path" title="${escapeAttr(app.path)}">${escapeHtml(app.path)}</div>
+      <button class="app-remove-btn" data-id="${app.id}" title="移除">×</button>
+    </div>
+  `).join('');
+
+  grid.querySelectorAll('.app-launch-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const card = btn.closest('.app-card');
+      launchApp(card.dataset.id);
+    });
+  });
+
+  grid.querySelectorAll('.app-remove-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm('从列表中移除此软件？')) return;
+      try {
+        await api(`/apps/${btn.dataset.id}`, { method: 'DELETE' });
+        await loadApps();
+      } catch (err) {
+        alert(`移除失败: ${err.message}`);
+      }
+    });
+  });
+}
+
+async function launchApp(appId) {
+  try {
+    await api(`/apps/${appId}/launch`, { method: 'POST' });
+  } catch (e) {
+    alert(`启动失败: ${e.message}`);
+  }
+}
+
+function openAppsModal() {
+  document.getElementById('apps-modal').classList.remove('hidden');
+  document.getElementById('apps-search').value = '';
+  manualPickPath = null;
+  hideManualPreview();
+  loadInstalledApps();
+}
+
+function closeAppsModal() {
+  document.getElementById('apps-modal').classList.add('hidden');
+}
+
+async function loadInstalledApps() {
+  const list = document.getElementById('apps-installed-list');
+  const q = document.getElementById('apps-search').value.trim();
+  list.innerHTML = '<div class="loading">加载中...</div>';
+
+  try {
+    installedApps = await api(`/apps/installed?q=${encodeURIComponent(q)}&limit=300`);
+    renderInstalledList();
+  } catch (e) {
+    list.innerHTML = `<div class="loading">扫描失败: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function renderInstalledList() {
+  const list = document.getElementById('apps-installed-list');
+  if (installedApps.length === 0) {
+    list.innerHTML = `
+      <div class="apps-installed-empty">
+        <p>未找到匹配的软件</p>
+        <p class="hint">请使用「选择程序」或「选择文件夹」手动添加</p>
+      </div>`;
+    return;
+  }
+
+  list.innerHTML = installedApps.map((app, i) => `
+    <div class="apps-installed-item" data-idx="${i}">
+      ${appIconHtml(app.path, app.name, 'app-icon-sm')}
+      <div class="apps-installed-body">
+        <div class="apps-installed-name">${escapeHtml(app.name)}</div>
+        <div class="apps-installed-path">${escapeHtml(app.path)}</div>
+      </div>
+      <span class="apps-installed-source">${sourceLabel(app.source)}</span>
+    </div>
+  `).join('');
+
+  list.querySelectorAll('.apps-installed-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const app = installedApps[Number(item.dataset.idx)];
+      addAppFromInstalled(app);
+    });
+  });
+}
+
+function sourceLabel(source) {
+  if (source === 'startmenu') return '开始菜单';
+  if (source === 'registry') return '已安装';
+  return '手动';
+}
+
+async function addAppFromInstalled(app) {
+  try {
+    await api('/apps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: app.name, path: app.path, source: app.source || 'installed' }),
+    });
+    closeAppsModal();
+    await loadApps();
+  } catch (e) {
+    alert(`添加失败: ${e.message}`);
+  }
+}
+
+async function rescanInstalled() {
+  try {
+    await api('/apps/scan', { method: 'POST' });
+    await loadInstalledApps();
+  } catch (e) {
+    alert(`扫描失败: ${e.message}`);
+  }
+}
+
+async function pickPath(kind) {
+  try {
+    const result = await api('/apps/pick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind }),
+    });
+    if (result.cancelled) return;
+    manualPickPath = result.path;
+    showManualPreview(result.path);
+  } catch (e) {
+    alert(`选择失败: ${e.message}`);
+  }
+}
+
+function showManualPreview(path) {
+  document.getElementById('apps-manual-preview').classList.remove('hidden');
+  document.getElementById('apps-manual-path').textContent = path;
+  document.getElementById('apps-manual-name').value = path.split(/[/\\]/).pop().replace(/\.(exe|lnk)$/i, '');
+  const preview = document.getElementById('apps-manual-icon');
+  if (preview) {
+    preview.innerHTML = appIconHtml(path, path.split(/[/\\]/).pop(), 'app-icon-sm');
+  }
+}
+
+function hideManualPreview() {
+  document.getElementById('apps-manual-preview').classList.add('hidden');
+  document.getElementById('apps-manual-path').textContent = '';
+  document.getElementById('apps-manual-name').value = '';
+}
+
+async function addManualApp() {
+  if (!manualPickPath) return;
+  const name = document.getElementById('apps-manual-name').value.trim();
+  try {
+    await api('/apps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name || manualPickPath, path: manualPickPath, source: 'manual' }),
+    });
+    closeAppsModal();
+    await loadApps();
+  } catch (e) {
+    alert(`添加失败: ${e.message}`);
+  }
+}
+
+initApps();
+
+if (typeof restoreActivePage === 'function') restoreActivePage();
