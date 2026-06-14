@@ -44,6 +44,8 @@ function initMobileLayout() {
       }
       app.classList.toggle('sidebar-collapsed', collapsed);
       updateSidebarBackdrop();
+      updateSidebarNavTitles();
+      updateSidebarToggleLabels();
     }
     if (typeof window.fitAllTerminals === 'function') window.fitAllTerminals();
   };
@@ -362,6 +364,35 @@ function initMainNav() {
 
 document.getElementById('sidebar-logo-btn')?.addEventListener('click', () => switchPage('dashboard'));
 
+function updateSidebarNavTitles() {
+  const app = document.getElementById('app-layout');
+  const iconOnly = app?.classList.contains('sidebar-collapsed') && !isMobileLayout();
+  document.querySelectorAll('#main-nav .nav-item, .global-bar .nav-item').forEach((btn) => {
+    const labelEl = btn.querySelector('.nav-icon')?.nextElementSibling;
+    const label = labelEl?.textContent?.trim();
+    if (iconOnly && label) {
+      btn.title = label;
+    } else {
+      btn.removeAttribute('title');
+    }
+  });
+}
+
+function updateSidebarToggleLabels() {
+  const app = document.getElementById('app-layout');
+  const collapsed = app?.classList.contains('sidebar-collapsed');
+  const collapseBtn = document.getElementById('sidebar-collapse-btn');
+  if (!collapseBtn) return;
+  const key = collapsed
+    ? (isMobileLayout() ? 'sidebar.expand' : 'sidebar.expand')
+    : 'sidebar.collapse';
+  if (typeof t === 'function') {
+    const label = t(key);
+    collapseBtn.title = label;
+    collapseBtn.setAttribute('aria-label', label);
+  }
+}
+
 function setSidebarCollapsed(collapsed) {
   const app = document.getElementById('app-layout');
   if (!app) return;
@@ -371,6 +402,8 @@ function setSidebarCollapsed(collapsed) {
   }
   localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
   updateSidebarBackdrop();
+  updateSidebarNavTitles();
+  updateSidebarToggleLabels();
 }
 
 function applySidebarFromUiState() {
@@ -390,6 +423,8 @@ function applySidebarFromUiState() {
   app.classList.toggle('sidebar-collapsed', collapsed);
   applyNavOrder();
   updateSidebarBackdrop();
+  updateSidebarNavTitles();
+  updateSidebarToggleLabels();
 }
 
 function initSidebarToggle() {
@@ -397,7 +432,13 @@ function initSidebarToggle() {
   initMobileLayout();
   document.getElementById('sidebar-collapse-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    setSidebarCollapsed(true);
+    const app = document.getElementById('app-layout');
+    if (!app) return;
+    if (isMobileLayout()) {
+      setSidebarCollapsed(true);
+      return;
+    }
+    setSidebarCollapsed(!app.classList.contains('sidebar-collapsed'));
   });
   document.getElementById('sidebar-expand-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
