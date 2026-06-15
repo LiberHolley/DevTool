@@ -58,6 +58,16 @@ function bindRepoEvents() {
     }
     addGitRepo(pendingRepoAddPath, pendingRepoAddName, true);
   });
+
+  initTabListDragReorder(document.getElementById('git-repo-tabs'), {
+    itemSelector: '.git-repo-tab',
+    getItemId: (el) => el.dataset.id,
+    onReorder: (fromId, beforeId) => {
+      gitRepos = reorderById(gitRepos, fromId, beforeId, (r) => r.id);
+      saveTabOrder('repos.tab_order', gitRepos, (r) => r.id);
+      renderRepoTabs();
+    },
+  });
 }
 
 function activeRepoStorageKey() {
@@ -153,9 +163,9 @@ function setRepoAddPath(value) {
   }
 }
 
-function openRepoAddModal() {
+async function openRepoAddModal() {
   if (!getActiveProjectId()) {
-    alert('请先选择项目');
+    await showAlert('请先选择项目');
     return;
   }
   document.getElementById('repo-add-form').reset();
@@ -211,7 +221,7 @@ async function addGitRepo(path, name, init = false) {
     await loadProjects();
     await refreshGitView();
   } catch (err) {
-    alert(`添加失败: ${err.message}`);
+    await showAlert(`添加失败: ${err.message}`);
   }
 }
 
@@ -220,14 +230,14 @@ async function submitRepoAdd(e) {
   const path = document.getElementById('repo-add-path').value.trim();
   const name = document.getElementById('repo-add-name').value.trim();
   if (!path) {
-    alert('请选择 Git 仓库路径');
+    await showAlert('请选择 Git 仓库路径');
     return;
   }
 
   try {
     const check = await api(`/git/check?path=${encodeURIComponent(path)}`);
     if (!check.is_dir) {
-      alert('路径不存在或不是文件夹');
+      await showAlert('路径不存在或不是文件夹');
       return;
     }
     if (!check.is_git) {
@@ -236,7 +246,7 @@ async function submitRepoAdd(e) {
     }
     await addGitRepo(check.path || path, name, false);
   } catch (err) {
-    alert(`校验失败: ${err.message}`);
+    await showAlert(`校验失败: ${err.message}`);
   }
 }
 
@@ -264,26 +274,15 @@ function renderRepoTabs() {
   container.innerHTML = gitRepos.map(r => {
     const badge = r.missing ? ' (无效)' : (!r.is_git ? ' (非 Git)' : '');
     return `
-    <div class="git-repo-tab ${r.id === activeRepoId ? 'active' : ''} ${r.missing ? 'missing' : ''} ${!r.is_git && !r.missing ? 'not-git' : ''}" data-id="${r.id}">
+    <div class="git-repo-tab ${r.id === activeRepoId ? 'active' : ''} ${r.missing ? 'missing' : ''} ${!r.is_git && !r.missing ? 'not-git' : ''}" data-id="${r.id}" draggable="true">
       <span class="git-repo-tab-dot" style="background:${r.missing || !r.is_git ? 'var(--warning)' : color}"></span>
       <span class="git-repo-tab-name">${escapeHtml(r.name)}${badge}</span>
-      <button type="button" class="git-repo-tab-close btn-icon btn-icon-sm btn-del" data-id="${r.id}" aria-label="移除" title="移除">×</button>
     </div>
   `;
   }).join('');
 
   container.querySelectorAll('.git-repo-tab').forEach(tab => {
-    tab.addEventListener('click', (e) => {
-      if (e.target.closest('.git-repo-tab-close')) return;
-      switchRepo(tab.dataset.id);
-    });
-  });
-
-  container.querySelectorAll('.git-repo-tab-close').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      removeRepo(btn.dataset.id);
-    });
+    tab.addEventListener('click', () => switchRepo(tab.dataset.id));
   });
 
   updateGitShellState();
@@ -302,14 +301,14 @@ async function switchRepo(repoId) {
 async function removeRepo(repoId) {
   const repo = gitRepos.find(r => r.id === repoId);
   const name = repo?.name || '该仓库';
-  if (!confirm(`确定移除仓库「${name}」？\n（仅从列表移除，不会删除磁盘文件）`)) return;
+  if (!(await showConfirm(`确定移除仓库「${name}」？\n（仅从列表移除，不会删除磁盘文件）`, { danger: true }))) return;
 
   try {
     await api(`/projects/${getActiveProjectId()}/git/repos/${repoId}`, { method: 'DELETE' });
   } catch (e) {
     const msg = e.message || '';
     if (!msg.includes('不存在')) {
-      alert(`移除失败: ${msg}`);
+      await showAlert(`移除失败: ${msg}`);
       return;
     }
   }
@@ -360,6 +359,9 @@ async function loadRepos() {
 
   try {
     gitRepos = await api(`/projects/${active.id}/git/repos`);
+    if (typeof sortByStoredTabOrder === 'function') {
+      gitRepos = sortByStoredTabOrder(gitRepos, 'repos.tab_order', (r) => r.id);
+    }
   } catch (e) {
     gitRepos = [];
     renderRepoTabs();
@@ -788,7 +790,7 @@ function renderFileTabs() {
         if (action === 'stage') await stageFiles([path]);
         if (action === 'unstage') await unstageFiles([path]);
         if (action === 'discard') {
-          if (!confirm(`丢弃 ${path} 的本地修改？`)) return;
+          if (!(await showConfirm(`丢弃 ${path} 的本地修改？`, { danger: true }))) return;
           await discardFiles([path]);
         }
       });
@@ -841,7 +843,7 @@ function updateDiffFileActions(path, staged) {
       if (action === 'stage') await stageFiles([path]);
       if (action === 'unstage') await unstageFiles([path]);
       if (action === 'discard') {
-        if (!confirm(`丢弃 ${path} 的本地修改？`)) return;
+        if (!(await showConfirm(`丢弃 ${path} 的本地修改？`, { danger: true }))) return;
         await discardFiles([path]);
       }
     });
@@ -878,7 +880,7 @@ async function stageFiles(paths) {
     await refreshGitView();
     if (selectedHash === 'WORKING') await selectCommit('WORKING');
   } catch (e) {
-    alert(`暂存失败: ${e.message}`);
+    await showAlert(`暂存失败: ${e.message}`);
   }
 }
 
@@ -892,7 +894,7 @@ async function unstageFiles(paths) {
     await refreshGitView();
     if (selectedHash === 'WORKING') await selectCommit('WORKING');
   } catch (e) {
-    alert(`取消暂存失败: ${e.message}`);
+    await showAlert(`取消暂存失败: ${e.message}`);
   }
 }
 
@@ -906,24 +908,24 @@ async function discardFiles(paths) {
     await refreshGitView();
     if (selectedHash === 'WORKING') await selectCommit('WORKING');
   } catch (e) {
-    alert(`丢弃失败: ${e.message}`);
+    await showAlert(`丢弃失败: ${e.message}`);
   }
 }
 
 async function discardAllWorking() {
   const paths = commitFiles.filter(f => !f.staged).map(f => f.path);
   if (!paths.length) {
-    alert('没有可丢弃的未暂存文件');
+    await showAlert('没有可丢弃的未暂存文件');
     return;
   }
-  if (!confirm(`丢弃 ${paths.length} 个文件的本地修改？`)) return;
+  if (!(await showConfirm(`丢弃 ${paths.length} 个文件的本地修改？`, { danger: true }))) return;
   await discardFiles(paths);
 }
 
 async function commitRepo() {
   const message = document.getElementById('repo-commit-msg').value.trim();
   if (!message) {
-    alert('请输入提交信息');
+    await showAlert('请输入提交信息');
     return;
   }
   try {
@@ -936,7 +938,7 @@ async function commitRepo() {
     selectedHash = 'WORKING';
     await refreshGitView();
   } catch (e) {
-    alert(`提交失败: ${e.message}`);
+    await showAlert(`提交失败: ${e.message}`);
   }
 }
 
@@ -951,7 +953,7 @@ async function checkoutBranch() {
     await loadProjects();
     await refreshGitView();
   } catch (e) {
-    alert(`切换分支失败: ${e.message}`);
+    await showAlert(`切换分支失败: ${e.message}`);
     await refreshGitView();
   }
 }
@@ -960,6 +962,22 @@ initRepos();
 
 if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
+    const repoTab = e.target.closest('.git-repo-tab');
+    if (repoTab && repoTab.closest('#page-repos #git-repo-tabs')) {
+      const repoId = repoTab.dataset.id;
+      return {
+        items: [
+          { id: 'open', label: t('ctx.open') },
+          { id: '_sep' },
+          { id: 'remove', label: t('ctx.removeFromList'), danger: true },
+        ],
+        state: { repoId },
+        onAction: (action, ctx) => {
+          if (action === 'open') switchRepo(ctx.repoId);
+          if (action === 'remove') removeRepo(ctx.repoId);
+        },
+      };
+    }
     const fileTab = e.target.closest('.git-file-tab');
     if (fileTab && fileTab.closest('#page-repos')) {
       const path = fileTab.dataset.path;
@@ -979,7 +997,7 @@ if (typeof registerAppContextHandler === 'function') {
           if (action === 'stage') await stageFiles([ctx.path]);
           if (action === 'unstage') await unstageFiles([ctx.path]);
           if (action === 'discard') {
-            if (!confirm(`丢弃 ${ctx.path} 的本地修改？`)) return;
+            if (!(await showConfirm(`丢弃 ${ctx.path} 的本地修改？`, { danger: true }))) return;
             await discardFiles([ctx.path]);
           }
         },

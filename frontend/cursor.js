@@ -176,7 +176,7 @@ function loadMonaco() {
 const LIGHT_EDITOR_THEMES = new Set(['light', 'soft']);
 
 function getMonacoTheme() {
-  const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+  const theme = document.documentElement.getAttribute('data-theme') || 'light';
   if (theme === 'contrast') return 'hc-black';
   if (LIGHT_EDITOR_THEMES.has(theme)) return 'vs';
   return 'vs-dark';
@@ -267,6 +267,9 @@ async function loadCursorFolders() {
 
   try {
     cursorFolders = await api(`/projects/${active.id}/cursor/folders`);
+    if (typeof sortByStoredTabOrder === 'function') {
+      cursorFolders = sortByStoredTabOrder(cursorFolders, 'cursor.folder_tab_order', (f) => f.id);
+    }
   } catch (e) {
     cursorFolders = [];
     renderCursorFolderTabs();
@@ -338,26 +341,15 @@ function renderCursorFolderTabs() {
   container.innerHTML = cursorFolders.map((f) => {
     const badge = f.missing ? ' (无效)' : '';
     return `
-    <div class="git-repo-tab ${f.id === activeCursorFolderId ? 'active' : ''} ${f.missing ? 'missing' : ''}" data-id="${f.id}">
+    <div class="git-repo-tab ${f.id === activeCursorFolderId ? 'active' : ''} ${f.missing ? 'missing' : ''}" data-id="${f.id}" draggable="true">
       <span class="git-repo-tab-dot" style="background:${f.missing ? 'var(--warning)' : color}"></span>
       <span class="git-repo-tab-name">${escapeHtml(f.name)}${badge}</span>
-      <button type="button" class="git-repo-tab-close btn-icon btn-icon-sm btn-del" data-id="${f.id}" aria-label="移除" title="移除">×</button>
     </div>
   `;
   }).join('');
 
   container.querySelectorAll('.git-repo-tab').forEach((tab) => {
-    tab.addEventListener('click', (e) => {
-      if (e.target.closest('.git-repo-tab-close')) return;
-      switchCursorFolder(tab.dataset.id);
-    });
-  });
-
-  container.querySelectorAll('.git-repo-tab-close').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      removeCursorFolder(btn.dataset.id);
-    });
+    tab.addEventListener('click', () => switchCursorFolder(tab.dataset.id));
   });
 
   updateCursorShellState();
@@ -377,14 +369,14 @@ async function switchCursorFolder(folderId) {
 async function removeCursorFolder(folderId) {
   const folder = cursorFolders.find((f) => f.id === folderId);
   const name = folder?.name || '该文件夹';
-  if (!confirm(`确定移除文件夹「${name}」？\n（仅从列表移除，不会删除磁盘文件）`)) return;
+  if (!(await showConfirm(`确定移除文件夹「${name}」？\n（仅从列表移除，不会删除磁盘文件）`, { danger: true }))) return;
 
   try {
     await api(`/projects/${getActiveProjectId()}/cursor/folders/${folderId}`, { method: 'DELETE' });
   } catch (e) {
     const msg = e.message || '';
     if (!msg.includes('不存在')) {
-      alert(`移除失败: ${msg}`);
+      await showAlert(`移除失败: ${msg}`);
       return;
     }
   }
@@ -434,9 +426,9 @@ function setCursorFolderAddPath(value) {
   }
 }
 
-function openCursorFolderAddModal() {
+async function openCursorFolderAddModal() {
   if (!getActiveProjectId()) {
-    alert('请先选择项目');
+    await showAlert('请先选择项目');
     return;
   }
   document.getElementById('cursor-folder-add-form').reset();
@@ -465,7 +457,7 @@ async function addCursorFolder(path, name) {
     renderCursorFolderTabs();
     await applyActiveCursorFolder();
   } catch (err) {
-    alert(`添加失败: ${err.message}`);
+    await showAlert(`添加失败: ${err.message}`);
   }
 }
 
@@ -474,19 +466,19 @@ async function submitCursorFolderAdd(e) {
   const path = document.getElementById('cursor-folder-add-path').value.trim();
   const name = document.getElementById('cursor-folder-add-name').value.trim();
   if (!path) {
-    alert('请选择文件夹路径');
+    await showAlert('请选择文件夹路径');
     return;
   }
 
   try {
     const check = await api(`/git/check?path=${encodeURIComponent(path)}`);
     if (!check.is_dir) {
-      alert('路径不存在或不是文件夹');
+      await showAlert('路径不存在或不是文件夹');
       return;
     }
     await addCursorFolder(check.path || path, name);
   } catch (err) {
-    alert(`校验失败: ${err.message}`);
+    await showAlert(`校验失败: ${err.message}`);
   }
 }
 
@@ -1140,13 +1132,13 @@ async function saveCursorApiKey() {
 }
 
 async function disconnectCursorAccount() {
-  if (!confirm('确定断开 Cursor API Key 连接？')) return;
+  if (!(await showConfirm('确定断开 Cursor API Key 连接？'))) return;
   try {
     await api('/cursor/api-key', { method: 'DELETE' });
     cursorChatNeedsNewSession = true;
     await refreshCursorAccount();
   } catch (e) {
-    alert(`断开失败: ${e.message}`);
+    await showAlert(`断开失败: ${e.message}`);
   }
 }
 
@@ -1340,7 +1332,7 @@ async function executeCursorChatTurn(text, tabPath) {
 
 async function sendCursorChatMessage() {
   if (!cursorAccountConnected) {
-    alert('请先连接 Cursor API Key');
+    await showAlert('请先连接 Cursor API Key');
     return;
   }
 
@@ -1459,12 +1451,12 @@ function bindCursorChatEvents() {
   });
 }
 
-function insertCursorChatFileRef() {
+async function insertCursorChatFileRef() {
   const input = document.getElementById('cursor-chat-input');
   if (!input) return;
   const path = activeFilePath;
   if (!path) {
-    alert('请先在编辑器中打开文件');
+    await showAlert('请先在编辑器中打开文件');
     return;
   }
   const ref = `@${tabLabel(path)} (${path})`;
@@ -1660,7 +1652,7 @@ async function openCursorFile(path) {
       openFiles.set(path, { model, dirty: false, language: lang, truncated: data.truncated });
       openTabOrder.push(path);
     } catch (err) {
-      alert(`无法打开文件: ${err.message}`);
+      await showAlert(`无法打开文件: ${err.message}`);
       return;
     }
   }
@@ -1688,12 +1680,11 @@ function renderCursorTabs() {
     const active = path === activeFilePath;
     const dirty = entry?.dirty;
     return `
-      <div class="cursor-editor-tab ${active ? 'active' : ''}" data-path="${escapeAttr(path)}">
+      <div class="cursor-editor-tab ${active ? 'active' : ''}" data-path="${escapeAttr(path)}" draggable="true">
         <button type="button" class="cursor-editor-tab-btn" title="${escapeAttr(path)}">
           <span class="cursor-tab-name">${escapeHtml(tabLabel(path))}</span>
           ${dirty ? '<span class="cursor-tab-dirty">●</span>' : ''}
         </button>
-        <button type="button" class="cursor-editor-tab-close btn-icon btn-icon-sm" aria-label="关闭" title="关闭">×</button>
       </div>
     `;
   }).join('');
@@ -1705,21 +1696,13 @@ function renderCursorTabs() {
     });
   });
 
-  bar.querySelectorAll('.cursor-editor-tab-close').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const tab = btn.closest('.cursor-editor-tab');
-      closeCursorFile(tab.dataset.path);
-    });
-  });
-
   updateCursorChatChanges();
 }
 
-function closeCursorFile(path) {
+async function closeCursorFile(path) {
   const entry = openFiles.get(path);
   if (!entry) return;
-  if (entry.dirty && !confirm(`放弃 ${tabLabel(path)} 的未保存修改？`)) return;
+  if (entry.dirty && !(await showConfirm(`放弃 ${tabLabel(path)} 的未保存修改？`, { danger: true }))) return;
 
   entry.model.dispose();
   openFiles.delete(path);
@@ -1752,7 +1735,7 @@ async function saveCursorFile(path) {
     renderCursorTabs();
     updateCursorStatusBar();
   } catch (err) {
-    alert(`保存失败: ${err.message}`);
+    await showAlert(`保存失败: ${err.message}`);
   }
 }
 
@@ -1809,7 +1792,7 @@ async function refreshCodeGitStatus() {
 async function openInCursorDesktop() {
   const path = activeFilePath || workspaceRoot;
   if (!path) {
-    alert('没有可打开的路径');
+    await showAlert('没有可打开的路径');
     return;
   }
   try {
@@ -1819,7 +1802,7 @@ async function openInCursorDesktop() {
       body: JSON.stringify({ path }),
     });
   } catch (err) {
-    alert(err.message);
+    await showAlert(err.message);
   }
 }
 
@@ -1838,10 +1821,45 @@ function bindCursorEvents() {
   });
   bindCursorChatEvents();
   initCursorChatPanel();
+
+  initTabListDragReorder(document.getElementById('cursor-folder-tabs'), {
+    itemSelector: '.git-repo-tab',
+    getItemId: (el) => el.dataset.id,
+    onReorder: (fromId, beforeId) => {
+      cursorFolders = reorderById(cursorFolders, fromId, beforeId, (f) => f.id);
+      saveTabOrder('cursor.folder_tab_order', cursorFolders, (f) => f.id);
+      renderCursorFolderTabs();
+    },
+  });
+
+  initTabListDragReorder(document.getElementById('cursor-editor-tabs'), {
+    itemSelector: '.cursor-editor-tab',
+    getItemId: (el) => el.dataset.path,
+    onReorder: (fromId, beforeId) => {
+      openTabOrder = reorderById(openTabOrder, fromId, beforeId, (p) => p);
+      renderCursorTabs();
+    },
+  });
 }
 
 if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
+    const folderTab = e.target.closest('.git-repo-tab');
+    if (folderTab && folderTab.closest('#page-code #cursor-folder-tabs')) {
+      const folderId = folderTab.dataset.id;
+      return {
+        items: [
+          { id: 'open', label: t('ctx.open') },
+          { id: '_sep' },
+          { id: 'remove', label: t('ctx.removeFromList'), danger: true },
+        ],
+        state: { folderId },
+        onAction: (action, ctx) => {
+          if (action === 'open') switchCursorFolder(ctx.folderId);
+          if (action === 'remove') removeCursorFolder(ctx.folderId);
+        },
+      };
+    }
     const row = e.target.closest('.cursor-tree-row');
     if (!row || !row.closest('#page-code')) return null;
     const node = row.parentElement;
@@ -1866,7 +1884,7 @@ if (typeof registerAppContextHandler === 'function') {
               body: JSON.stringify({ path: ctx.path }),
             });
           } catch (err) {
-            alert(err.message);
+            await showAlert(err.message);
           }
         }
         if (action === 'copy-path' && ctx.path) copyAppClipboard(ctx.path);
@@ -1877,7 +1895,19 @@ if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
     const tab = e.target.closest('.cursor-editor-tab');
     if (!tab || !tab.closest('#page-code')) return null;
-    return { mirror: true };
+    const path = tab.dataset.path;
+    return {
+      items: [
+        { id: 'open', label: t('ctx.openFileShort') },
+        { id: '_sep' },
+        { id: 'close', label: t('ctx.closeTab'), danger: true },
+      ],
+      state: { path },
+      onAction: async (action, ctx) => {
+        if (action === 'open') openCursorFile(ctx.path);
+        if (action === 'close') await closeCursorFile(ctx.path);
+      },
+    };
   }, 40);
 }
 

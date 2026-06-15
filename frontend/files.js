@@ -311,7 +311,7 @@ async function pickFolderPath() {
     if (result.cancelled) return null;
     return result.path;
   } catch (e) {
-    alert(`选择文件夹失败: ${e.message}`);
+    await showAlert(`选择文件夹失败: ${e.message}`);
     return null;
   }
 }
@@ -432,7 +432,7 @@ async function openFileEntry(tab, panelEl, entry) {
       body: JSON.stringify({ path: entry.path }),
     });
   } catch (e) {
-    alert(`打开失败: ${e.message}`);
+    await showAlert(`打开失败: ${e.message}`);
   }
 }
 
@@ -479,7 +479,7 @@ function ensureFilesFullscreenViewer() {
           body: JSON.stringify({ path: filesFullscreenEntry.path }),
         });
       } catch (e) {
-        alert(`打开失败: ${e.message}`);
+        await showAlert(`打开失败: ${e.message}`);
       }
     });
   }
@@ -748,23 +748,23 @@ async function handleFilesContextAction(action, ctx) {
           body: JSON.stringify({ paths: [entry.path] }),
         });
       } catch (e) {
-        alert(e.message);
+        await showAlert(e.message);
       }
       break;
     case 'copy-rel':
       const rel = getRelativePath(root, entry.path);
       if (await copyTextToClipboard(rel)) {
         /* ok */
-      } else alert('复制失败');
+      } else await showAlert('复制失败');
       break;
     case 'copy-abs':
       if (await copyTextToClipboard(entry.path)) {
         /* ok */
-      } else alert('复制失败');
+      } else await showAlert('复制失败');
       break;
     case 'delete':
       const label = entry.is_dir ? '文件夹' : '文件';
-      if (!confirm(`确定将${label}「${entry.name}」移到回收站？`)) return;
+      if (!(await showConfirm(`确定将${label}「${entry.name}」移到回收站？`, { danger: true }))) return;
       try {
         await api('/files/recycle-delete', {
           method: 'POST',
@@ -774,7 +774,7 @@ async function handleFilesContextAction(action, ctx) {
         tab.selectedPath = null;
         await loadFilesInPanel(tab, panelEl, tab.path);
       } catch (e) {
-        alert(e.message);
+        await showAlert(e.message);
       }
       break;
     case 'properties':
@@ -893,7 +893,7 @@ function bindFilesPreviewOpenSystem(body, entry) {
         body: JSON.stringify({ path: entry.path }),
       });
     } catch (e) {
-      alert(`打开失败: ${e.message}`);
+      await showAlert(`打开失败: ${e.message}`);
     }
   });
 }

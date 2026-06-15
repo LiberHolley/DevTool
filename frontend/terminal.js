@@ -465,7 +465,7 @@ async function pickTerminalCwd(tab, panelEl) {
     if (result.cancelled) return;
     updateTerminalTabCwd(tab, panelEl, result.path);
   } catch (e) {
-    alert(`选择文件夹失败: ${e.message}`);
+    await showAlert(`选择文件夹失败: ${e.message}`);
   }
 }
 
@@ -488,9 +488,6 @@ function renderTerminalPanel(tab, panelEl, options = {}) {
             <span class="terminal-cwd-display terminal-action-cwd" title="工作目录"></span>
           `}
           <span class="terminal-shell-label"></span>
-          <select class="terminal-snippets-select input" title="常用命令" aria-label="常用命令">
-            <option value="">命令片段…</option>
-          </select>
         </div>
         <div class="terminal-action-spacer"></div>
         <button type="button" class="terminal-action-btn terminal-restart-btn" title="新建终端" aria-label="新建终端">
@@ -526,25 +523,6 @@ function renderTerminalPanel(tab, panelEl, options = {}) {
   panelEl.querySelector('.terminal-kill-btn')?.addEventListener('click', () => {
     client.kill();
   });
-
-  const SNIP_KEY = 'devtools_terminal_snippets';
-  const snipSel = panelEl.querySelector('.terminal-snippets-select');
-  if (snipSel) {
-    const defaults = ['git status', 'git pull', 'npm run dev', 'python -m pip list'];
-    let snippets = [];
-    try {
-      snippets = JSON.parse(localStorage.getItem(SNIP_KEY) || '[]');
-    } catch (_) { /* ignore */ }
-    if (!Array.isArray(snippets) || snippets.length === 0) snippets = defaults;
-    snipSel.innerHTML = '<option value="">命令片段…</option>' +
-      snippets.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-    snipSel.addEventListener('change', () => {
-      const cmd = snipSel.value;
-      if (!cmd) return;
-      client.send(cmd + '\r');
-      snipSel.value = '';
-    });
-  }
 
   requestAnimationFrame(() => client.fit());
 }

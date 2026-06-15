@@ -40,6 +40,29 @@ class SubTabManager {
     this.listEl = this.hostEl.querySelector('.subtab-list');
     this.panelsEl = this.hostEl.querySelector('.subtab-panels');
     this.hostEl.querySelector('.subtab-add').addEventListener('click', () => this.addTab());
+
+    initTabListDragReorder(this.listEl, {
+      itemSelector: '.subtab-item',
+      getItemId: (el) => el.dataset.id,
+      onReorder: (fromId, beforeId) => this.reorderTabs(fromId, beforeId),
+    });
+
+    if (typeof registerAppContextHandler === 'function') {
+      registerAppContextHandler((e) => {
+        const tab = e.target.closest('.subtab-item');
+        if (!tab || !this.hostEl.contains(tab)) return null;
+        const tabId = tab.dataset.id;
+        return {
+          items: [
+            { id: 'close', label: typeof t === 'function' ? t('ctx.closeTab') : '关闭标签', danger: true },
+          ],
+          state: { tabId },
+          onAction: (action, ctx) => {
+            if (action === 'close') this.closeTab(ctx.tabId);
+          },
+        };
+      }, 55);
+    }
   }
 
   getPersistKey() {
@@ -139,7 +162,7 @@ class SubTabManager {
   async closeTab(id) {
     const tab = this.tabs.find(t => t.id === id);
     if (!tab) return;
-    if (!confirm(this.getCloseMessage(tab))) return;
+    if (!(await showConfirm(this.getCloseMessage(tab)))) return;
 
     if (this.onTabClose) this.onTabClose(tab);
     const idx = this.tabs.findIndex(t => t.id === id);
@@ -194,6 +217,13 @@ class SubTabManager {
     return this.tabs.find(t => t.id === id);
   }
 
+  reorderTabs(fromId, beforeId) {
+    if (!fromId || fromId === beforeId) return;
+    this.tabs = reorderById(this.tabs, fromId, beforeId, (t) => t.id);
+    this.saveToStorage();
+    this.render();
+  }
+
   render() {
     if (this.tabs.length === 0) {
       this.listEl.innerHTML = this.emptyLabel
@@ -208,9 +238,8 @@ class SubTabManager {
     this.panelsEl.querySelectorAll('.subtab-empty-panel').forEach((el) => el.remove());
 
     this.listEl.innerHTML = this.tabs.map(tab => `
-      <div class="subtab-item ${tab.id === this.activeId ? 'active' : ''}" data-id="${tab.id}">
+      <div class="subtab-item ${tab.id === this.activeId ? 'active' : ''}" data-id="${tab.id}" draggable="true">
         <span class="subtab-title">${escapeHtml(tab.title || '未命名')}</span>
-        <button type="button" class="subtab-close btn-icon btn-icon-sm" data-id="${tab.id}" aria-label="关闭" title="关闭">×</button>
       </div>
     `).join('');
 
@@ -231,20 +260,176 @@ class SubTabManager {
     }
 
     this.listEl.querySelectorAll('.subtab-item').forEach(el => {
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('.subtab-close')) return;
-        this.activate(el.dataset.id);
-      });
-    });
-
-    this.listEl.querySelectorAll('.subtab-close').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.closeTab(btn.dataset.id);
-      });
+      el.addEventListener('click', () => this.activate(el.dataset.id));
     });
   }
 }
 
 window.SubTabManager = SubTabManager;
 window.generateTabId = generateTabId;
+
+function reorderById(list, fromId, beforeId, getId = (item) => item?.id) {
+  if (!Array.isArray(list) || !fromId || fromId === beforeId) return list;
+  const arr = [...list];
+  const fromIdx = arr.findIndex((item) => getId(item) === fromId);
+  if (fromIdx < 0) return list;
+  const [moved] = arr.splice(fromIdx, 1);
+  if (beforeId === '__end__') {
+    arr.push(moved);
+    return arr;
+  }
+  const toIdx = arr.findIndex((item) => getId(item) === beforeId);
+  if (toIdx < 0) arr.push(moved);
+  else arr.splice(toIdx, 0, moved);
+  return arr;
+}
+
+function sortByStoredTabOrder(list, orderKey, getId = (item) => item?.id) {
+  if (!Array.isArray(list) || !orderKey || typeof uiGetProjectScoped !== 'function') return list;
+  const order = uiGetProjectScoped(orderKey);
+  if (!Array.isArray(order) || !order.length) return list;
+  const rank = new Map(order.map((id, idx) => [String(id), idx]));
+  return [...list].sort((a, b) => {
+    const ra = rank.has(String(getId(a))) ? rank.get(String(getId(a))) : 99999;
+    const rb = rank.has(String(getId(b))) ? rank.get(String(getId(b))) : 99999;
+    return ra - rb;
+  });
+}
+
+function saveTabOrder(orderKey, list, getId = (item) => item?.id) {
+  if (!orderKey || !Array.isArray(list) || typeof uiSetProjectScoped !== 'function') return;
+  uiSetProjectScoped(orderKey, list.map((item) => getId(item)));
+}
+
+function getTabDropTarget(container, clientX, dragId, itemSelector, getItemId) {
+  const items = [...container.querySelectorAll(itemSelector)].filter((el) => getItemId(el) !== dragId);
+  if (!items.length) return null;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const el = items[i];
+    const rect = el.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right) continue;
+    const mid = rect.left + rect.width / 2;
+    if (clientX < mid) return getItemId(el);
+    for (let j = i + 1; j < items.length; j += 1) return getItemId(items[j]);
+    return '__end__';
+  }
+
+  for (const el of items) {
+    const rect = el.getBoundingClientRect();
+    if (clientX < rect.left + rect.width / 2) return getItemId(el);
+  }
+  return '__end__';
+}
+
+function positionTabDropIndicator(line, container, beforeId, itemSelector, getItemId) {
+  const rootRect = container.getBoundingClientRect();
+  const xOffset = container.scrollLeft - rootRect.left;
+
+  if (beforeId === '__end__') {
+    const items = container.querySelectorAll(itemSelector);
+    const last = items[items.length - 1];
+    if (!last) return;
+    const rect = last.getBoundingClientRect();
+    line.style.left = `${rect.right + xOffset + 3}px`;
+    return;
+  }
+
+  let targetEl = null;
+  for (const el of container.querySelectorAll(itemSelector)) {
+    if (getItemId(el) === beforeId) {
+      targetEl = el;
+      break;
+    }
+  }
+  if (!targetEl) return;
+  const rect = targetEl.getBoundingClientRect();
+  line.style.left = `${rect.left + xOffset - 2}px`;
+}
+
+function initTabListDragReorder(container, options = {}) {
+  if (!container || container.dataset.tabDragBound === '1') return;
+  container.dataset.tabDragBound = '1';
+  if (!container.style.position) container.style.position = 'relative';
+
+  const {
+    itemSelector,
+    getItemId = (el) => el.dataset.id || el.dataset.kbId || el.dataset.path,
+    onReorder,
+  } = options;
+  if (!itemSelector || typeof onReorder !== 'function') return;
+
+  let dragId = null;
+  let dropBeforeId = null;
+
+  const clearIndicator = () => {
+    container.querySelectorAll('.tab-list-drop-indicator').forEach((el) => el.remove());
+    dropBeforeId = null;
+  };
+
+  const showIndicator = (beforeId) => {
+    if (!beforeId || beforeId === dragId) {
+      clearIndicator();
+      return;
+    }
+    if (dropBeforeId === beforeId && container.querySelector('.tab-list-drop-indicator')) return;
+    container.querySelectorAll('.tab-list-drop-indicator').forEach((el) => el.remove());
+    dropBeforeId = beforeId;
+    const line = document.createElement('div');
+    line.className = 'tab-list-drop-indicator';
+    line.setAttribute('aria-hidden', 'true');
+    positionTabDropIndicator(line, container, beforeId, itemSelector, getItemId);
+    container.appendChild(line);
+  };
+
+  container.addEventListener('dragstart', (e) => {
+    const item = e.target.closest(itemSelector);
+    if (!item || !container.contains(item)) return;
+    if (e.target.closest('button')) {
+      e.preventDefault();
+      return;
+    }
+    dragId = getItemId(item);
+    dropBeforeId = null;
+    item.classList.add('tab-item-dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', `tab:${dragId}`);
+  });
+
+  container.addEventListener('dragend', () => {
+    dragId = null;
+    container.querySelectorAll(`${itemSelector}.tab-item-dragging`).forEach((el) => {
+      el.classList.remove('tab-item-dragging');
+    });
+    clearIndicator();
+  });
+
+  container.addEventListener('dragover', (e) => {
+    if (!dragId || !e.dataTransfer.types.includes('text/plain')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const beforeId = getTabDropTarget(container, e.clientX, dragId, itemSelector, getItemId);
+    showIndicator(beforeId);
+  });
+
+  container.addEventListener('dragleave', (e) => {
+    if (!container.contains(e.relatedTarget)) clearIndicator();
+  });
+
+  container.addEventListener('drop', (e) => {
+    const raw = e.dataTransfer.getData('text/plain') || '';
+    if (!raw.startsWith('tab:')) return;
+    e.preventDefault();
+    const fromId = raw.slice(4);
+    const toId = dropBeforeId
+      || getTabDropTarget(container, e.clientX, fromId, itemSelector, getItemId);
+    clearIndicator();
+    dragId = null;
+    if (fromId && toId && fromId !== toId) onReorder(fromId, toId);
+  });
+}
+
+window.reorderById = reorderById;
+window.sortByStoredTabOrder = sortByStoredTabOrder;
+window.saveTabOrder = saveTabOrder;
+window.initTabListDragReorder = initTabListDragReorder;

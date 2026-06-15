@@ -8,6 +8,7 @@ const MIRROR_CLICK_SELECTOR = [
   'button:not([disabled])',
   '.nav-item',
   '.note-tab',
+  '.board-tab',
   '.subtab-item',
   '.git-repo-tab',
   '.git-file-tab',
@@ -74,8 +75,6 @@ function showAppContextMenu(x, y, items, onAction) {
 function mirrorPrimaryClick(target) {
   const el = target.closest(MIRROR_CLICK_SELECTOR);
   if (!el || el.disabled) return;
-  if (el.classList.contains('note-tab-close') || el.classList.contains('git-repo-tab-close')) return;
-  if (el.classList.contains('subtab-close')) return;
   el.click();
 }
 

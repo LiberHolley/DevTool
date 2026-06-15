@@ -2,7 +2,6 @@
 
 let notes = [];
 let activeNoteId = null;
-let notesRevision = 0;
 let saveTimer = null;
 let notesPageBound = false;
 let notePreviewOpen = false;
@@ -230,6 +229,16 @@ function bindNotesPageEvents() {
   });
 
   setNotePreviewOpen(getNotePreviewOpenStored());
+
+  initTabListDragReorder(document.getElementById('note-tabs'), {
+    itemSelector: '.note-tab',
+    getItemId: (el) => el.dataset.id,
+    onReorder: (fromId, beforeId) => {
+      notes = reorderById(notes, fromId, beforeId, (n) => n.id);
+      saveTabOrder('notes.tab_order', notes, (n) => n.id);
+      renderNoteTabs();
+    },
+  });
 }
 
 function initNotesPage() {
@@ -271,7 +280,9 @@ async function loadNotesData() {
   try {
     const data = await api(`/notes?project_id=${encodeURIComponent(projectId)}`);
     notes = Array.isArray(data) ? data : (data.notes || []);
-    notesRevision = Array.isArray(data) ? 0 : (data.revision || 0);
+    if (typeof sortByStoredTabOrder === 'function') {
+      notes = sortByStoredTabOrder(notes, 'notes.tab_order', (n) => n.id);
+    }
     if (!notes.length) {
       activeNoteId = null;
       clearStoredActiveNoteId();
@@ -316,28 +327,16 @@ function renderNoteTabs() {
   }
 
   container.innerHTML = notes.map(n => `
-    <div class="note-tab ${n.id === activeNoteId ? 'active' : ''}" data-id="${n.id}">
+    <div class="note-tab ${n.id === activeNoteId ? 'active' : ''}" data-id="${n.id}" draggable="true">
       <span class="note-tab-name">${escapeHtml(getNoteTabTitle(n))}</span>
-      <button type="button" class="note-tab-close btn-icon btn-icon-sm btn-del" data-id="${n.id}" aria-label="关闭" title="关闭">×</button>
     </div>
   `).join('');
 
   container.querySelectorAll('.note-tab').forEach(tab => {
-    tab.addEventListener('click', (e) => {
-      if (e.target.closest('.note-tab-close')) return;
-      switchNote(tab.dataset.id);
-    });
-    tab.addEventListener('dblclick', (e) => {
-      if (e.target.closest('.note-tab-close')) return;
+    tab.addEventListener('click', () => switchNote(tab.dataset.id));
+    tab.addEventListener('dblclick', () => {
       if (tab.dataset.id === activeNoteId) focusNoteTitle(true);
       else switchNote(tab.dataset.id).then(() => focusNoteTitle(true));
-    });
-  });
-
-  container.querySelectorAll('.note-tab-close').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      closeNote(btn.dataset.id);
     });
   });
 
@@ -400,19 +399,6 @@ function scheduleAutoSave() {
   saveTimer = setTimeout(() => flushSave(), 400);
 }
 
-async function handleNotesConflict(err) {
-  if (err?.code !== 'stale_revision' && err?.status !== 409) return false;
-  if (!confirm('笔记已被其他设备修改。\n是否放弃当前编辑并重新加载？')) {
-    return true;
-  }
-  await loadNotesData();
-  if (activeNoteId && notes.some((n) => n.id === activeNoteId)) {
-    loadEditorForNote(activeNoteId);
-  }
-  setSaveStatus('已重新加载', 'saved');
-  return true;
-}
-
 async function flushSave() {
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -429,18 +415,15 @@ async function flushSave() {
         title,
         content,
         tags: [],
-        expected_revision: notesRevision,
       }),
     });
     const idx = notes.findIndex(n => n.id === activeNoteId);
     if (idx >= 0) notes[idx] = updated;
-    if (updated.revision != null) notesRevision = updated.revision;
     renderNoteTabs();
     setSaveStatus('已保存', 'saved');
     updateNoteCount();
     if (typeof updateDashboard === 'function') updateDashboard();
   } catch (e) {
-    if (await handleNotesConflict(e)) return;
     setSaveStatus('保存失败', 'error');
     console.error('自动保存失败:', e);
   }
@@ -458,7 +441,7 @@ async function switchNote(id) {
 async function addNote() {
   const projectId = getActiveProjectId();
   if (!projectId) {
-    alert('请先选择项目');
+    await showAlert('请先选择项目');
     return;
   }
 
@@ -473,10 +456,8 @@ async function addNote() {
         content: '',
         tags: [],
         project_id: projectId,
-        expected_revision: notesRevision,
       }),
     });
-    if (note.revision != null) notesRevision = note.revision;
     notes.unshift(note);
     activeNoteId = note.id;
     saveActiveNoteId();
@@ -485,7 +466,7 @@ async function addNote() {
     updateNoteCount();
     focusNoteTitle(true);
   } catch (e) {
-    alert(`新建失败: ${e.message}`);
+    await showAlert(`新建失败: ${e.message}`);
   }
 }
 
@@ -493,7 +474,7 @@ async function closeNote(id) {
   const note = notes.find(n => n.id === id);
   if (!note) return;
 
-  if (!confirm(`确定关闭并删除「${getNoteTabTitle(note)}」？`)) return;
+  if (!(await showConfirm(`确定关闭并删除「${getNoteTabTitle(note)}」？`, { danger: true }))) return;
 
   if (activeNoteId === id) {
     await flushSave();
@@ -502,10 +483,9 @@ async function closeNote(id) {
   try {
     const projectId = getActiveProjectId();
     const qs = projectId
-      ? `?expected_revision=${encodeURIComponent(notesRevision)}&project_id=${encodeURIComponent(projectId)}`
-      : `?expected_revision=${encodeURIComponent(notesRevision)}`;
+      ? `?project_id=${encodeURIComponent(projectId)}`
+      : '';
     const result = await api(`/notes/${id}${qs}`, { method: 'DELETE' });
-    if (result.revision != null) notesRevision = result.revision;
     notes = notes.filter(n => n.id !== id);
 
     if (activeNoteId === id) {
@@ -520,7 +500,7 @@ async function closeNote(id) {
     updateNoteCount();
     if (typeof updateDashboard === 'function') updateDashboard();
   } catch (e) {
-    alert(`删除失败: ${e.message}`);
+    await showAlert(`删除失败: ${e.message}`);
   }
 }
 
@@ -528,7 +508,6 @@ if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
     const tab = e.target.closest('.note-tab');
     if (!tab || !tab.closest('#page-notes')) return null;
-    if (e.target.closest('.note-tab-close')) return null;
     const noteId = tab.dataset.id;
     return {
       items: [

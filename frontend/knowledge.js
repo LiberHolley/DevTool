@@ -103,6 +103,25 @@ function bindKnowledgePageEvents() {
   document.querySelectorAll('.knowledge-modal-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchKnowledgeModalTab(btn.dataset.kbTab));
   });
+
+  initTabListDragReorder(document.getElementById('knowledge-tabs'), {
+    itemSelector: '.git-repo-tab',
+    getItemId: (el) => el.dataset.kbId,
+    onReorder: (fromId, beforeId) => {
+      knowledgeBases = reorderById(knowledgeBases, fromId, beforeId, (b) => b.id);
+      saveTabOrder('knowledge.tab_order', knowledgeBases, (b) => b.id);
+      renderKnowledgeTabs();
+    },
+  });
+
+  initTabListDragReorder(document.getElementById('knowledge-editor-tabs'), {
+    itemSelector: '.cursor-editor-tab',
+    getItemId: (el) => el.dataset.path,
+    onReorder: (fromId, beforeId) => {
+      knowledgeOpenTabOrder = reorderById(knowledgeOpenTabOrder, fromId, beforeId, (p) => p);
+      renderKnowledgeEditorTabs();
+    },
+  });
 }
 
 function clearKnowledgeSearchResults() {
@@ -192,7 +211,7 @@ async function submitKnowledgeCreate(e) {
     await loadKnowledgeBases();
     selectKnowledgeBase(base.id);
   } catch (err) {
-    alert(`创建失败: ${err.message}`);
+    await showAlert(`创建失败: ${err.message}`);
   }
 }
 
@@ -201,7 +220,7 @@ async function submitKnowledgeImport(e) {
   const name = document.getElementById('knowledge-import-name').value.trim();
   const path = document.getElementById('knowledge-import-path').value.trim();
   if (!name || !path) {
-    alert('请填写名称并选择文件夹');
+    await showAlert('请填写名称并选择文件夹');
     return;
   }
   try {
@@ -214,7 +233,7 @@ async function submitKnowledgeImport(e) {
     await loadKnowledgeBases();
     selectKnowledgeBase(base.id);
   } catch (err) {
-    alert(`导入失败: ${err.message}`);
+    await showAlert(`导入失败: ${err.message}`);
   }
 }
 
@@ -422,6 +441,9 @@ async function loadKnowledgeBases() {
   try {
     const data = await api('/knowledge/bases');
     knowledgeBases = data.bases || [];
+    if (typeof sortByStoredTabOrder === 'function') {
+      knowledgeBases = sortByStoredTabOrder(knowledgeBases, 'knowledge.tab_order', (b) => b.id);
+    }
     renderKnowledgeTabs();
     if (!knowledgeBases.length) {
       activeKnowledgeId = null;
@@ -454,7 +476,7 @@ function renderKnowledgeTabs() {
     return;
   }
   list.innerHTML = knowledgeBases.map((b) => `
-    <div class="git-repo-tab ${b.id === activeKnowledgeId ? 'active' : ''} ${b.missing ? 'missing' : ''}" data-kb-id="${escapeAttr(b.id)}" title="${escapeAttr(b.path)}">
+    <div class="git-repo-tab ${b.id === activeKnowledgeId ? 'active' : ''} ${b.missing ? 'missing' : ''}" data-kb-id="${escapeAttr(b.id)}" title="${escapeAttr(b.path)}" draggable="true">
       <span class="git-repo-tab-name">${escapeHtml(b.name)}${b.missing ? ' ⚠' : ''}</span>
     </div>
   `).join('');
@@ -486,7 +508,7 @@ async function selectKnowledgeBase(id) {
     await refreshKnowledgeFileTree();
     updateKnowledgeStatusBar();
   } catch (err) {
-    alert(`编辑器加载失败: ${err.message}`);
+    await showAlert(`编辑器加载失败: ${err.message}`);
   }
 }
 
@@ -671,12 +693,11 @@ function renderKnowledgeEditorTabs() {
     const dirty = entry?.dirty;
     const active = path === knowledgeActiveFilePath;
     return `
-      <div class="cursor-editor-tab ${active ? 'active' : ''}" data-path="${escapeAttr(path)}">
+      <div class="cursor-editor-tab ${active ? 'active' : ''}" data-path="${escapeAttr(path)}" draggable="true">
         <button type="button" class="cursor-editor-tab-btn" title="${escapeAttr(path)}">
           <span class="cursor-tab-name">${escapeHtml(name)}</span>
           ${dirty ? '<span class="cursor-tab-dirty">●</span>' : ''}
         </button>
-        <button type="button" class="cursor-editor-tab-close btn-icon btn-icon-sm" aria-label="关闭" title="关闭">×</button>
       </div>`;
   }).join('');
 
@@ -684,13 +705,6 @@ function renderKnowledgeEditorTabs() {
     btn.addEventListener('click', () => {
       const tab = btn.closest('.cursor-editor-tab');
       switchKnowledgeEditorTab(tab.dataset.path);
-    });
-  });
-  bar.querySelectorAll('.cursor-editor-tab-close').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const tab = btn.closest('.cursor-editor-tab');
-      closeKnowledgeEditorTab(tab.dataset.path);
     });
   });
 }
@@ -742,7 +756,7 @@ async function openKnowledgeFile(path) {
   try {
     await ensureKnowledgeEditor();
   } catch (err) {
-    alert(err.message);
+    await showAlert(err.message);
     return;
   }
   setKnowledgeSaveStatus('加载中…');
@@ -756,7 +770,7 @@ async function openKnowledgeFile(path) {
       knowledgeOpenTabOrder.push(path);
     } catch (e) {
       setKnowledgeSaveStatus(e.message, 'error');
-      alert(`无法打开: ${e.message}`);
+      await showAlert(`无法打开: ${e.message}`);
       return;
     }
   }
@@ -809,7 +823,10 @@ function knowledgeCreateParentPath() {
 async function createKnowledgeFile() {
   const base = getActiveKnowledgeBase();
   if (!base || base.missing) return;
-  const name = prompt('新文件名（例如 notes.md）');
+  const name = await showPrompt('', '', {
+    title: '新文件',
+    message: '新文件名（例如 notes.md）',
+  });
   if (!name?.trim()) return;
   const parent = knowledgeCreateParentPath();
   const sep = parent.includes('/') ? '/' : '\\';
@@ -823,14 +840,17 @@ async function createKnowledgeFile() {
     await refreshKnowledgeFileTree();
     await openKnowledgeFile(path);
   } catch (e) {
-    alert(`创建失败: ${e.message}`);
+    await showAlert(`创建失败: ${e.message}`);
   }
 }
 
 async function createKnowledgeFolder() {
   const base = getActiveKnowledgeBase();
   if (!base || base.missing) return;
-  const name = prompt('新文件夹名称');
+  const name = await showPrompt('', '', {
+    title: '新文件夹',
+    message: '新文件夹名称',
+  });
   if (!name?.trim()) return;
   const parent = knowledgeCreateParentPath();
   const sep = parent.includes('/') ? '/' : '\\';
@@ -844,7 +864,7 @@ async function createKnowledgeFolder() {
     knowledgeFocusedDir = path;
     await refreshKnowledgeFileTree();
   } catch (e) {
-    alert(`创建失败: ${e.message}`);
+    await showAlert(`创建失败: ${e.message}`);
   }
 }
 
@@ -872,14 +892,31 @@ function setKnowledgeImportPath(path) {
 
 if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
-    const tab = e.target.closest('[data-kb-id]');
-    if (tab && tab.closest('#page-knowledge .git-repo-tabs-list')) {
-      const id = tab.dataset.kbId;
+    const kbTab = e.target.closest('[data-kb-id]');
+    if (kbTab && kbTab.closest('#page-knowledge .git-repo-tabs-list')) {
+      const id = kbTab.dataset.kbId;
       return {
         items: [{ id: 'open', label: t('ctx.openKnowledge') }],
         state: { id },
         onAction: (action, ctx) => {
           if (action === 'open') selectKnowledgeBase(ctx.id);
+        },
+      };
+    }
+
+    const editorTab = e.target.closest('.cursor-editor-tab');
+    if (editorTab && editorTab.closest('#page-knowledge')) {
+      const path = editorTab.dataset.path;
+      return {
+        items: [
+          { id: 'open', label: t('ctx.openFileShort') },
+          { id: '_sep' },
+          { id: 'close', label: t('ctx.closeTab'), danger: true },
+        ],
+        state: { path },
+        onAction: (action, ctx) => {
+          if (action === 'open') switchKnowledgeEditorTab(ctx.path);
+          if (action === 'close') closeKnowledgeEditorTab(ctx.path);
         },
       };
     }
@@ -903,7 +940,7 @@ if (typeof registerAppContextHandler === 'function') {
         if (action === 'open') ctx.row.click();
         if (action === 'copy-path') copyAppClipboard(ctx.path);
         if (action === 'delete' && !ctx.isDir) {
-          if (!confirm(`确定将「${ctx.path.split(/[/\\]/).pop()}」移到回收站？`)) return;
+          if (!(await showConfirm(`确定将「${ctx.path.split(/[/\\]/).pop()}」移到回收站？`, { danger: true }))) return;
           try {
             await api('/files/recycle-delete', {
               method: 'POST',
@@ -920,7 +957,7 @@ if (typeof registerAppContextHandler === 'function') {
             renderKnowledgeEditorTabs();
             await refreshKnowledgeFileTree();
           } catch (err) {
-            alert(err.message);
+            await showAlert(err.message);
           }
         }
       },
