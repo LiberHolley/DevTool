@@ -296,6 +296,16 @@ class CursorChatBody(BaseModel):
     model: Optional[str] = None
 
 
+class CursorContextUsageBody(BaseModel):
+    cwd: Optional[str] = None
+    file_path: Optional[str] = None
+    project_id: Optional[str] = None
+    mode: Optional[str] = None
+    model: Optional[str] = None
+    pending_message: Optional[str] = None
+    history: Optional[list[dict]] = None
+
+
 class CursorPreferencesBody(BaseModel):
     model: Optional[str] = None
     mode: Optional[str] = None
@@ -1067,6 +1077,18 @@ def cursor_set_preferences(body: CursorPreferencesBody):
 @app.post("/api/cursor/session/clear")
 def cursor_clear_session(body: CursorSessionClearBody):
     return cursor_agent.clear_session(body.project_id, body.cwd, body.file_path)
+
+
+@app.post("/api/cursor/context-usage")
+def cursor_context_usage(body: CursorContextUsageBody):
+    return cursor_agent.get_context_usage(
+        body.cwd,
+        body.file_path,
+        body.mode,
+        body.model,
+        body.pending_message,
+        body.history,
+    )
 
 
 @app.post("/api/cursor/chat")

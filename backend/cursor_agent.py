@@ -31,6 +31,10 @@ CURSOR_HTTP_TIMEOUT = 30.0
 
 MAX_FILE_CONTEXT_CHARS = 12000
 DEFAULT_MODEL = "composer-2.5"
+DEFAULT_CONTEXT_LIMIT = 200_000
+SDK_BASE_SYSTEM_TOKENS = 467
+SDK_TOOL_DEFINITIONS_TOKENS = 7600
+SDK_SUBAGENT_TOKENS = 824
 VALID_MODES = ("agent", "plan", "ask", "debug", "multitask")
 SDK_MODES = frozenset({"agent", "plan"})
 DEFAULT_MODE = "agent"
@@ -397,6 +401,104 @@ def _read_file_snippet(file_path: str, max_chars: int = MAX_FILE_CONTEXT_CHARS) 
     if len(text) > max_chars:
         return text[:max_chars] + "\n…（已截断）"
     return text
+
+
+def _estimate_tokens(text: str) -> int:
+    if not text:
+        return 0
+    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    other = len(text) - cjk
+    return max(0, (cjk + 1) // 2 + (other + 3) // 4)
+
+
+def _context_limit_for_model(model: Optional[str]) -> int:
+    resolved = _resolve_model(model)
+    if resolved.startswith("composer"):
+        return 200_000
+    if resolved.startswith("gpt-4"):
+        return 128_000
+    return DEFAULT_CONTEXT_LIMIT
+
+
+def _format_token_count(tokens: int) -> str:
+    if tokens >= 1000:
+        value = tokens / 1000
+        text = f"{value:.1f}".rstrip("0").rstrip(".")
+        return f"~{text}K"
+    return str(tokens)
+
+
+def get_context_usage(
+    cwd: Optional[str],
+    file_path: Optional[str],
+    mode: Optional[str],
+    model: Optional[str],
+    pending_message: Optional[str],
+    history: Optional[list[dict[str, Any]]],
+) -> dict[str, Any]:
+    user_id = get_user_id()
+    cfg = _load_config(user_id)
+    chat_mode = _normalize_mode(mode or cfg.get("mode"))
+    resolved_model = _resolve_model(model or cfg.get("model"))
+    limit = _context_limit_for_model(resolved_model)
+
+    prefix = MODE_PROMPT_PREFIX.get(chat_mode, "")
+    system_tokens = SDK_BASE_SYSTEM_TOKENS + _estimate_tokens(prefix)
+    tool_tokens = SDK_TOOL_DEFINITIONS_TOKENS
+    rules_tokens = 0
+    skills_tokens = 0
+    mcp_tokens = 0
+    subagent_tokens = SDK_SUBAGENT_TOKENS if chat_mode == "multitask" else 0
+    summarized_tokens = 0
+
+    work_cwd = (cwd or "").strip()
+    workspace_lines: list[str] = []
+    if work_cwd:
+        workspace_lines.append(f"工作目录: {work_cwd}")
+    if file_path:
+        workspace_lines.append(f"当前打开的文件: {file_path}")
+    snippet = _read_file_snippet(file_path) if file_path else None
+    if snippet:
+        workspace_lines.append(f"文件内容:\n```\n{snippet}\n```")
+    workspace_tokens = _estimate_tokens("\n\n".join(workspace_lines))
+
+    conv_parts: list[str] = []
+    for item in history or []:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "user").strip()
+        content = str(item.get("content") or "").strip()
+        if content:
+            conv_parts.append(f"{role}: {content}")
+    pending = (pending_message or "").strip()
+    if pending:
+        conv_parts.append(f"pending: {pending}")
+    conversation_tokens = _estimate_tokens("\n\n".join(conv_parts)) + workspace_tokens
+
+    categories = [
+        {"id": "system_prompt", "label": "System prompt", "tokens": system_tokens, "color": "#8b949e"},
+        {"id": "tool_definitions", "label": "Tool definitions", "tokens": tool_tokens, "color": "#a371f7"},
+        {"id": "rules", "label": "Rules", "tokens": rules_tokens, "color": "#3fb950"},
+        {"id": "skills", "label": "Skills", "tokens": skills_tokens, "color": "#d4a72c"},
+        {"id": "mcp", "label": "MCP", "tokens": mcp_tokens, "color": "#f778ba"},
+        {"id": "subagent_definitions", "label": "Subagent definitions", "tokens": subagent_tokens, "color": "#539bf5"},
+        {"id": "summarized_conversation", "label": "Summarized conversation", "tokens": summarized_tokens, "color": "#f85149"},
+        {"id": "conversation", "label": "Conversation", "tokens": conversation_tokens, "color": "#db6d28"},
+    ]
+
+    used = sum(item["tokens"] for item in categories)
+    percent = min(100, round((used / limit) * 100)) if limit else 0
+
+    return {
+        "model": resolved_model,
+        "limit_tokens": limit,
+        "used_tokens": used,
+        "percent_full": percent,
+        "used_label": _format_token_count(used),
+        "limit_label": _format_token_count(limit),
+        "categories": categories,
+        "estimated": True,
+    }
 
 
 def _build_prompt(message: str, cwd: str, file_path: Optional[str], mode: str) -> str:
