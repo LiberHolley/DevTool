@@ -405,8 +405,9 @@ function initMainNav() {
     });
   });
 
-  document.getElementById('vault-sidebar-btn')?.addEventListener('click', () => switchPage('vault'));
-  document.getElementById('knowledge-sidebar-btn')?.addEventListener('click', () => switchPage('knowledge'));
+  document.querySelectorAll('.global-bar .nav-item[data-page]').forEach((item) => {
+    item.addEventListener('click', () => switchPage(item.dataset.page));
+  });
 }
 
 document.getElementById('sidebar-logo-btn')?.addEventListener('click', () => switchPage('dashboard'));
