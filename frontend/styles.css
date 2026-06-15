@@ -6353,8 +6353,17 @@ body.cursor-chat-resizing {
 
 .cursor-chat-bubble.is-thinking {
   min-height: 28px;
-  display: flex;
+}
+
+.cursor-chat-thinking-inline {
+  display: inline-flex;
   align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  vertical-align: middle;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .cursor-chat-bubble.is-pending {

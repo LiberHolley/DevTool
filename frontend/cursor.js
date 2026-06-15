@@ -996,6 +996,17 @@ function cursorChatThinkingLabel(generating = false) {
   return typeof t === 'function' ? t(key) : (generating ? '生成回复中' : '正在思考');
 }
 
+function cursorChatInlineThinkingHtml(generating = false) {
+  const label = cursorChatThinkingLabel(generating);
+  return `<span class="cursor-chat-thinking-inline" aria-hidden="true"><span class="cursor-chat-thinking-indicator-dots"><span></span><span></span><span></span></span><span>${escapeHtml(label)}</span></span>`;
+}
+
+function buildAssistantBubbleInner(content, isGenerating = false) {
+  let inner = content ? escapeHtml(content) : '';
+  if (isGenerating) inner += cursorChatInlineThinkingHtml(true);
+  return inner;
+}
+
 function updateCursorChatThinkingUI() {
   const panel = document.getElementById('cursor-chat-panel');
   const status = document.getElementById('cursor-chat-thinking-status');
@@ -1008,8 +1019,8 @@ function updateCursorChatThinkingUI() {
   const generating = busy && Boolean(last?.role === 'assistant' && last.content);
 
   if (panel) panel.classList.toggle('is-thinking', busy);
-  if (status) status.classList.toggle('hidden', !busy);
-  if (statusLabel) statusLabel.textContent = cursorChatThinkingLabel(generating);
+  if (status) status.classList.toggle('hidden', !busy || generating);
+  if (statusLabel) statusLabel.textContent = cursorChatThinkingLabel(false);
   if (toolbarChatBtn) toolbarChatBtn.classList.toggle('is-busy', busy);
   if (activityChatBtn) activityChatBtn.classList.toggle('is-busy', busy);
 }
@@ -1553,8 +1564,8 @@ function renderCursorChatMessages() {
     const isThinking = msg.role === 'assistant' && cursorChatTyping && isLast && !msg.content;
     const isGenerating = msg.role === 'assistant' && cursorChatTyping && isLast && Boolean(msg.content);
     let bubbleInner = '';
-    if (msg.content) {
-      bubbleInner = escapeHtml(msg.content);
+    if (msg.content || isGenerating) {
+      bubbleInner = buildAssistantBubbleInner(msg.content, isGenerating);
     }
     const messageClass = `cursor-chat-message ${msg.role}${isThinking ? ' is-pending' : ''}`;
     const bubbleClass = isThinking
@@ -1589,10 +1600,12 @@ function updateStreamingAssistantBubble(text, tabPath) {
   const row = container.querySelector(`[data-msg-id="${last.id}"]`);
   const bubble = row?.querySelector('.cursor-chat-bubble');
   if (!bubble) return;
+  const isGenerating = cursorChatTyping && Boolean(text);
   if (text) {
     row?.classList.remove('is-pending');
-    bubble.classList.remove('is-thinking', 'is-pending');
-    bubble.textContent = text;
+    bubble.classList.remove('is-pending');
+    bubble.classList.toggle('is-thinking', isGenerating);
+    bubble.innerHTML = buildAssistantBubbleInner(text, isGenerating);
   } else {
     row?.classList.add('is-pending');
     bubble.classList.add('is-pending');
