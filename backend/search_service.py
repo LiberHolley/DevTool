@@ -10,6 +10,7 @@ import data_layout
 
 _NAV_PAGES = [
     {"id": "page:dashboard", "type": "page", "page": "dashboard", "title": "概览"},
+    {"id": "page:boards", "type": "page", "page": "boards", "title": "看板"},
     {"id": "page:notes", "type": "page", "page": "notes", "title": "笔记"},
     {"id": "page:files", "type": "page", "page": "files", "title": "文件"},
     {"id": "page:code", "type": "page", "page": "code", "title": "Code"},

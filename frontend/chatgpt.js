@@ -167,12 +167,12 @@ async function saveChatGptApiKey() {
 }
 
 async function disconnectChatGpt() {
-  if (!confirm('确定断开 OpenAI API Key 连接？')) return;
+  if (!(await showConfirm('确定断开 OpenAI API Key 连接？'))) return;
   try {
     await api('/chatgpt/api-key', { method: 'DELETE' });
     await refreshChatGptAccount();
   } catch (e) {
-    alert(`断开失败: ${e.message}`);
+    await showAlert(`断开失败: ${e.message}`);
   }
 }
 
@@ -340,7 +340,7 @@ async function sendChatGptMessage() {
     if (last?.role === 'assistant' && !last.content) {
       chatgptMessages.pop();
     }
-    alert(`发送失败: ${e.message}`);
+    await showAlert(`发送失败: ${e.message}`);
   } finally {
     chatgptTyping = false;
     updateChatGptConnectUI();

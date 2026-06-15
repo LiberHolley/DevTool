@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from request_scope import get_user_data_dir
 
+import board_manager
 import data_layout
 
 DEFAULT_CONFIG = {
@@ -224,6 +225,9 @@ def create_project(
     if not settings.get("active_project_id"):
         settings["active_project_id"] = project["id"]
         _save_settings(settings)
+
+    data_layout.ensure_project_dir(project["id"])
+    board_manager.ensure_default_board(project["id"])
 
     return _enrich_project(project)
 

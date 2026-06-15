@@ -149,12 +149,12 @@ function renderAppsGrid() {
   grid.querySelectorAll('.app-card .btn-del').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      if (!confirm('从列表中移除此软件？')) return;
+      if (!(await showConfirm('从列表中移除此软件？', { danger: true }))) return;
       try {
         await api(`/apps/${btn.dataset.id}${appsProjectQuery()}`, { method: 'DELETE' });
         await loadApps();
       } catch (err) {
-        alert(`移除失败: ${err.message}`);
+        await showAlert(`移除失败: ${err.message}`);
       }
     });
   });
@@ -164,7 +164,7 @@ async function launchApp(appId) {
   try {
     await api(`/apps/${appId}/launch${appsProjectQuery()}`, { method: 'POST' });
   } catch (e) {
-    alert(`启动失败: ${e.message}`);
+    await showAlert(`启动失败: ${e.message}`);
   }
 }
 
@@ -241,7 +241,7 @@ async function addAppFromInstalled(app) {
     closeAppsModal();
     await loadApps();
   } catch (e) {
-    alert(`添加失败: ${e.message}`);
+    await showAlert(`添加失败: ${e.message}`);
   }
 }
 
@@ -250,7 +250,7 @@ async function rescanInstalled() {
     await api('/apps/scan', { method: 'POST' });
     await loadInstalledApps();
   } catch (e) {
-    alert(`扫描失败: ${e.message}`);
+    await showAlert(`扫描失败: ${e.message}`);
   }
 }
 
@@ -261,7 +261,7 @@ async function pickPath(kind) {
     manualPickPath = result.path;
     showManualPreview(result.path);
   } catch (e) {
-    alert(`选择失败: ${e.message}`);
+    await showAlert(`选择失败: ${e.message}`);
   }
 }
 
@@ -294,7 +294,7 @@ async function addManualApp() {
     closeAppsModal();
     await loadApps();
   } catch (e) {
-    alert(`添加失败: ${e.message}`);
+    await showAlert(`添加失败: ${e.message}`);
   }
 }
 
@@ -312,11 +312,11 @@ if (typeof registerAppContextHandler === 'function') {
           { id: 'remove', label: t('ctx.removeFromList'), danger: true },
         ],
         state: { id },
-        onAction: (action, ctx) => {
+        onAction: async (action, ctx) => {
           if (action === 'launch') launchApp(ctx.id);
           if (action === 'remove') {
-            if (!confirm('从列表中移除此软件？')) return;
-            api(`/apps/${ctx.id}${appsProjectQuery()}`, { method: 'DELETE' }).then(() => loadApps()).catch((err) => alert(err.message));
+            if (!(await showConfirm('从列表中移除此软件？', { danger: true }))) return;
+            api(`/apps/${ctx.id}${appsProjectQuery()}`, { method: 'DELETE' }).then(() => loadApps()).catch((err) => showAlert(err.message));
           }
         },
       };

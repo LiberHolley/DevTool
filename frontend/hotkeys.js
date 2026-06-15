@@ -112,12 +112,12 @@ function buildOverridesFromBindings(bindings) {
   return overrides;
 }
 
-function setHotkeyBinding(id, binding) {
+async function setHotkeyBinding(id, binding) {
   if (!HOTKEY_DEF_MAP[id] || !binding) return false;
   const bindings = getHotkeyBindings();
   const conflict = HOTKEY_DEFS.find((def) => def.id !== id && bindings[def.id] === binding);
   if (conflict) {
-    alert(typeof t === 'function' ? t('hotkeys.conflict', { action: t(conflict.labelKey) }) : `快捷键已被「${conflict.labelKey}」使用`);
+    await showAlert(typeof t === 'function' ? t('hotkeys.conflict', { action: t(conflict.labelKey) }) : `快捷键已被「${conflict.labelKey}」使用`);
     return false;
   }
   bindings[id] = binding;
@@ -132,8 +132,8 @@ function resetHotkeyBinding(id) {
   renderHotkeysSettings();
 }
 
-function resetAllHotkeys() {
-  if (!confirm(typeof t === 'function' ? t('hotkeys.resetAllConfirm') : '确定恢复全部快捷键为默认？')) return;
+async function resetAllHotkeys() {
+  if (!(await showConfirm(typeof t === 'function' ? t('hotkeys.resetAllConfirm') : '确定恢复全部快捷键为默认？'))) return;
   writeHotkeyOverrides({});
   hotkeyRecording = null;
   renderHotkeysSettings();
@@ -390,10 +390,12 @@ function onGlobalKeydown(e) {
       return;
     }
     if (!binding) return;
-    if (setHotkeyBinding(hotkeyRecording, binding)) {
-      hotkeyRecording = null;
-      renderHotkeysSettings();
-    }
+    void (async () => {
+      if (await setHotkeyBinding(hotkeyRecording, binding)) {
+        hotkeyRecording = null;
+        renderHotkeysSettings();
+      }
+    })();
     return;
   }
 

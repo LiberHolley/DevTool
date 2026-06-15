@@ -6,7 +6,7 @@ const PRESET_COLORS = [
 ];
 
 /** 依赖当前项目的侧边栏页面（不含密码库等全局功能） */
-const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'notes'];
+const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes'];
 
 let projects = [];
 let activeProject = null;
@@ -77,7 +77,7 @@ async function pickFolder(fieldId) {
     if (result.cancelled) return;
     setPathField(fieldId, result.path);
   } catch (e) {
-    alert(`选择文件夹失败: ${e.message}`);
+    await showAlert(`选择文件夹失败: ${e.message}`);
   }
 }
 
@@ -119,7 +119,9 @@ function refreshAllForActiveProject() {
   updateProjectEmptyState();
 
   if (typeof clearNoteEditor === 'function') clearNoteEditor();
+  if (typeof clearBoardsView === 'function') clearBoardsView();
   if (typeof loadNotes === 'function') loadNotes();
+  if (typeof loadBoards === 'function') loadBoards();
   if (typeof loadApps === 'function') loadApps();
   if (typeof updateDashboard === 'function') updateDashboard();
 
@@ -207,7 +209,7 @@ async function switchProject(projectId) {
     closeProjectModal();
     refreshAllForActiveProject();
   } catch (e) {
-    alert(`切换项目失败: ${e.message}`);
+    await showAlert(`切换项目失败: ${e.message}`);
   }
 }
 
@@ -305,7 +307,7 @@ async function openProjectEdit(projectId) {
       activeProject = await api(`/projects/active/${projectId}`, { method: 'PUT' });
       refreshAllForActiveProject();
     } catch (e) {
-      alert(`切换项目失败: ${e.message}`);
+      await showAlert(`切换项目失败: ${e.message}`);
       return;
     }
   }
@@ -316,10 +318,10 @@ async function openProjectEdit(projectId) {
   document.getElementById('project-modal').classList.remove('hidden');
 }
 
-function buildProjectBody() {
+async function buildProjectBody() {
   const name = document.getElementById('pd-name').value.trim();
   if (!name) {
-    alert('请填写项目名称');
+    await showAlert('请填写项目名称');
     return null;
   }
 
@@ -333,7 +335,7 @@ function buildProjectBody() {
 
 async function saveProjectForm(e) {
   e.preventDefault();
-  const body = buildProjectBody();
+  const body = await buildProjectBody();
   if (!body) return;
 
   try {
@@ -356,14 +358,14 @@ async function saveProjectForm(e) {
       await switchProject(created.id);
     }
   } catch (err) {
-    alert(`保存失败: ${err.message}`);
+    await showAlert(`保存失败: ${err.message}`);
   }
 }
 
 async function confirmDeleteProject(projectId) {
   const p = projects.find(x => x.id === projectId);
   if (!p) return;
-  if (!confirm(`确定删除项目「${p.name}」？\n（不会删除磁盘上的文件，仅从 DevTool 移除）`)) return;
+  if (!(await showConfirm(`确定删除项目「${p.name}」？\n（不会删除磁盘上的文件，仅从 DevTool 移除）`, { danger: true }))) return;
 
   try {
     await api(`/projects/${projectId}`, { method: 'DELETE' });
@@ -373,7 +375,7 @@ async function confirmDeleteProject(projectId) {
     await loadProjects();
     showProjectListView();
   } catch (e) {
-    alert(`删除失败: ${e.message}`);
+    await showAlert(`删除失败: ${e.message}`);
   }
 }
 

@@ -267,7 +267,7 @@ async function addVaultEntry() {
     if (created?.id) vaultEditingEntries.add(created.id);
     await loadVaultEntries();
   } catch (err) {
-    alert(err.message);
+    await showAlert(err.message);
   }
 }
 
@@ -277,7 +277,7 @@ async function addVaultFieldRow(entryId, label = '新字段') {
 
   const trimmedLabel = (label || '').trim() || '新字段';
   if (entry.fields?.some((f) => (f.label || '').trim() === trimmedLabel)) {
-    alert(`已有「${trimmedLabel}」字段`);
+    await showAlert(`已有「${trimmedLabel}」字段`);
     return;
   }
 
@@ -295,7 +295,7 @@ async function addVaultFieldRow(entryId, label = '新字段') {
     });
     await loadVaultEntries();
   } catch (err) {
-    alert(err.message);
+    await showAlert(err.message);
   }
 }
 
@@ -315,7 +315,7 @@ async function removeVaultFieldRow(entryId, fieldId) {
     });
     await loadVaultEntries();
   } catch (err) {
-    alert(err.message);
+    await showAlert(err.message);
   }
 }
 
@@ -323,12 +323,12 @@ async function deleteVaultEntry(entryId) {
   const entry = vaultEntries.find((e) => e.id === entryId);
   if (!entry) return;
   const label = entry.name || '未命名';
-  if (!confirm(`确定删除「${label}」？`)) return;
+  if (!(await showConfirm(`确定删除「${label}」？`, { danger: true }))) return;
   try {
     await vaultApi(`/vault/entries/${entryId}`, { method: 'DELETE' });
     await loadVaultEntries();
   } catch (err) {
-    alert(err.message);
+    await showAlert(err.message);
   }
 }
 
@@ -344,7 +344,7 @@ async function persistVaultOrder(table) {
     });
     updateVaultIndexNumbers();
   } catch (err) {
-    alert(err.message || '保存排序失败');
+    await showAlert(err.message || '保存排序失败');
     await loadVaultEntries();
   }
 }
@@ -426,7 +426,7 @@ async function copyVaultText(text, btn) {
       setTimeout(() => { btn.textContent = prev || '复制'; }, 1500);
     }
   } catch {
-    alert('复制失败');
+    await showAlert('复制失败');
   }
 }
 
@@ -440,7 +440,7 @@ async function showVaultTotpCode(secret, btn) {
     await copyVaultText(res.code, btn);
     if (btn) btn.textContent = res.code;
   } catch (err) {
-    alert(err.message || '无法生成验证码');
+    await showAlert(err.message || '无法生成验证码');
   }
 }
 
@@ -651,7 +651,7 @@ function bindVaultPageEvents() {
         body: JSON.stringify({ old_password: oldPwd, new_password: newPwd }),
       });
       document.getElementById('vault-master-modal').classList.add('hidden');
-      alert('密码库独立密码已修改');
+      await showAlert('密码库独立密码已修改');
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove('hidden');
@@ -852,13 +852,16 @@ function renderVaultTable() {
   table.querySelectorAll('.vault-name-input').forEach(resizeVaultNameInput);
 
   table.querySelectorAll('.vault-add-field-select').forEach((select) => {
-    select.addEventListener('change', () => {
+    select.addEventListener('change', async () => {
       const entryId = select.dataset.entryId;
       const value = select.value;
       select.value = '';
       if (!value || !entryId) return;
       if (value === '__custom__') {
-        const custom = prompt('自定义字段名称', '新字段');
+        const custom = await showPrompt('', '新字段', {
+          title: '自定义字段名称',
+          inputLabel: '字段名称',
+        });
         if (custom !== null) addVaultFieldRow(entryId, custom.trim() || '新字段');
       } else {
         addVaultFieldRow(entryId, value);

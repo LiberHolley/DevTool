@@ -70,39 +70,6 @@ def _default_shell_argv() -> list[str]:
     return [shell, "-i"]
 
 
-def _shell_init_bytes(argv: list[str]) -> bytes:
-    """Inject high-contrast prompt and input colors after shell spawn."""
-    exe = (argv[0] or "").lower()
-    if "powershell" in exe or "pwsh" in exe:
-        script = (
-            "$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::UTF8; "
-            "try { "
-            "Set-PSReadLineOption -Colors @{"
-            "Command='White';Default='Gray';Emphasis='Cyan';"
-            "Member='Cyan';Number='White';Parameter='DarkGray';"
-            "String='Green';Type='Yellow';Variable='Green'"
-            "} "
-            "} catch {}; "
-            "function global:prompt { "
-            "Write-Host ([char]27 + '[33mPS ' + [char]27 + '[0m') -NoNewline; "
-            "Write-Host ([char]27 + '[36m' + $executionContext.SessionState.Path.CurrentLocation + [char]27 + '[0m') -NoNewline; "
-            "Write-Host ([char]27 + '[33m>' + [char]27 + '[0m') -NoNewline; "
-            "return ' ' "
-            "}"
-            "`r"
-        )
-        return script.encode("utf-8")
-    if "bash" in exe:
-        script = (
-            "export PS1='\\[\\e[33m\\]\\u@\\h\\[\\e[0m\\] "
-            "\\[\\e[36m\\]\\w\\[\\e[0m\\]\\[\\e[33m\\]\\$\\[\\e[0m\\] '; "
-            "export PROMPT_COMMAND=''; "
-            "`r"
-        )
-        return script.encode("utf-8")
-    return b""
-
-
 class PtySession:
     """One interactive shell session."""
 
@@ -157,9 +124,6 @@ class PtySession:
             self._proc = PtyProcess.spawn(argv, **spawn_kwargs)
             if hasattr(self._proc, "read_blocking"):
                 self._proc.read_blocking = False
-            init_bytes = _shell_init_bytes(argv)
-            if init_bytes:
-                self._write_sync(init_bytes)
             return
 
         if self._backend == "posix":
@@ -179,9 +143,6 @@ class PtySession:
             )
             os.close(slave)
             self._master_fd = master
-            init_bytes = _shell_init_bytes(argv)
-            if init_bytes:
-                self._write_sync(init_bytes)
             return
 
         raise RuntimeError(
