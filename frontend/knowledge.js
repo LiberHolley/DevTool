@@ -545,7 +545,7 @@ async function refreshKnowledgeFileTree() {
       children.classList.remove('hidden');
       children.dataset.loaded = '1';
       const row = rootNode.querySelector('.cursor-tree-row');
-      if (row) row.querySelector('.cursor-tree-chevron').textContent = '▾';
+      if (row) row.querySelector('.cursor-tree-chevron').textContent = '▼';
     }
     bindKnowledgeTreeEvents(tree);
     await restoreKnowledgeTreeExpandedState(tree);
@@ -565,7 +565,7 @@ function createKnowledgeTreeNode(entry, depth, isRoot = false) {
     const label = isRoot ? entry.name : entry.name;
     node.innerHTML = `
       <button type="button" class="cursor-tree-row" style="padding-left:${pad}px">
-        <span class="cursor-tree-chevron" aria-hidden="true">${isRoot ? '▾' : '▸'}</span>
+        <span class="cursor-tree-chevron" aria-hidden="true">${isRoot ? '▼' : '▶'}</span>
         <span class="cursor-tree-icon" aria-hidden="true">📁</span>
         <span class="cursor-tree-label">${escapeHtml(label)}</span>
       </button>
@@ -625,7 +625,7 @@ function bindKnowledgeTreeEvents(container) {
       const expanded = children && !children.classList.contains('hidden');
       if (expanded) {
         children.classList.add('hidden');
-        row.querySelector('.cursor-tree-chevron').textContent = '▸';
+        row.querySelector('.cursor-tree-chevron').textContent = '▶';
         knowledgeExpandedDirs.delete(path);
         saveKnowledgeExpandedDirs();
       } else {
@@ -644,7 +644,7 @@ async function expandKnowledgeTreeNode(node) {
 
   if (children.dataset.loaded === '1' && children.children.length) {
     children.classList.remove('hidden');
-    row.querySelector('.cursor-tree-chevron').textContent = '▾';
+    row.querySelector('.cursor-tree-chevron').textContent = '▼';
     knowledgeExpandedDirs.add(path);
     saveKnowledgeExpandedDirs();
     return;
@@ -652,7 +652,7 @@ async function expandKnowledgeTreeNode(node) {
 
   children.innerHTML = '<div class="cursor-tree-loading">…</div>';
   children.classList.remove('hidden');
-  row.querySelector('.cursor-tree-chevron').textContent = '▾';
+  row.querySelector('.cursor-tree-chevron').textContent = '▼';
 
   try {
     const data = await api(`/files?path=${encodeURIComponent(path)}`);

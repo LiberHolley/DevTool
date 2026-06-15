@@ -5826,11 +5826,22 @@ body.code-bottom-resizing {
   color: var(--bg-secondary);
 }
 
-.cursor-tree-chevron {
-  width: 12px;
+/* 文件树 / Git diff 折叠三角 */
+.cursor-tree-chevron,
+.git-diff-file-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  font-size: 10px;
   color: var(--text-muted);
+  line-height: 1;
+}
+
+.cursor-tree-chevron {
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  font-size: 15px;
 }
 
 .cursor-tree-chevron.placeholder {

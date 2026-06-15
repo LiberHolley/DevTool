@@ -1528,7 +1528,7 @@ function createFileTreeNode(entry, depth) {
     node.dataset.depth = String(depth);
     node.innerHTML = `
       <button type="button" class="cursor-tree-row" style="padding-left:${pad}px">
-        <span class="cursor-tree-chevron" aria-hidden="true">▸</span>
+        <span class="cursor-tree-chevron" aria-hidden="true">▶</span>
         <span class="cursor-tree-icon" aria-hidden="true">📁</span>
         <span class="cursor-tree-label">${escapeHtml(entry.name)}</span>
       </button>
@@ -1586,7 +1586,7 @@ function bindTreeEvents(tree) {
       const expanded = children && !children.classList.contains('hidden');
       if (expanded) {
         children.classList.add('hidden');
-        row.querySelector('.cursor-tree-chevron').textContent = '▸';
+        row.querySelector('.cursor-tree-chevron').textContent = '▶';
         expandedDirs.delete(path);
         saveExpandedDirs();
       } else {
@@ -1605,7 +1605,7 @@ async function expandTreeNode(node) {
 
   if (children.dataset.loaded === '1' && children.children.length) {
     children.classList.remove('hidden');
-    row.querySelector('.cursor-tree-chevron').textContent = '▾';
+    row.querySelector('.cursor-tree-chevron').textContent = '▼';
     expandedDirs.add(path);
     saveExpandedDirs();
     return;
@@ -1613,7 +1613,7 @@ async function expandTreeNode(node) {
 
   children.innerHTML = '<div class="cursor-tree-loading">…</div>';
   children.classList.remove('hidden');
-  row.querySelector('.cursor-tree-chevron').textContent = '▾';
+  row.querySelector('.cursor-tree-chevron').textContent = '▼';
 
   try {
     const data = await api(`/files?path=${encodeURIComponent(path)}`);
