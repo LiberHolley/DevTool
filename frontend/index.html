@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=84">
+  <link rel="stylesheet" href="styles.css?v=98">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -550,14 +550,11 @@
           <div id="git-shell-disabled-overlay" class="git-shell-disabled-overlay hidden">
             <p id="git-shell-disabled-msg" class="git-shell-disabled-msg"></p>
           </div>
-          <div class="git-toolbar git-file-tabs-bar">
-            <div id="git-file-tabs-list" class="git-file-tabs-list"></div>
-            <button id="repo-refresh" class="btn btn-sm git-refresh-btn">刷新</button>
-          </div>
         <div class="git-body">
           <aside class="git-sidebar">
             <div class="git-sidebar-branch-bar">
               <span class="git-branch-label">分支</span>
+              <button id="repo-refresh" class="btn btn-sm git-refresh-btn" type="button">刷新</button>
               <select id="repo-branch" class="input branch-select"></select>
             </div>
             <div class="git-sidebar-history">
@@ -576,24 +573,33 @@
             </div>
           </aside>
           <div class="git-main">
-            <div class="git-main-header">
-              <div class="git-commit-box">
-                <textarea id="repo-commit-msg" class="commit-input" placeholder="提交信息..." rows="2"></textarea>
-                <button id="repo-commit-btn" class="btn btn-primary">提交</button>
-              </div>
-              <div class="git-bulk-actions">
-                <button id="repo-stage-all" class="btn btn-sm">Stage All</button>
-                <button id="repo-unstage-all" class="btn btn-sm">Unstage All</button>
-                <button id="repo-discard-all" class="btn btn-sm btn-danger-outline">Discard All</button>
-              </div>
+            <div class="git-toolbar git-file-tabs-bar">
+              <div id="git-file-tabs-list" class="git-file-tabs-list"></div>
             </div>
-            <div class="git-split">
-              <div class="git-diff-area">
-                <div class="diff-header">
-                  <span id="diff-header-path">选择文件查看变更</span>
-                  <div id="diff-file-actions" class="diff-file-actions hidden"></div>
+            <div id="git-detail-panel" class="git-detail-panel">
+              <div id="git-commit-meta" class="git-commit-meta hidden"></div>
+              <div id="git-working-controls" class="git-working-controls hidden">
+                <textarea id="repo-commit-msg" class="commit-input git-commit-msg-input" placeholder="提交信息..." rows="3"></textarea>
+                <div class="git-working-author-row">
+                  <span id="git-commit-author" class="git-commit-author"></span>
+                  <div class="git-working-author-actions">
+                    <div class="git-diff-mode-switch" role="group" aria-label="Diff 显示方式">
+                      <button type="button" class="git-diff-mode-btn active" data-diff-mode="inline">内联</button>
+                      <button type="button" class="git-diff-mode-btn" data-diff-mode="split">并排</button>
+                    </div>
+                    <button id="repo-commit-btn" class="btn btn-primary">提交</button>
+                  </div>
                 </div>
-                <pre id="diff-content" class="diff-content"></pre>
+                <div class="git-diff-toolbar">
+                  <button type="button" class="btn btn-sm git-fold-all-btn" id="git-fold-all-btn">折叠全部</button>
+                  <div class="git-diff-toolbar-right">
+                    <button id="repo-discard-all" class="btn btn-sm btn-danger-outline">丢弃全部</button>
+                    <button id="repo-stage-all" class="btn btn-sm">暂存全部</button>
+                  </div>
+                </div>
+              </div>
+              <div id="git-diff-stack" class="git-diff-stack">
+                <div class="git-diff-empty">选择左侧提交或工作区查看变更</div>
               </div>
             </div>
           </div>
@@ -1597,16 +1603,16 @@
   <script src="subtabs.js?v=22"></script>
   <script src="projects.js?v=25"></script>
   <script src="files.js?v=34"></script>
-  <script src="cursor.js?v=16"></script>
+  <script src="cursor.js?v=17"></script>
   <script src="chatgpt.js?v=4"></script>
-  <script src="knowledge.js?v=8"></script>
+  <script src="knowledge.js?v=9"></script>
   <script src="terminal.js?v=33"></script>
-  <script src="repos.js?v=29"></script>
+  <script src="repos.js?v=41"></script>
   <script src="vault.js?v=18"></script>
   <script src="notes.js?v=26"></script>
   <script src="boards.js?v=24"></script>
   <script src="dashboard.js?v=6"></script>
-  <script src="apps.js?v=22"></script>
+  <script src="apps.js?v=24"></script>
   <script src="hotkeys.js?v=2"></script>
 </body>
 </html>

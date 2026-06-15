@@ -2,17 +2,28 @@
 
 const LANE_COLORS = ['#58a6ff', '#bc8cff', '#3fb950', '#d29922', '#f85149', '#79c0ff'];
 const LANE_W = 14;
-const REF_LABEL_W = 92;
 const ROW_H = 52;
 
 let gitProjectId = null;
 let gitRepos = [];
 let activeRepoId = null;
 let selectedHash = 'WORKING';
+let selectedCommitHashes = new Set();
+let commitSelectionAnchor = null;
+let commitRange = null;
 let selectedFile = null;
 let selectedStaged = false;
 let repoStatus = null;
 let commitFiles = [];
+let graphCommits = [];
+let commitDetail = null;
+let gitUser = null;
+let selectedTab = 'overview';
+let allDiffsCollapsed = false;
+let collapsedDiffPaths = new Set();
+let lastDiffByKey = new Map();
+let diffViewMode = 'inline';
+const DIFF_VIEW_MODE_KEY = 'devtools_git_diff_mode';
 let pendingRepoAddPath = '';
 let pendingRepoAddName = '';
 
@@ -20,22 +31,126 @@ const STATUS_LABELS = {
   modified: 'M', added: 'A', deleted: 'D', untracked: '?',
   renamed: 'R', copied: 'C', conflict: 'U', changed: '~',
 };
+const STATUS_NAMES_ZH = {
+  modified: '修改',
+  added: '新增',
+  deleted: '删除',
+  renamed: '重命名',
+  copied: '复制',
+  untracked: '未跟踪',
+  conflict: '冲突',
+  changed: '变更',
+};
 const STATUS_COLORS = {
   modified: 'var(--warning)', added: 'var(--success)', deleted: 'var(--danger)',
   untracked: 'var(--text-muted)', renamed: 'var(--accent)', copied: 'var(--accent)',
   conflict: 'var(--danger)', changed: 'var(--text-secondary)',
 };
 
+function fileDiffKey(file) {
+  return `${file.staged ? '1' : '0'}:${file.path}`;
+}
+
+function statusNameZh(status) {
+  return STATUS_NAMES_ZH[status] || STATUS_NAMES_ZH.changed;
+}
+
+function fileTitleText(file) {
+  const label = statusNameZh(file.status);
+  if (file.old_path && file.old_path !== file.path) {
+    return `[${label}] ${file.old_path} → ${file.path}`;
+  }
+  return `[${label}] ${file.path}`;
+}
+
+function formatCommitDetailTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
 function initRepos() {
+  diffViewMode = loadDiffViewMode();
   bindRepoEvents();
+  syncDiffModeSwitchUI();
+}
+
+function loadDiffViewMode() {
+  if (typeof uiGetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal('git.diff_view_mode');
+    if (v === 'inline' || v === 'split') return v;
+  }
+  const stored = localStorage.getItem(DIFF_VIEW_MODE_KEY);
+  if (stored === 'inline' || stored === 'split') return stored;
+  return 'inline';
+}
+
+function saveDiffViewMode() {
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('git.diff_view_mode', diffViewMode);
+  }
+  localStorage.setItem(DIFF_VIEW_MODE_KEY, diffViewMode);
+}
+
+function setDiffViewMode(mode) {
+  if (mode !== 'inline' && mode !== 'split') return;
+  if (diffViewMode === mode) return;
+  diffViewMode = mode;
+  saveDiffViewMode();
+  syncDiffModeSwitchUI();
+  if (lastDiffByKey.size) rerenderDiffContents(lastDiffByKey);
+}
+
+function syncDiffModeSwitchUI() {
+  document.querySelectorAll('.git-diff-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.diffMode === diffViewMode);
+  });
+}
+
+function renderDiffModeSwitchHtml() {
+  return `
+    <div class="git-diff-mode-switch" role="group" aria-label="Diff 显示方式">
+      <button type="button" class="git-diff-mode-btn ${diffViewMode === 'inline' ? 'active' : ''}" data-diff-mode="inline">内联</button>
+      <button type="button" class="git-diff-mode-btn ${diffViewMode === 'split' ? 'active' : ''}" data-diff-mode="split">并排</button>
+    </div>`;
+}
+
+function renderCommitMetaFooterHtml() {
+  const foldLabel = allDiffsCollapsed ? '展开全部' : '折叠全部';
+  return `
+    <div class="git-commit-meta-footer">
+      <button type="button" class="btn btn-sm git-fold-all-btn">${escapeHtml(foldLabel)}</button>
+      ${renderDiffModeSwitchHtml()}
+    </div>`;
+}
+
+function rerenderDiffContents(diffByKey) {
+  document.querySelectorAll('.git-diff-file').forEach((block) => {
+    const key = block.dataset.key;
+    const content = block.querySelector('.diff-content');
+    if (!content || !diffByKey.has(key)) return;
+    content.innerHTML = renderDiff(diffByKey.get(key));
+  });
 }
 
 function bindRepoEvents() {
   document.getElementById('repo-refresh').addEventListener('click', () => refreshGitView());
   document.getElementById('repo-stage-all').addEventListener('click', () => stageFiles([]));
-  document.getElementById('repo-unstage-all').addEventListener('click', () => unstageFiles([]));
   document.getElementById('repo-discard-all').addEventListener('click', discardAllWorking);
   document.getElementById('repo-commit-btn').addEventListener('click', commitRepo);
+  document.getElementById('git-detail-panel')?.addEventListener('click', (e) => {
+    const modeBtn = e.target.closest('.git-diff-mode-btn');
+    if (modeBtn) setDiffViewMode(modeBtn.dataset.diffMode);
+    if (e.target.closest('.git-fold-all-btn')) toggleCollapseAllDiffs();
+  });
   document.getElementById('repo-branch').addEventListener('change', checkoutBranch);
   document.getElementById('git-wd-row').addEventListener('click', () => selectCommit('WORKING'));
 
@@ -257,7 +372,7 @@ function showGitEmpty(message) {
     '<span class="git-file-tabs-empty">—</span>';
   document.getElementById('repo-branch').innerHTML = '';
   updateWorkingGraphLink([], 0);
-  clearDiff();
+  resetDetailPanel();
   updateGitShellState(message);
 }
 
@@ -420,8 +535,7 @@ async function refreshGitView() {
     renderBranches(branches);
     renderWorkingRow();
     renderCommitTree(graph);
-    await loadCommitFiles();
-    updateBulkActions();
+    await loadCommitView();
   } catch (e) {
     console.error('刷新 Git 视图失败:', e);
     document.getElementById('git-commit-tree').innerHTML =
@@ -649,7 +763,93 @@ function updateWorkingGraphLink(rows, graphWidth) {
   if (icon) icon.style.color = color;
 }
 
+function commitSubject(message) {
+  if (!message) return '';
+  return String(message).split(/\r?\n/)[0].trim();
+}
+
+function getCurrentBranchName() {
+  return document.getElementById('repo-branch')?.value || repoStatus?.branch || '';
+}
+
+function getCommitBranchRefs(refs) {
+  if (!refs?.length) return [];
+  return refs.filter((ref) => ref.type !== 'tag');
+}
+
+function isRefCurrentBranch(ref, currentBranch) {
+  if (!currentBranch) return ref.type === 'head';
+  const name = ref.name || '';
+  if (ref.type === 'head' || ref.type === 'branch') return name === currentBranch;
+  if (ref.type === 'remote') {
+    return name === currentBranch
+      || name === `origin/${currentBranch}`
+      || name.endsWith(`/${currentBranch}`);
+  }
+  return false;
+}
+
+function branchRefDisplayKey(ref) {
+  if (ref.type === 'remote' && ref.name.startsWith('origin/')) return ref.name.slice(7);
+  return ref.name;
+}
+
+function dedupeBranchRefs(refs) {
+  const rank = { head: 0, branch: 1, remote: 2 };
+  const best = new Map();
+  for (const ref of refs) {
+    const key = branchRefDisplayKey(ref);
+    const prev = best.get(key);
+    if (!prev || (rank[ref.type] ?? 9) < (rank[prev.type] ?? 9)) {
+      best.set(key, ref);
+    }
+  }
+  return [...best.values()];
+}
+
+function sortBranchRefsForDisplay(refs, currentBranch) {
+  return dedupeBranchRefs(refs).sort((a, b) => {
+    const aCur = isRefCurrentBranch(a, currentBranch) ? 0 : 1;
+    const bCur = isRefCurrentBranch(b, currentBranch) ? 0 : 1;
+    if (aCur !== bCur) return aCur - bCur;
+    return refSortRank(a.type) - refSortRank(b.type) || a.name.localeCompare(b.name);
+  });
+}
+
+function renderCommitRowRight(refs, date) {
+  const branches = getCommitBranchRefs(refs);
+  if (!branches.length) {
+    return `<span class="git-commit-time">${escapeHtml(formatCommitTime(date))}</span>`;
+  }
+  const currentBranch = getCurrentBranchName();
+  const sorted = sortBranchRefsForDisplay(branches, currentBranch);
+  const badges = sorted.map((ref) => {
+    const label = formatRefDisplayName(ref.name);
+    const isCurrent = isRefCurrentBranch(ref, currentBranch);
+    const cls = ref.type === 'remote' ? 'git-ref-branch git-ref-remote' : ref.type === 'head' ? 'git-ref-head' : 'git-ref-branch';
+    return `<span class="git-commit-branch git-ref ${cls}${isCurrent ? ' is-current' : ''}" title="${escapeAttr(ref.name)}">${escapeHtml(label)}</span>`;
+  }).join('');
+  return `<span class="git-commit-branches">${badges}</span>`;
+}
+
 function renderCommitTree(commits) {
+  graphCommits = commits;
+  if (selectedHash !== 'WORKING' && commits.length) {
+    const valid = new Set(commits.map((c) => c.hash));
+    for (const hash of [...selectedCommitHashes]) {
+      if (!valid.has(hash)) selectedCommitHashes.delete(hash);
+    }
+    if (!selectedCommitHashes.size) {
+      const fallback = valid.has(selectedHash) ? selectedHash : commits[0].hash;
+      selectedHash = fallback;
+      selectedCommitHashes = new Set([fallback]);
+    } else if (!selectedCommitHashes.has(selectedHash)) {
+      selectedHash = getPrimaryCommitHash() || selectedHash;
+    }
+    if (commitSelectionAnchor && !valid.has(commitSelectionAnchor)) {
+      commitSelectionAnchor = getPrimaryCommitHash();
+    }
+  }
   const container = document.getElementById('git-commit-tree');
   if (!commits.length) {
     container.innerHTML = '<div class="loading">暂无提交</div>';
@@ -660,25 +860,24 @@ function renderCommitTree(commits) {
   const rows = computeGraphRows(commits);
   const maxLanes = Math.max(...rows.map(r => r.laneCount), 1);
   const graphLaneWidth = maxLanes * LANE_W + 10;
-  const graphWidth = graphLaneWidth + REF_LABEL_W;
+  const graphWidth = graphLaneWidth;
   const svg = renderGraphSvg(rows);
 
   updateWorkingGraphLink(rows, graphWidth);
 
   const rowsHtml = rows.map((row) => {
     const c = row.commit;
-    const isActive = selectedHash === c.hash;
-    const dotX = row.col * LANE_W + 8;
-    const nodeRefsHtml = buildGraphNodeRefsHtml(c.refs, dotX);
+    const isPrimary = getPrimaryCommitHash() === c.hash;
+    const isSelected = selectedCommitHashes.has(c.hash);
 
     return `
-      <div class="git-commit-row ${isActive ? 'active' : ''}" data-hash="${c.hash}" style="height:${ROW_H}px">
-        <div class="git-commit-graph-spacer" style="width:${graphWidth}px">${nodeRefsHtml}</div>
+      <div class="git-commit-row ${isSelected ? 'selected' : ''} ${isPrimary ? 'active' : ''}" data-hash="${c.hash}" style="height:${ROW_H}px">
+        <div class="git-commit-graph-spacer" style="width:${graphWidth}px"></div>
         <div class="git-commit-body">
-          <div class="git-commit-msg">${escapeHtml(c.message)}</div>
+          <div class="git-commit-msg" title="${escapeAttr(c.message || '')}">${escapeHtml(commitSubject(c.message))}</div>
           <div class="git-commit-meta">
-            <span>${escapeHtml(c.author)}</span>
-            <span>${formatCommitTime(c.date)}</span>
+            <span class="git-commit-author" title="${escapeAttr(c.author || '')}">${escapeHtml(c.author || '')}</span>
+            ${renderCommitRowRight(c.refs, c.date)}
           </div>
         </div>
         <span class="git-file-badge">${c.file_count || 0}</span>
@@ -693,9 +892,10 @@ function renderCommitTree(commits) {
     </div>
   `;
 
-  container.querySelectorAll('.git-commit-row').forEach(row => {
-    row.addEventListener('click', () => selectCommit(row.dataset.hash));
+  container.querySelectorAll('.git-commit-row').forEach((row) => {
+    row.addEventListener('click', (e) => handleCommitRowClick(row.dataset.hash, e));
   });
+  syncCommitRowSelectionUI();
 }
 
 function formatCommitTime(iso) {
@@ -704,42 +904,185 @@ function formatCommitTime(iso) {
   return d.toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+function isCommitRangeSelection() {
+  return selectedHash !== 'WORKING' && selectedCommitHashes.size > 1 && commitRange;
+}
+
+function getPrimaryCommitHash() {
+  if (selectedHash === 'WORKING') return null;
+  const range = getSelectedCommitRange();
+  if (range) return range.to;
+  if (selectedCommitHashes.size === 1) {
+    return [...selectedCommitHashes][0];
+  }
+  if (selectedCommitHashes.has(selectedHash)) return selectedHash;
+  return [...selectedCommitHashes][0] || selectedHash;
+}
+
+function pickNewestSelectedHash() {
+  let newest = null;
+  let newestTs = -Infinity;
+  for (const hash of selectedCommitHashes) {
+    const commit = graphCommits.find((c) => c.hash === hash);
+    if (!commit?.date) continue;
+    const ts = new Date(commit.date).getTime();
+    if (ts > newestTs) {
+      newestTs = ts;
+      newest = hash;
+    }
+  }
+  return newest || [...selectedCommitHashes][0] || selectedHash;
+}
+
+function getSelectedCommitRange() {
+  if (selectedHash === 'WORKING' || selectedCommitHashes.size <= 1) return null;
+  const hashes = [...selectedCommitHashes];
+  let oldest = hashes[0];
+  let newest = hashes[0];
+  let oldestTs = Infinity;
+  let newestTs = -Infinity;
+  for (const hash of hashes) {
+    const commit = graphCommits.find((c) => c.hash === hash);
+    if (!commit?.date) continue;
+    const ts = new Date(commit.date).getTime();
+    if (ts < oldestTs) {
+      oldestTs = ts;
+      oldest = hash;
+    }
+    if (ts > newestTs) {
+      newestTs = ts;
+      newest = hash;
+    }
+  }
+  if (oldest === newest) return null;
+  return { from: oldest, to: newest };
+}
+
+function commitRangeQuery(range) {
+  return `from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
+}
+
+function syncCommitRowSelectionUI() {
+  document.getElementById('git-wd-row')?.classList.toggle('active', selectedHash === 'WORKING');
+  const primary = getPrimaryCommitHash();
+  document.querySelectorAll('.git-commit-row').forEach((row) => {
+    const hash = row.dataset.hash;
+    row.classList.toggle('selected', selectedCommitHashes.has(hash));
+    row.classList.toggle('active', hash === primary && selectedHash !== 'WORKING');
+  });
+}
+
+function getCommitListIndex(hash) {
+  return graphCommits.findIndex((c) => c.hash === hash);
+}
+
+function selectCommitRange(fromHash, toHash) {
+  const fromIdx = getCommitListIndex(fromHash);
+  const toIdx = getCommitListIndex(toHash);
+  if (fromIdx < 0 || toIdx < 0) return;
+  const lo = Math.min(fromIdx, toIdx);
+  const hi = Math.max(fromIdx, toIdx);
+  selectedCommitHashes = new Set(graphCommits.slice(lo, hi + 1).map((c) => c.hash));
+}
+
+function handleCommitRowClick(hash, event) {
+  if (event.shiftKey && commitSelectionAnchor && commitSelectionAnchor !== 'WORKING') {
+    selectCommitRange(commitSelectionAnchor, hash);
+    selectedHash = hash;
+    commitSelectionAnchor = hash;
+  } else if (event.ctrlKey || event.metaKey) {
+    if (selectedCommitHashes.has(hash)) {
+      selectedCommitHashes.delete(hash);
+      if (selectedCommitHashes.size === 0) {
+        selectedCommitHashes.add(hash);
+      } else if (!selectedCommitHashes.has(selectedHash)) {
+        selectedHash = pickNewestSelectedHash();
+      }
+    } else {
+      selectedCommitHashes.add(hash);
+      selectedHash = hash;
+    }
+    commitSelectionAnchor = hash;
+  } else {
+    selectedCommitHashes = new Set([hash]);
+    selectedHash = hash;
+    commitSelectionAnchor = hash;
+  }
+  selectedTab = 'overview';
+  selectedFile = null;
+  collapsedDiffPaths = new Set();
+  allDiffsCollapsed = false;
+  syncCommitRowSelectionUI();
+  void loadCommitView();
+}
+
 async function selectCommit(hash) {
   selectedHash = hash;
+  selectedCommitHashes = hash === 'WORKING' ? new Set() : new Set([hash]);
+  commitSelectionAnchor = hash === 'WORKING' ? null : hash;
+  commitRange = null;
+  selectedTab = 'overview';
   selectedFile = null;
-  document.getElementById('git-wd-row').classList.toggle('active', hash === 'WORKING');
-  document.querySelectorAll('.git-commit-row').forEach(r => {
-    r.classList.toggle('active', r.dataset.hash === hash);
-  });
-  await loadCommitFiles();
-  updateBulkActions();
-  clearDiff();
+  collapsedDiffPaths = new Set();
+  allDiffsCollapsed = false;
+  syncCommitRowSelectionUI();
+  await loadCommitView();
 }
 
-function updateBulkActions() {
-  const editable = selectedHash === 'WORKING';
-  document.getElementById('repo-commit-msg').disabled = !editable;
-  document.getElementById('repo-commit-btn').disabled = !editable;
-  document.querySelector('.git-bulk-actions').style.display = editable ? 'flex' : 'none';
-  document.querySelector('.git-commit-box').style.display = editable ? 'flex' : 'none';
-}
-
-async function loadCommitFiles() {
+async function loadCommitView() {
   const tabs = document.getElementById('git-file-tabs-list');
-  tabs.innerHTML = '<span class="git-file-tabs-loading">加载文件...</span>';
+  tabs.innerHTML = '<span class="git-file-tabs-loading">加载中...</span>';
+  const stack = document.getElementById('git-diff-stack');
+  if (stack) stack.innerHTML = '<div class="git-diff-loading">加载变更...</div>';
 
   try {
-    commitFiles = await gitApi(`/commits/${selectedHash}/files`);
-    renderFileTabs();
-    if (selectedFile) {
-      const still = commitFiles.find(f => f.path === selectedFile);
-      if (still) await selectFile(still.path, still.staged);
-      else clearDiff();
-    } else if (commitFiles.length) {
-      await selectFile(commitFiles[0].path, commitFiles[0].staged);
+    let files;
+    let detail;
+    if (selectedHash === 'WORKING') {
+      commitRange = null;
+      [files, detail] = await Promise.all([
+        gitApi('/commits/WORKING/files'),
+        gitApi('/user'),
+      ]);
+      gitUser = detail;
+      commitDetail = null;
+    } else {
+      const range = getSelectedCommitRange();
+      if (range) {
+        commitRange = range;
+        const q = commitRangeQuery(range);
+        [files, detail] = await Promise.all([
+          gitApi(`/commit-range/files?${q}`),
+          gitApi(`/commit-range/detail?${q}`),
+        ]);
+      } else {
+        commitRange = null;
+        const primary = getPrimaryCommitHash() || selectedHash;
+        [files, detail] = await Promise.all([
+          gitApi(`/commits/${primary}/files`),
+          gitApi(`/commits/${primary}/detail`),
+        ]);
+      }
+      commitFiles = files;
+      commitDetail = detail;
+      if (!commitDetail.is_range) {
+        const graphCommit = graphCommits.find((c) => c.hash === getPrimaryCommitHash());
+        if (graphCommit?.refs?.length && !commitDetail.refs?.length) {
+          commitDetail.refs = graphCommit.refs;
+        }
+      }
+      if (commitDetail.is_range) {
+        commitDetail.selection_count = selectedCommitHashes.size;
+      }
     }
+    if (selectedHash === 'WORKING') {
+      commitFiles = files;
+    }
+    renderFileTabs();
+    await renderDetailPanel();
   } catch (e) {
     tabs.innerHTML = `<span class="git-file-tabs-empty">错误: ${escapeHtml(e.message)}</span>`;
+    if (stack) stack.innerHTML = `<div class="git-diff-error">错误: ${escapeHtml(e.message)}</div>`;
   }
 }
 
@@ -755,91 +1098,281 @@ function renderFileTabs() {
     return;
   }
 
-  const editable = selectedHash === 'WORKING';
+  const overviewActive = selectedTab === 'overview';
+  const overviewBtn = `
+    <button type="button" class="git-file-tab ${overviewActive ? 'active' : ''}" data-tab="overview">
+      <span class="git-file-tab-name">综合</span>
+    </button>`;
 
-  tabs.innerHTML = commitFiles.map(f => {
+  const fileTabs = commitFiles.map((f) => {
     const label = STATUS_LABELS[f.status] || '~';
     const color = STATUS_COLORS[f.status] || 'var(--text-secondary)';
-    const isSel = selectedFile === f.path;
+    const tabKey = fileDiffKey(f);
+    const isSel = selectedTab === tabKey;
     const name = fileTabLabel(f.path);
     return `
-      <button type="button" class="git-file-tab ${isSel ? 'active' : ''}" data-path="${escapeAttr(f.path)}" data-staged="${f.staged || false}" title="${escapeAttr(f.path)}">
+      <button type="button" class="git-file-tab ${isSel ? 'active' : ''}" data-tab="${escapeAttr(tabKey)}" data-path="${escapeAttr(f.path)}" data-staged="${f.staged || false}" title="${escapeAttr(f.path)}">
         <span class="git-file-tab-status" style="color:${color}">${label}</span>
         <span class="git-file-tab-name">${escapeHtml(name)}</span>
-        ${editable ? `
-          <span class="git-file-tab-actions">
-            ${f.staged
-              ? `<button type="button" class="btn-icon" data-action="unstage" title="Unstage">−</button>`
-              : `<button type="button" class="btn-icon" data-action="stage" title="Stage">+</button>`}
-            <button type="button" class="btn-icon btn-del" data-action="discard" title="Discard" aria-label="Discard">↩</button>
-          </span>` : ''}
-      </button>
-    `;
+      </button>`;
   }).join('');
 
-  tabs.querySelectorAll('.git-file-tab').forEach(el => {
-    el.addEventListener('click', (e) => {
-      if (e.target.closest('.git-file-tab-actions')) return;
-      selectFile(el.dataset.path, el.dataset.staged === 'true');
-    });
-    el.querySelectorAll('.btn-icon').forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const path = el.dataset.path;
-        const action = btn.dataset.action;
-        if (action === 'stage') await stageFiles([path]);
-        if (action === 'unstage') await unstageFiles([path]);
-        if (action === 'discard') {
-          if (!(await showConfirm(`丢弃 ${path} 的本地修改？`, { danger: true }))) return;
-          await discardFiles([path]);
-        }
-      });
+  tabs.innerHTML = overviewBtn + fileTabs;
+
+  tabs.querySelectorAll('.git-file-tab').forEach((el) => {
+    el.addEventListener('click', () => {
+      selectedTab = el.dataset.tab;
+      if (el.dataset.path) {
+        selectedFile = el.dataset.path;
+        selectedStaged = el.dataset.staged === 'true';
+      } else {
+        selectedFile = null;
+      }
+      renderFileTabs();
+      void renderDetailPanel();
     });
   });
 }
 
-async function selectFile(path, staged) {
-  selectedFile = path;
-  selectedStaged = staged;
-  renderFileTabs();
+async function renderDetailPanel() {
+  const metaEl = document.getElementById('git-commit-meta');
+  const workingEl = document.getElementById('git-working-controls');
+  const stackEl = document.getElementById('git-diff-stack');
+  if (!metaEl || !workingEl || !stackEl) return;
 
-  document.getElementById('diff-header-path').textContent = path;
-  updateDiffFileActions(path, staged);
-  const content = document.getElementById('diff-content');
-  content.innerHTML = '<span class="diff-loading">加载中...</span>';
+  if (selectedHash === 'WORKING') {
+    metaEl.classList.add('hidden');
+    workingEl.classList.remove('hidden');
+    updateWorkingAuthorRow();
+    syncWorkingBulkToolbar();
+    document.getElementById('repo-commit-msg').disabled = false;
+    document.getElementById('repo-commit-btn').disabled = false;
+  } else {
+    workingEl.classList.add('hidden');
+    metaEl.classList.remove('hidden');
+    metaEl.innerHTML = renderCommitMetaHtml(commitDetail);
+    updateFoldAllButtonLabel();
+  }
+
+  syncDetailPanelLayoutMode();
+
+  stackEl.innerHTML = '<div class="git-diff-loading">加载 diff...</div>';
+  await renderDiffStack();
+  syncDiffModeSwitchUI();
+  syncFoldAllVisibility();
+}
+
+function updateWorkingAuthorRow() {
+  const el = document.getElementById('git-commit-author');
+  if (!el || !gitUser) return;
+  const name = gitUser.name || '未配置';
+  const email = gitUser.email || '';
+  el.textContent = email ? `${name} <${email}>` : name;
+}
+
+function syncWorkingBulkToolbar() {
+  const toolbar = document.querySelector('#git-working-controls .git-diff-toolbar');
+  if (!toolbar) return;
+  const show = selectedHash === 'WORKING' && selectedTab === 'overview';
+  toolbar.classList.toggle('hidden', !show);
+}
+
+function syncDetailPanelLayoutMode() {
+  const panel = document.getElementById('git-detail-panel');
+  if (!panel) return;
+  panel.classList.toggle('is-overview-scroll', selectedTab === 'overview');
+}
+
+function renderCommitMetaHtml(detail) {
+  if (!detail) return '<div class="git-diff-empty">无提交信息</div>';
+  const refs = detail.refs || [];
+  const refsHtml = refs.length
+    ? refs.map((r) => `<span class="git-meta-ref">${escapeHtml(r.name)}</span>`).join('')
+    : '<span class="git-meta-muted">—</span>';
+  const parents = (detail.parents || []).join(', ') || '—';
+  const body = detail.body || detail.subject || '';
+  const bodyHtml = body.split('\n').map((line, idx) => {
+    if (idx === 0) {
+      const prefix = detail.is_range && detail.selection_count > 1
+        ? `<span class="git-commit-range-badge">已选 ${detail.selection_count} 个提交</span> `
+        : '';
+      return `<div class="git-commit-subject">${prefix}${escapeHtml(line)}</div>`;
+    }
+    if (!line.trim()) return '';
+    return `<div class="git-commit-body-line">${escapeHtml(line)}</div>`;
+  }).join('');
+
+  const diffFromRow = detail.is_range && detail.diff_from
+    ? `<div class="git-meta-row"><dt>DiffFrom</dt><dd><code title="${escapeAttr(detail.range_from || '')}..${escapeAttr(detail.range_to || '')}">${escapeHtml(detail.diff_from)}</code></dd></div>`
+    : '';
+
+  return `
+    <dl class="git-meta-grid">
+      ${diffFromRow}
+      <div class="git-meta-row"><dt>Commit</dt><dd><code>${escapeHtml(detail.hash || '')}</code></dd></div>
+      <div class="git-meta-row"><dt>Tree</dt><dd><code>${escapeHtml(detail.tree || '—')}</code></dd></div>
+      <div class="git-meta-row"><dt>Author</dt><dd>${escapeHtml(detail.author || '—')}</dd></div>
+      <div class="git-meta-row"><dt>Date</dt><dd>${escapeHtml(formatCommitDetailTime(detail.date))}</dd></div>
+      <div class="git-meta-row"><dt>Parent</dt><dd><code>${escapeHtml(parents)}</code></dd></div>
+      <div class="git-meta-row"><dt>Branches</dt><dd class="git-meta-refs">${refsHtml}</dd></div>
+      <div class="git-meta-row"><dt>Stats</dt><dd>
+        <span>${detail.files_changed || 0} files changed</span>
+        <span class="git-stat-del">-${detail.deletions || 0}</span>
+        <span class="git-stat-add">+${detail.insertions || 0}</span>
+      </dd></div>
+    </dl>
+    <div class="git-commit-message">${bodyHtml}</div>
+    ${renderCommitMetaFooterHtml()}
+  `;
+}
+
+function filesForCurrentTab() {
+  if (selectedTab === 'overview') return commitFiles;
+  return commitFiles.filter((f) => fileDiffKey(f) === selectedTab);
+}
+
+function isFileCollapsed(file) {
+  const key = fileDiffKey(file);
+  if (selectedTab !== 'overview') return false;
+  return allDiffsCollapsed || collapsedDiffPaths.has(key);
+}
+
+function fileActionButtonsHtml(file) {
+  if (selectedHash !== 'WORKING') return '';
+  if (file.staged) {
+    return `
+      <button type="button" class="btn btn-sm" data-action="unstage">取消暂存</button>
+      <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">丢弃</button>`;
+  }
+  return `
+    <button type="button" class="btn btn-sm" data-action="stage">暂存</button>
+    <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">丢弃</button>`;
+}
+
+function renderDiffFileBlock(file, diffText) {
+  const key = fileDiffKey(file);
+  const collapsed = isFileCollapsed(file);
+  const title = fileTitleText(file);
+  const color = STATUS_COLORS[file.status] || 'var(--text-secondary)';
+
+  return `
+    <div class="git-diff-file" data-key="${escapeAttr(key)}" data-path="${escapeAttr(file.path)}" data-staged="${file.staged || false}">
+      <div class="git-diff-file-header">
+        <button type="button" class="git-diff-file-toggle" aria-expanded="${collapsed ? 'false' : 'true'}" title="${collapsed ? '展开' : '折叠'}">${collapsed ? '▶' : '▼'}</button>
+        <span class="git-diff-file-status" style="color:${color}">${escapeHtml(statusNameZh(file.status))}</span>
+        <span class="git-diff-file-path" title="${escapeAttr(file.path)}">${escapeHtml(title.replace(/^\[[^\]]+\]\s*/, ''))}</span>
+        <div class="git-diff-file-actions">${fileActionButtonsHtml(file)}</div>
+      </div>
+      <div class="git-diff-file-body ${collapsed ? 'is-collapsed' : ''}">
+        <div class="diff-content">${renderDiff(diffText || '(无 diff 内容)')}</div>
+      </div>
+    </div>`;
+}
+
+async function fetchFileDiff(file) {
+  if (selectedHash === 'WORKING') {
+    const data = await gitApi(`/diff?path=${encodeURIComponent(file.path)}&staged=${file.staged}`);
+    return data.diff;
+  }
+  if (isCommitRangeSelection()) {
+    const q = `${commitRangeQuery(commitRange)}&path=${encodeURIComponent(file.path)}`;
+    const data = await gitApi(`/commit-range/diff?${q}`);
+    return data.diff;
+  }
+  const primary = getPrimaryCommitHash() || selectedHash;
+  const data = await gitApi(`/commits/${primary}/diff?path=${encodeURIComponent(file.path)}`);
+  return data.diff;
+}
+
+async function renderDiffStack() {
+  const stackEl = document.getElementById('git-diff-stack');
+  if (!stackEl) return;
+
+  const files = filesForCurrentTab();
+  if (!files.length) {
+    stackEl.innerHTML = '<div class="git-diff-empty">无文件变更</div>';
+    return;
+  }
+
+  stackEl.innerHTML = '<div class="git-diff-loading">加载 diff...</div>';
 
   try {
-    let diff;
-    if (selectedHash === 'WORKING') {
-      const data = await gitApi(`/diff?path=${encodeURIComponent(path)}&staged=${staged}`);
-      diff = data.diff;
+    const diffs = await Promise.all(files.map(async (file) => {
+      try {
+        return await fetchFileDiff(file);
+      } catch (e) {
+        return `错误: ${e.message}`;
+      }
+    }));
+
+    let html = '';
+    const diffByKey = new Map(files.map((file, idx) => [fileDiffKey(file), diffs[idx]]));
+
+    if (selectedHash === 'WORKING' && selectedTab === 'overview') {
+      const unstaged = files.filter((f) => !f.staged);
+      const staged = files.filter((f) => f.staged);
+
+      if (unstaged.length) {
+        html += '<div class="git-diff-section-label">未暂存</div>';
+        unstaged.forEach((file) => {
+          html += renderDiffFileBlock(file, diffByKey.get(fileDiffKey(file)));
+        });
+      }
+      if (staged.length) {
+        html += '<div class="git-diff-section-label">已暂存</div>';
+        staged.forEach((file) => {
+          html += renderDiffFileBlock(file, diffByKey.get(fileDiffKey(file)));
+        });
+      }
     } else {
-      const data = await gitApi(`/commits/${selectedHash}/diff?path=${encodeURIComponent(path)}`);
-      diff = data.diff;
+      html = files.map((file) => renderDiffFileBlock(file, diffByKey.get(fileDiffKey(file)))).join('');
     }
-    content.innerHTML = renderDiff(diff || '(无 diff 内容)');
+
+    stackEl.innerHTML = html;
+    lastDiffByKey = diffByKey;
+    bindDiffStackEvents(stackEl);
+    updateFoldAllButtonLabel();
   } catch (e) {
-    content.innerHTML = `<span class="diff-error">错误: ${escapeHtml(e.message)}</span>`;
+    stackEl.innerHTML = `<div class="git-diff-error">错误: ${escapeHtml(e.message)}</div>`;
   }
 }
 
-function updateDiffFileActions(path, staged) {
-  const actions = document.getElementById('diff-file-actions');
-  if (!actions) return;
-  const editable = selectedHash === 'WORKING' && path;
-  actions.classList.toggle('hidden', !editable);
-  if (!editable) {
-    actions.innerHTML = '';
-    return;
-  }
-  actions.innerHTML = staged
-    ? `<button type="button" class="btn btn-sm" data-action="unstage">Unstage</button>
-       <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">Discard</button>`
-    : `<button type="button" class="btn btn-sm" data-action="stage">Stage</button>
-       <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">Discard</button>`;
-  actions.querySelectorAll('button').forEach(btn => {
-    btn.addEventListener('click', async () => {
+function bindDiffStackEvents(root) {
+  root.querySelectorAll('.git-diff-file-toggle, .git-diff-file-path').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.git-diff-file-actions')) return;
+      const block = el.closest('.git-diff-file');
+      if (!block) return;
+      const key = block.dataset.key;
+      const body = block.querySelector('.git-diff-file-body');
+      const btn = block.querySelector('.git-diff-file-toggle');
+      allDiffsCollapsed = false;
+      if (collapsedDiffPaths.has(key)) {
+        collapsedDiffPaths.delete(key);
+        body?.classList.remove('is-collapsed');
+        if (btn) {
+          btn.textContent = '▼';
+          btn.setAttribute('aria-expanded', 'true');
+        }
+      } else {
+        collapsedDiffPaths.add(key);
+        body?.classList.add('is-collapsed');
+        if (btn) {
+          btn.textContent = '▶';
+          btn.setAttribute('aria-expanded', 'false');
+        }
+      }
+      updateFoldAllButtonLabel();
+    });
+  });
+
+  root.querySelectorAll('.git-diff-file-actions button').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const block = btn.closest('.git-diff-file');
+      const path = block?.dataset.path;
       const action = btn.dataset.action;
+      if (!path) return;
       if (action === 'stage') await stageFiles([path]);
       if (action === 'unstage') await unstageFiles([path]);
       if (action === 'discard') {
@@ -850,24 +1383,234 @@ function updateDiffFileActions(path, staged) {
   });
 }
 
-function clearDiff() {
-  document.getElementById('diff-header-path').textContent = '选择文件查看变更';
-  updateDiffFileActions(null, false);
-  document.getElementById('diff-content').innerHTML = '';
+function toggleCollapseAllDiffs() {
+  if (selectedTab !== 'overview') return;
+  allDiffsCollapsed = !allDiffsCollapsed;
+  if (allDiffsCollapsed) {
+    collapsedDiffPaths = new Set(commitFiles.map(fileDiffKey));
+  } else {
+    collapsedDiffPaths = new Set();
+  }
+  document.querySelectorAll('#git-diff-stack .git-diff-file').forEach((block) => {
+    const key = block.dataset.key;
+    const collapsed = collapsedDiffPaths.has(key);
+    block.querySelector('.git-diff-file-body')?.classList.toggle('is-collapsed', collapsed);
+    const btn = block.querySelector('.git-diff-file-toggle');
+    if (btn) {
+      btn.textContent = collapsed ? '▶' : '▼';
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+  });
+  updateFoldAllButtonLabel();
+}
+
+function updateFoldAllButtonLabel() {
+  const label = allDiffsCollapsed ? '展开全部' : '折叠全部';
+  document.querySelectorAll('.git-fold-all-btn').forEach((btn) => {
+    btn.textContent = label;
+  });
+}
+
+function syncFoldAllVisibility() {
+  const show = selectedTab === 'overview';
+  document.querySelectorAll('.git-fold-all-btn').forEach((btn) => {
+    btn.classList.toggle('hidden', !show);
+  });
+}
+
+function resetDetailPanel() {
+  const stackEl = document.getElementById('git-diff-stack');
+  if (stackEl) stackEl.innerHTML = '<div class="git-diff-empty">选择左侧提交或工作区查看变更</div>';
+  document.getElementById('git-commit-meta')?.classList.add('hidden');
+  document.getElementById('git-working-controls')?.classList.add('hidden');
+  lastDiffByKey = new Map();
+  selectedCommitHashes = new Set();
+  commitSelectionAnchor = null;
+  commitRange = null;
 }
 
 function renderDiff(text) {
   if (!text || text === '(无 diff 内容)') {
     return `<span class="diff-empty">${escapeHtml(text)}</span>`;
   }
-  return text.split('\n').map(line => {
-    let cls = 'diff-line';
-    if (line.startsWith('+++') || line.startsWith('---')) cls += ' diff-file';
-    else if (line.startsWith('@@')) cls += ' diff-hunk';
-    else if (line.startsWith('+')) cls += ' diff-add';
-    else if (line.startsWith('-')) cls += ' diff-del';
-    return `<div class="${cls}">${escapeHtml(line)}</div>`;
-  }).join('');
+  return diffViewMode === 'split' ? renderDiffSplit(text) : renderDiffInline(text);
+}
+
+function parseHunkHeader(line) {
+  const match = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+  if (!match) return null;
+  return {
+    oldLine: parseInt(match[1], 10),
+    newLine: parseInt(match[2], 10),
+  };
+}
+
+function formatDiffLineNumber(lineNum) {
+  return lineNum > 0 ? String(lineNum) : '';
+}
+
+function renderDiffLineRow(cls, oldLn, newLn, content) {
+  return `<div class="${cls}"><span class="diff-ln diff-ln-old">${escapeHtml(oldLn)}</span><span class="diff-ln diff-ln-new">${escapeHtml(newLn)}</span><span class="diff-ln-content">${escapeHtml(content)}</span></div>`;
+}
+
+function renderDiffInline(text) {
+  const lines = text.split('\n');
+  let html = '';
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+
+  for (const line of lines) {
+    if (line.startsWith('---') || line.startsWith('+++')) {
+      html += `<div class="diff-line diff-file diff-line-meta">${escapeHtml(line)}</div>`;
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      const header = parseHunkHeader(line);
+      if (header) {
+        oldLine = header.oldLine;
+        newLine = header.newLine;
+        inHunk = true;
+      }
+      html += `<div class="diff-line diff-hunk diff-line-meta">${escapeHtml(line)}</div>`;
+      continue;
+    }
+    if (!inHunk) {
+      html += `<div class="diff-line diff-line-meta">${escapeHtml(line)}</div>`;
+      continue;
+    }
+
+    if (line.startsWith('-')) {
+      const oldLn = formatDiffLineNumber(oldLine);
+      if (oldLine > 0) oldLine += 1;
+      html += renderDiffLineRow('diff-line diff-del', oldLn, '', line);
+      continue;
+    }
+    if (line.startsWith('+')) {
+      const newLn = formatDiffLineNumber(newLine);
+      if (newLine > 0) newLine += 1;
+      html += renderDiffLineRow('diff-line diff-add', '', newLn, line);
+      continue;
+    }
+
+    const content = line.startsWith(' ') ? line : ` ${line}`;
+    const oldLn = formatDiffLineNumber(oldLine);
+    const newLn = formatDiffLineNumber(newLine);
+    if (oldLine > 0) oldLine += 1;
+    if (newLine > 0) newLine += 1;
+    html += renderDiffLineRow('diff-line', oldLn, newLn, content);
+  }
+  return html;
+}
+
+function parseSplitHunkLines(hunkLines, oldStart, newStart) {
+  const rows = [];
+  let oldLine = oldStart;
+  let newLine = newStart;
+  let idx = 0;
+  while (idx < hunkLines.length) {
+    const line = hunkLines[idx];
+    if (line.startsWith('-') && idx + 1 < hunkLines.length && hunkLines[idx + 1].startsWith('+')) {
+      rows.push({
+        left: line.slice(1),
+        right: hunkLines[idx + 1].slice(1),
+        leftCls: 'diff-del',
+        rightCls: 'diff-add',
+        oldLn: formatDiffLineNumber(oldLine),
+        newLn: formatDiffLineNumber(newLine),
+      });
+      if (oldLine > 0) oldLine += 1;
+      if (newLine > 0) newLine += 1;
+      idx += 2;
+      continue;
+    }
+    if (line.startsWith('-')) {
+      rows.push({
+        left: line.slice(1),
+        right: '',
+        leftCls: 'diff-del',
+        rightCls: 'diff-split-empty',
+        oldLn: formatDiffLineNumber(oldLine),
+        newLn: '',
+      });
+      if (oldLine > 0) oldLine += 1;
+      idx += 1;
+      continue;
+    }
+    if (line.startsWith('+')) {
+      rows.push({
+        left: '',
+        right: line.slice(1),
+        leftCls: 'diff-split-empty',
+        rightCls: 'diff-add',
+        oldLn: '',
+        newLn: formatDiffLineNumber(newLine),
+      });
+      if (newLine > 0) newLine += 1;
+      idx += 1;
+      continue;
+    }
+    const content = line.startsWith(' ') ? line.slice(1) : line;
+    rows.push({
+      left: content,
+      right: content,
+      leftCls: '',
+      rightCls: '',
+      oldLn: formatDiffLineNumber(oldLine),
+      newLn: formatDiffLineNumber(newLine),
+    });
+    if (oldLine > 0) oldLine += 1;
+    if (newLine > 0) newLine += 1;
+    idx += 1;
+  }
+  return rows;
+}
+
+function renderSplitRows(rows) {
+  return `<div class="diff-split-table">${rows.map((row) => `
+    <div class="diff-split-row">
+      <div class="diff-split-cell diff-split-old ${row.leftCls}">
+        <span class="diff-ln">${escapeHtml(row.oldLn)}</span>
+        <span class="diff-split-text">${escapeHtml(row.left)}</span>
+      </div>
+      <div class="diff-split-cell diff-split-new ${row.rightCls}">
+        <span class="diff-ln">${escapeHtml(row.newLn)}</span>
+        <span class="diff-split-text">${escapeHtml(row.right)}</span>
+      </div>
+    </div>`).join('')}</div>`;
+}
+
+function renderDiffSplit(text) {
+  const lines = text.split('\n');
+  let html = '';
+  let i = 0;
+
+  while (i < lines.length && (lines[i].startsWith('---') || lines[i].startsWith('+++'))) {
+    html += `<div class="diff-line diff-file diff-line-meta">${escapeHtml(lines[i])}</div>`;
+    i += 1;
+  }
+
+  while (i < lines.length) {
+    if (!lines[i].startsWith('@@')) {
+      i += 1;
+      continue;
+    }
+    const header = parseHunkHeader(lines[i]);
+    html += `<div class="diff-line diff-hunk diff-split-hunk diff-line-meta">${escapeHtml(lines[i])}</div>`;
+    i += 1;
+    const hunkLines = [];
+    while (i < lines.length && !lines[i].startsWith('@@') && !lines[i].startsWith('---')) {
+      hunkLines.push(lines[i]);
+      i += 1;
+    }
+    html += renderSplitRows(parseSplitHunkLines(
+      hunkLines,
+      header?.oldLine ?? 0,
+      header?.newLine ?? 0,
+    ));
+  }
+
+  return html || `<span class="diff-empty">${escapeHtml(text)}</span>`;
 }
 
 async function stageFiles(paths) {
@@ -982,17 +1725,51 @@ if (typeof registerAppContextHandler === 'function') {
     if (fileTab && fileTab.closest('#page-repos')) {
       const path = fileTab.dataset.path;
       const staged = fileTab.dataset.staged === 'true';
+      if (!path) {
+        return {
+          items: [{ id: 'open', label: '打开综合视图' }],
+          onAction: (action) => {
+            if (action === 'open') {
+              selectedTab = 'overview';
+              renderFileTabs();
+              void renderDetailPanel();
+            }
+          },
+        };
+      }
       return {
         items: [
-          { id: 'open', label: t('ctx.viewDiff') },
+          { id: 'open', label: '查看 Diff' },
           { id: '_sep' },
           { id: 'copy-path', label: t('ctx.copyPath') },
-          { id: staged ? 'unstage' : 'stage', label: staged ? t('ctx.unstage') : t('ctx.stage'), disabled: selectedHash !== 'WORKING' },
-          { id: 'discard', label: t('ctx.discard'), danger: true, disabled: selectedHash !== 'WORKING' },
+          { id: staged ? 'unstage' : 'stage', label: staged ? '取消暂存' : '暂存', disabled: selectedHash !== 'WORKING' },
+          { id: 'discard', label: '丢弃', danger: true, disabled: selectedHash !== 'WORKING' },
         ],
         state: { path, staged, fileTab },
         onAction: async (action, ctx) => {
           if (action === 'open') ctx.fileTab.click();
+          if (action === 'copy-path') copyAppClipboard(ctx.path);
+          if (action === 'stage') await stageFiles([ctx.path]);
+          if (action === 'unstage') await unstageFiles([ctx.path]);
+          if (action === 'discard') {
+            if (!(await showConfirm(`丢弃 ${ctx.path} 的本地修改？`, { danger: true }))) return;
+            await discardFiles([ctx.path]);
+          }
+        },
+      };
+    }
+    const diffFile = e.target.closest('.git-diff-file');
+    if (diffFile && diffFile.closest('#page-repos')) {
+      const path = diffFile.dataset.path;
+      const staged = diffFile.dataset.staged === 'true';
+      return {
+        items: [
+          { id: 'copy-path', label: t('ctx.copyPath') },
+          { id: staged ? 'unstage' : 'stage', label: staged ? '取消暂存' : '暂存', disabled: selectedHash !== 'WORKING' },
+          { id: 'discard', label: '丢弃', danger: true, disabled: selectedHash !== 'WORKING' },
+        ],
+        state: { path, staged },
+        onAction: async (action, ctx) => {
           if (action === 'copy-path') copyAppClipboard(ctx.path);
           if (action === 'stage') await stageFiles([ctx.path]);
           if (action === 'unstage') await unstageFiles([ctx.path]);

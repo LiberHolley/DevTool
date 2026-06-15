@@ -1566,6 +1566,37 @@ def project_git_graph(project_id: str, limit: int = 80, repo_id: Optional[str] =
     return git_manager.get_log_graph(project_id, limit=min(limit, 200), repo_id=repo_id)
 
 
+@app.get("/api/projects/{project_id}/git/commit-range/files")
+def project_git_commit_range_files(
+    project_id: str, from_hash: str, to_hash: str, repo_id: Optional[str] = None,
+):
+    return git_manager.get_commit_range_files(project_id, from_hash, to_hash, repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/commit-range/detail")
+def project_git_commit_range_detail(
+    project_id: str, from_hash: str, to_hash: str, repo_id: Optional[str] = None,
+):
+    return git_manager.get_commit_range_detail(project_id, from_hash, to_hash, repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/commit-range/diff")
+def project_git_commit_range_diff(
+    project_id: str, from_hash: str, to_hash: str, path: str, repo_id: Optional[str] = None,
+):
+    return {"diff": git_manager.get_commit_range_diff(project_id, from_hash, to_hash, path, repo_id)}
+
+
+@app.get("/api/projects/{project_id}/git/commits/{commit_hash}/detail")
+def project_git_commit_detail(project_id: str, commit_hash: str, repo_id: Optional[str] = None):
+    return git_manager.get_commit_detail(project_id, commit_hash, repo_id)
+
+
+@app.get("/api/projects/{project_id}/git/user")
+def project_git_user(project_id: str, repo_id: Optional[str] = None):
+    return git_manager.get_git_user(project_id, repo_id)
+
+
 @app.get("/api/projects/{project_id}/git/commits/{commit_hash}/files")
 def project_git_commit_files(project_id: str, commit_hash: str, repo_id: Optional[str] = None):
     return git_manager.get_commit_files(project_id, commit_hash, repo_id)
