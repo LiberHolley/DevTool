@@ -1,8 +1,11 @@
 // --- 概览：用户、应用与服务器信息 ---
 
 const SYSTEM_STATS_POLL_MS = 4000;
+const PRESENCE_POLL_MS = 10000;
 let systemStatsTimer = null;
 let systemStatsLoading = false;
+let presenceTimer = null;
+let presenceLoading = false;
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return '—';
@@ -92,6 +95,20 @@ function renderUsageBar(label, percent, detail) {
   `;
 }
 
+function renderLockedDiskRow(label, statusText) {
+  return `
+    <div class="system-usage-row system-usage-row-locked">
+      <div class="system-usage-head">
+        <span class="system-usage-label">${escapeHtml(label)}</span>
+        <span class="dashboard-tag dashboard-tag-warn">${escapeHtml(statusText)}</span>
+      </div>
+      <div class="system-usage-track system-usage-track-locked" aria-hidden="true">
+        <div class="system-usage-fill system-usage-fill-locked" style="width:0"></div>
+      </div>
+    </div>
+  `;
+}
+
 function renderSystemStats(data) {
   const hardware = document.getElementById('system-hardware-grid');
   const usageList = document.getElementById('system-usage-list');
@@ -156,8 +173,18 @@ function renderSystemStats(data) {
   });
 
   (data.disks || []).forEach((disk) => {
+    const label = typeof t === 'function'
+      ? t('dashboard.diskLabel', { mount: disk.mount || '—' })
+      : `磁盘 ${disk.mount || '—'}`;
+    if (disk.bitlocker_locked) {
+      const statusText = typeof t === 'function'
+        ? t('dashboard.diskBitLockerLocked')
+        : 'BitLocker 已锁定，无法读取容量';
+      usageRows.push(renderLockedDiskRow(label, statusText));
+      return;
+    }
     usageRows.push(renderUsageBar(
-      `磁盘 ${disk.mount}`,
+      label,
       disk.percent,
       `${formatBytes(disk.used_bytes)} / ${formatBytes(disk.total_bytes)}`,
     ));
@@ -168,6 +195,159 @@ function renderSystemStats(data) {
   if (updated) {
     const now = new Date();
     updated.textContent = `更新于 ${now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+  }
+}
+
+function formatRelativeTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const sec = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (sec < 10) return '刚刚';
+  if (sec < 60) return `${sec} 秒前`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} 分钟前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} 小时前`;
+  return formatDashboardDate(iso);
+}
+
+function renderPresenceUserBlock(user, { otherSessionsHint = 0 } = {}) {
+  const name = escapeHtml(user.user_name || '未知用户');
+  const selfBadge = user.is_self
+    ? '<span class="dashboard-tag dashboard-tag-ok">我</span>'
+    : '';
+  const hint = user.is_self && user.is_online && otherSessionsHint > 0
+    ? `<span class="dashboard-online-session-meta">另有 ${otherSessionsHint} 个窗口</span>`
+    : '';
+
+  if (!user.is_online) {
+    return `
+      <div class="dashboard-online-user is-offline${user.is_self ? ' is-self' : ''}">
+        <div class="dashboard-online-user-head">
+          ${selfBadge}
+          <span class="dashboard-online-user-name">${name}</span>
+          <span class="dashboard-tag dashboard-tag-muted">离线</span>
+        </div>
+      </div>
+    `;
+  }
+
+  const sessions = (user.sessions || [])
+    .slice()
+    .sort((a, b) => Number(b.is_current) - Number(a.is_current))
+    .map((session) => {
+      const label = session.is_current
+        ? '<span class="dashboard-tag dashboard-tag-ok">当前窗口</span>'
+        : `<span>会话 ${escapeHtml((session.session_id || '').slice(0, 8))}</span>`;
+      const time = formatRelativeTime(session.last_seen_at || session.created_at);
+      return `
+        <div class="dashboard-online-session">
+          ${label}
+          <span class="dashboard-online-session-meta">${escapeHtml(time)}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const sessionBadge = user.session_count > 1
+    ? `<span class="dashboard-tag dashboard-tag-ok">${user.session_count} 会话</span>`
+    : '';
+
+  return `
+    <div class="dashboard-online-user is-online${user.is_self ? ' is-self' : ''}">
+      <div class="dashboard-online-user-head">
+        ${selfBadge}
+        <span class="dashboard-online-user-name">${name}</span>
+        ${sessionBadge}
+        ${hint}
+      </div>
+      ${sessions}
+    </div>
+  `;
+}
+
+function renderPresence(data) {
+  const statsEl = document.getElementById('dashboard-online-stats');
+  const listEl = document.getElementById('dashboard-online-list');
+  const updatedEl = document.getElementById('dashboard-online-updated');
+  if (!statsEl || !listEl) return;
+
+  const onlineUsers = data.online_users_count ?? data.users?.filter((u) => u.is_online).length ?? 0;
+
+  statsEl.innerHTML = `
+    <div class="dashboard-online-stat">
+      <span class="dashboard-online-stat-value">${data.total_sessions ?? 0}</span>
+      <span class="dashboard-online-stat-label">在线会话</span>
+    </div>
+    <div class="dashboard-online-stat">
+      <span class="dashboard-online-stat-value">${onlineUsers}</span>
+      <span class="dashboard-online-stat-label">在线用户</span>
+    </div>
+    <div class="dashboard-online-stat">
+      <span class="dashboard-online-stat-value">${data.total_users ?? 0}</span>
+      <span class="dashboard-online-stat-label">账号总数</span>
+    </div>
+  `;
+
+  const users = data.users || [];
+  if (!users.length) {
+    listEl.innerHTML = '<div class="dashboard-online-empty">暂无账号</div>';
+  } else {
+    listEl.innerHTML = users
+      .map((user) => renderPresenceUserBlock(user, {
+        otherSessionsHint: user.is_self ? (data.my_other_sessions_count || 0) : 0,
+      }))
+      .join('');
+  }
+
+  if (updatedEl) {
+    const now = new Date();
+    updatedEl.textContent = `更新于 ${now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+  }
+}
+
+async function loadDashboardPresence() {
+  if (presenceLoading) return;
+  presenceLoading = true;
+
+  const loadingEl = document.getElementById('dashboard-online-loading');
+  const errorEl = document.getElementById('dashboard-online-error');
+  const contentEl = document.getElementById('dashboard-online-content');
+
+  try {
+    const data = await api('/presence');
+    if (loadingEl) loadingEl.classList.add('hidden');
+    if (errorEl) errorEl.classList.add('hidden');
+    if (contentEl) contentEl.classList.remove('hidden');
+    renderPresence(data);
+  } catch (e) {
+    if (loadingEl) loadingEl.classList.add('hidden');
+    if (contentEl) contentEl.classList.add('hidden');
+    if (errorEl) {
+      errorEl.textContent = `无法加载在线状态: ${e.message}`;
+      errorEl.classList.remove('hidden');
+    }
+  } finally {
+    presenceLoading = false;
+  }
+}
+
+function startPresencePolling() {
+  stopPresencePolling();
+  const loadingEl = document.getElementById('dashboard-online-loading');
+  const contentEl = document.getElementById('dashboard-online-content');
+  if (loadingEl && contentEl && contentEl.classList.contains('hidden')) {
+    loadingEl.classList.remove('hidden');
+  }
+  loadDashboardPresence();
+  presenceTimer = setInterval(loadDashboardPresence, PRESENCE_POLL_MS);
+}
+
+function stopPresencePolling() {
+  if (presenceTimer) {
+    clearInterval(presenceTimer);
+    presenceTimer = null;
   }
 }
 
@@ -379,3 +559,5 @@ function updateDashboard() {
 }
 
 window.setDashboardHealthBadge = setDashboardHealthBadge;
+window.startPresencePolling = startPresencePolling;
+window.stopPresencePolling = stopPresencePolling;

@@ -225,26 +225,92 @@ def _cpu_counts() -> dict[str, int]:
     return {"physical": 0, "logical": 0}
 
 
+def _normalize_mount(mount: str) -> str:
+    m = (mount or "").strip()
+    if len(m) >= 2 and m[1] == ":":
+        return m[0].upper() + ":\\"
+    return m
+
+
+def _windows_bitlocker_locked_mounts() -> set[str]:
+    """BitLocker volumes reported as Locked (no disk_usage needed)."""
+    if sys.platform != "win32":
+        return set()
+    raw = _run_ps(
+        "Get-BitLockerVolume -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.MountPoint -and $_.LockStatus -eq 'Locked' } | "
+        "Select-Object -ExpandProperty MountPoint"
+    )
+    locked: set[str] = set()
+    for line in (raw or "").splitlines():
+        mp = line.strip()
+        if mp:
+            locked.add(_normalize_mount(mp))
+    return locked
+
+
+def _is_windows_locked_partition(part: Any) -> bool:
+    """Fixed volumes with no accessible filesystem (typical BitLocker locked letter)."""
+    opts = (part.opts or "").lower()
+    if "fixed" not in opts or "removable" in opts or "cdrom" in opts:
+        return False
+    fstype = (part.fstype or "").strip()
+    if not fstype:
+        return True
+    return "rw" not in opts
+
+
+def _locked_disk_entry(mount: str) -> dict[str, Any]:
+    return {
+        "mount": mount,
+        "bitlocker_locked": True,
+    }
+
+
+def _usage_disk_entry(mount: str, usage: Any) -> dict[str, Any]:
+    return {
+        "mount": mount,
+        "bitlocker_locked": False,
+        "total_bytes": usage.total,
+        "used_bytes": usage.used,
+        "free_bytes": usage.free,
+        "percent": round(usage.percent, 1),
+    }
+
+
+def _safe_disk_usage(mountpoint: str) -> Optional[Any]:
+    """Return psutil disk usage, or None if the volume is locked / inaccessible."""
+    if not psutil:
+        return None
+    try:
+        return psutil.disk_usage(mountpoint)
+    except (PermissionError, OSError):
+        return None
+
+
 def _disk_stats() -> list[dict[str, Any]]:
     disks: list[dict[str, Any]] = []
     if psutil:
+        bitlocker_locked = _windows_bitlocker_locked_mounts() if sys.platform == "win32" else set()
         for part in psutil.disk_partitions(all=False):
-            if part.fstype and "cdrom" in part.opts.lower():
+            opts = (part.opts or "").lower()
+            if "cdrom" in opts:
                 continue
-            try:
-                usage = psutil.disk_usage(part.mountpoint)
-            except PermissionError:
+            mount = _normalize_mount(part.mountpoint)
+            if sys.platform == "win32" and (
+                mount in bitlocker_locked or _is_windows_locked_partition(part)
+            ):
+                disks.append(_locked_disk_entry(mount))
                 continue
-            disks.append({
-                "mount": part.mountpoint,
-                "total_bytes": usage.total,
-                "used_bytes": usage.used,
-                "free_bytes": usage.free,
-                "percent": round(usage.percent, 1),
-            })
+            usage = _safe_disk_usage(part.mountpoint)
+            if usage is None:
+                continue
+            disks.append(_usage_disk_entry(mount, usage))
+        disks.sort(key=lambda d: d.get("mount", ""))
         return disks
 
     if sys.platform == "win32":
+        bitlocker_locked = _windows_bitlocker_locked_mounts()
         raw = _run_ps(
             "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | "
             "Select-Object DeviceID, Size, FreeSpace | ConvertTo-Json -Compress"
@@ -255,14 +321,21 @@ def _disk_stats() -> list[dict[str, Any]]:
             if isinstance(data, dict):
                 data = [data]
             for item in data:
-                device = (item.get("DeviceID") or "").strip()
+                device = _normalize_mount((item.get("DeviceID") or "").strip())
+                if not device:
+                    continue
+                if device in bitlocker_locked:
+                    disks.append(_locked_disk_entry(device))
+                    continue
                 total = int(item.get("Size") or 0)
                 free = int(item.get("FreeSpace") or 0)
-                if not device or total <= 0:
+                if total <= 0:
+                    disks.append(_locked_disk_entry(device))
                     continue
                 used = total - free
                 disks.append({
                     "mount": device,
+                    "bitlocker_locked": False,
                     "total_bytes": total,
                     "used_bytes": used,
                     "free_bytes": free,
@@ -270,6 +343,7 @@ def _disk_stats() -> list[dict[str, Any]]:
                 })
         except Exception:
             pass
+        disks.sort(key=lambda d: d.get("mount", ""))
     return disks
 
 

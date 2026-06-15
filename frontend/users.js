@@ -6,6 +6,7 @@ let usersPageBound = false;
 let gateBound = false;
 let setPasswordBound = false;
 let gateUsers = [];
+let gateIsLocalAccess = true;
 let pendingPasswordUserId = null;
 let settingsUserId = null;
 let userExportBound = false;
@@ -122,7 +123,7 @@ async function performUserExport(copyOnly = false) {
     if (copyOnly) {
       await navigator.clipboard.writeText(json);
       closeUserExportModal();
-      alert('配置已复制到剪贴板');
+      await showAlert('配置已复制到剪贴板');
       return;
     }
 
@@ -254,7 +255,7 @@ async function performUserImport() {
     return;
   }
 
-  if (!confirm('确定将配置合并到当前账号？\n同 ID 的项目与全局数据会被覆盖。')) {
+  if (!(await showConfirm('确定将配置合并到当前账号？\n同 ID 的项目与全局数据会被覆盖。'))) {
     return;
   }
 
@@ -266,7 +267,7 @@ async function performUserImport() {
     });
     closeUserImportModal();
     if (typeof closeSettingsModal === 'function') closeSettingsModal();
-    alert('配置已导入，页面将刷新以加载最新数据。');
+    await showAlert('配置已导入，页面将刷新以加载最新数据。');
     if (typeof enterUserSession === 'function') {
       await enterUserSession();
     } else {
@@ -335,7 +336,7 @@ function showUserGate(defaultTab = 'create') {
   const app = document.querySelector('.app');
   if (gate) gate.classList.remove('hidden');
   if (app) app.classList.add('user-gate-hidden');
-  if (!gateUsers.length && defaultTab === 'login') {
+  if (gateIsLocalAccess && !gateUsers.length && defaultTab === 'login') {
     defaultTab = 'create';
   }
   switchGateTab(defaultTab);
@@ -346,13 +347,72 @@ function clearGateLoginPassword() {
   if (pwd) pwd.value = '';
 }
 
-function fillGateLoginNameFromLastUser() {
-  const input = document.getElementById('user-gate-login-name');
-  if (!input || !gateUsers.length) return;
+function getGateLoginNameValue() {
+  const el = document.getElementById('user-gate-login-name');
+  if (!el) return '';
+  return (el.value || '').trim();
+}
 
+function pickLastGateUser(users) {
+  const list = users || [];
+  if (!list.length) return null;
   const lastId = typeof getLastLoggedInUserId === 'function' ? getLastLoggedInUserId() : '';
-  const lastUser = lastId ? gateUsers.find((u) => u.id === lastId) : null;
-  input.value = lastUser?.name || '';
+  if (lastId) {
+    const hit = list.find((u) => u.id === lastId);
+    if (hit) return hit;
+  }
+  return list[0];
+}
+
+function renderGateLoginNameField() {
+  const wrap = document.getElementById('user-gate-login-name-wrap');
+  if (!wrap) return;
+
+  const lastUser = pickLastGateUser(gateUsers);
+
+  if (gateIsLocalAccess) {
+    if (!gateUsers.length) {
+      wrap.innerHTML = '<select id="user-gate-login-name" class="input" disabled><option value="">暂无账号</option></select>';
+      return;
+    }
+    wrap.innerHTML = `
+      <select id="user-gate-login-name" class="input" autocomplete="username" required>
+        ${gateUsers.map((u) => {
+          const id = escapeAttr(u.id || '');
+          const name = escapeHtml(u.name || '未命名');
+          const selected = lastUser && u.id === lastUser.id ? ' selected' : '';
+          return `<option value="${id}"${selected}>${name}</option>`;
+        }).join('')}
+      </select>
+    `;
+    return;
+  }
+
+  const deviceUsers = typeof getDeviceLoginUsers === 'function' ? getDeviceLoginUsers() : [];
+  const deviceLast = pickLastGateUser(deviceUsers) || lastUser;
+  const placeholder = typeof t === 'function' ? t('gate.loginNamePlaceholder') : '输入昵称';
+  const datalist = deviceUsers.map((u) =>
+    `<option value="${escapeAttr(u.name || '')}"></option>`,
+  ).join('');
+
+  wrap.innerHTML = `
+    <input
+      type="text"
+      id="user-gate-login-name"
+      class="input"
+      maxlength="40"
+      autocomplete="username"
+      list="user-gate-login-name-list"
+      placeholder="${escapeAttr(placeholder)}"
+      value="${escapeAttr(deviceLast?.name || '')}"
+      required
+    >
+    <datalist id="user-gate-login-name-list">${datalist}</datalist>
+  `;
+}
+
+function fillGateLoginNameFromLastUser() {
+  renderGateLoginNameField();
 }
 
 function resolveGateLoginUserId(nameInput) {
@@ -361,23 +421,32 @@ function resolveGateLoginUserId(nameInput) {
     return { error: typeof t === 'function' ? t('gate.loginNameRequired') : '请输入昵称' };
   }
 
-  const byId = gateUsers.find((u) => u.id === raw);
-  if (byId) return { userId: byId.id };
+  if (gateIsLocalAccess) {
+    const byId = gateUsers.find((u) => u.id === raw);
+    if (byId) return { userId: byId.id };
+    return { error: typeof t === 'function' ? t('gate.loginNameNotFound') : '账号不存在' };
+  }
+
+  const deviceUsers = typeof getDeviceLoginUsers === 'function' ? getDeviceLoginUsers() : [];
+  const byDevice = deviceUsers.filter((u) => u.name.toLowerCase() === raw.toLowerCase());
+  if (byDevice.length === 1) return { userId: byDevice[0].id, userName: raw };
 
   const byName = gateUsers.filter((u) => u.name.toLowerCase() === raw.toLowerCase());
-  if (byName.length === 1) return { userId: byName[0].id };
+  if (byName.length === 1) return { userId: byName[0].id, userName: raw };
   if (byName.length > 1) {
     return { error: typeof t === 'function' ? t('gate.loginNameAmbiguous') : '存在多个同名账号' };
   }
-  return { error: typeof t === 'function' ? t('gate.loginNameNotFound') : '账号不存在' };
+
+  return { userName: raw };
 }
 
-function updateGateForUserList(users) {
+function updateGateForUserList(users, isLocal = true) {
+  gateIsLocalAccess = isLocal !== false;
   gateUsers = users || [];
-  const hasUsers = gateUsers.length > 0;
+  const hasUsers = gateIsLocalAccess ? gateUsers.length > 0 : true;
   const loginTab = document.getElementById('user-gate-tab-login');
   if (loginTab) {
-    loginTab.classList.toggle('hidden', !hasUsers);
+    loginTab.classList.toggle('hidden', gateIsLocalAccess && !hasUsers);
   }
 
   if (hasUsers) {
@@ -386,7 +455,7 @@ function updateGateForUserList(users) {
   }
 
   const activeTab = document.querySelector('.user-gate-tab.active:not(.hidden)');
-  if (!hasUsers && activeTab?.dataset.gateTab === 'login') {
+  if (gateIsLocalAccess && !hasUsers && activeTab?.dataset.gateTab === 'login') {
     switchGateTab('create');
   } else if (hasUsers && !activeTab) {
     switchGateTab('login');
@@ -502,11 +571,11 @@ async function afterAuth(res) {
     showSetPasswordGate(user);
     return;
   }
-  await enterUserSession();
+  await enterUserSession(user);
 }
 
 function switchGateTab(tab) {
-  if (tab === 'login' && !gateUsers.length) {
+  if (tab === 'login' && gateIsLocalAccess && !gateUsers.length) {
     tab = 'create';
   }
   document.querySelectorAll('.user-gate-tab').forEach(btn => {
@@ -549,16 +618,20 @@ function validatePasswordPair(password, confirm, errorId) {
   return true;
 }
 
-function renderGateLoginSelect(users) {
-  updateGateForUserList(users);
+function renderGateLoginSelect(users, isLocal = true) {
+  updateGateForUserList(users, isLocal);
 }
 
-async function enterUserSession() {
+async function enterUserSession(userHint) {
   hideUserGate();
   hideSetPasswordGate();
   setSidebarUserName(null);
   if (typeof loadUiState === 'function') await loadUiState();
-  if (typeof syncLocaleFromUiState === 'function') syncLocaleFromUiState();
+  if (typeof applyUserLocale === 'function') {
+    await applyUserLocale(userHint);
+  } else if (typeof syncLocaleFromUiState === 'function') {
+    syncLocaleFromUiState();
+  }
   if (typeof applyPreferences === 'function') applyPreferences();
   if (typeof applySidebarFromUiState === 'function') applySidebarFromUiState();
   if (typeof loadProjects === 'function') await loadProjects();
@@ -575,6 +648,7 @@ function applyAuthResponse(res) {
   if (user?.id) {
     if (typeof setActiveUserId === 'function') setActiveUserId(user.id);
     if (typeof setLastLoggedInUserId === 'function') setLastLoggedInUserId(user.id);
+    if (typeof recordDeviceLoginUser === 'function') recordDeviceLoginUser(user);
   }
   return user;
 }
@@ -592,7 +666,7 @@ async function initUserGate() {
         showSetPasswordGate(user);
         return;
       }
-      await enterUserSession();
+      await enterUserSession(user);
       return;
     } catch {
       setSessionToken(null);
@@ -600,9 +674,31 @@ async function initUserGate() {
   }
 
   try {
-    const data = await api('/users');
-    updateGateForUserList(data.users);
-    const defaultTab = data.users?.length ? 'login' : 'create';
+    let health = null;
+    try {
+      const res = await fetch(`${API}/health`);
+      if (res.ok) health = await res.json();
+    } catch {
+      /* ignore */
+    }
+
+    gateIsLocalAccess = typeof isLocalGateAccess === 'function'
+      ? isLocalGateAccess(health)
+      : true;
+
+    let users = [];
+    if (gateIsLocalAccess) {
+      const data = await api('/users');
+      users = data.users || [];
+    } else {
+      users = typeof getDeviceLoginUsers === 'function' ? getDeviceLoginUsers() : [];
+    }
+
+    updateGateForUserList(users, gateIsLocalAccess);
+    const defaultTab = (gateIsLocalAccess && !users.length) ? 'create' : 'login';
+    if (typeof initGateLocaleFromServer === 'function') {
+      await initGateLocaleFromServer();
+    }
     showUserGate(defaultTab);
   } catch (e) {
     console.error('初始化账号门控失败:', e);
@@ -620,7 +716,7 @@ function bindUserGateEvents() {
 
   document.getElementById('user-gate-login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const nameInput = document.getElementById('user-gate-login-name')?.value || '';
+    const nameInput = getGateLoginNameValue();
     const password = document.getElementById('user-gate-login-password').value;
     showGateError('user-gate-login-error', '');
 
@@ -630,16 +726,24 @@ function bindUserGateEvents() {
       return;
     }
 
+    const loginBody = {
+      password,
+      revoke_token: getSessionToken(),
+      revoke_other_sessions: document.getElementById('user-gate-login-revoke-others')?.checked || false,
+    };
+    if (gateIsLocalAccess && resolved.userId) {
+      loginBody.user_id = resolved.userId;
+    } else if (resolved.userId) {
+      loginBody.user_id = resolved.userId;
+    } else {
+      loginBody.user_name = resolved.userName || nameInput;
+    }
+
     try {
       const res = await api('/users/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: resolved.userId,
-          password,
-          revoke_token: getSessionToken(),
-          revoke_other_sessions: document.getElementById('user-gate-login-revoke-others')?.checked || false,
-        }),
+        body: JSON.stringify(loginBody),
       });
       applyAuthResponse(res);
       await afterAuth(res);
@@ -681,7 +785,12 @@ async function loadSidebarUser() {
 }
 
 async function promptUserPassword(message = '请输入账号密码') {
-  const password = prompt(message);
+  const password = await showPrompt(message, '', {
+    title: '账号密码',
+    message,
+    inputType: 'password',
+    required: true,
+  });
   if (password === null) return null;
   return password;
 }
@@ -761,13 +870,13 @@ async function loadUserSessionsPanel() {
 }
 
 async function revokeOtherUserSessions() {
-  if (!confirm('确定注销该账号在其他设备上的登录？')) return;
+  if (!(await showConfirm('确定注销该账号在其他设备上的登录？', { danger: true }))) return;
   try {
     const result = await api('/users/me/sessions/revoke-others', { method: 'POST' });
     await loadUserSessionsPanel();
-    alert(result.removed ? `已注销 ${result.removed} 个其他登录` : '没有其他登录需要注销');
+    await showAlert(result.removed ? `已注销 ${result.removed} 个其他登录` : '没有其他登录需要注销');
   } catch (err) {
-    alert(`操作失败: ${err.message}`);
+    await showAlert(`操作失败: ${err.message}`);
   }
 }
 
@@ -784,7 +893,7 @@ async function switchToUser(userId, userName) {
     if (typeof closeSettingsModal === 'function') closeSettingsModal();
     await afterAuth(res);
   } catch (err) {
-    alert(`切换失败: ${err.message}`);
+    await showAlert(`切换失败: ${err.message}`);
   }
 }
 
@@ -889,7 +998,7 @@ async function saveUserSettingsPassword(e) {
       body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
     });
     closeUserSettingsModal();
-    alert('登录密码已更新，请使用新密码重新登录');
+    await showAlert('登录密码已更新，请使用新密码重新登录');
     await api('/users/logout', { method: 'POST' });
     setSessionToken(null);
     location.reload();
@@ -900,13 +1009,13 @@ async function saveUserSettingsPassword(e) {
 
 async function logoutCurrentUser() {
   const needConfirm = typeof shouldConfirmExit === 'function' ? shouldConfirmExit() : true;
-  if (needConfirm && !confirm('退出登录？下次需输入密码登录。')) return;
+  if (needConfirm && !(await showConfirm('退出登录？下次需输入密码登录。'))) return;
   try {
     await api('/users/logout', { method: 'POST' });
     setSessionToken(null);
     location.reload();
   } catch (err) {
-    alert(err.message);
+    await showAlert(err.message);
   }
 }
 
