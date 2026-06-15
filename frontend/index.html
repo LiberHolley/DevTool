@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=103">
+  <link rel="stylesheet" href="styles.css?v=111">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -385,7 +385,13 @@
                 <span>资源管理器</span>
                 <button type="button" id="cursor-refresh-tree-btn" class="cursor-sidebar-action" title="刷新">↻</button>
               </div>
-              <div id="cursor-file-tree" class="cursor-file-tree"></div>
+              <div class="cursor-explorer-search-wrap">
+                <input type="search" id="cursor-file-search" class="cursor-explorer-search-input" data-i18n-placeholder="code.explorerSearchPlaceholder" placeholder="搜索文件…" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="cursor-explorer-tree-wrap">
+                <div id="cursor-file-tree" class="cursor-file-tree"></div>
+                <div id="cursor-file-search-results" class="cursor-file-search-results hidden" aria-live="polite"></div>
+              </div>
             </aside>
             <div class="code-center-stack">
               <div class="cursor-editor-area">
@@ -463,11 +469,12 @@
                   </button>
                   <ul id="cursor-chat-changes-list" class="cursor-chat-changes-list hidden" aria-label="Changed files"></ul>
                 </div>
-                <div id="cursor-chat-queue" class="cursor-chat-queue hidden" aria-live="polite">
-                  <div class="cursor-chat-queue-header" data-i18n="cursorChat.queueTitle">待发送消息</div>
-                  <ol id="cursor-chat-queue-list" class="cursor-chat-queue-list"></ol>
-                </div>
-                <div class="cursor-chat-compose-toolbar">
+                <div class="cursor-chat-compose-bottom">
+                  <div id="cursor-chat-queue" class="cursor-chat-queue hidden" aria-live="polite">
+                    <div class="cursor-chat-queue-header" data-i18n="cursorChat.queueTitle">消息队列</div>
+                    <ol id="cursor-chat-queue-list" class="cursor-chat-queue-list"></ol>
+                  </div>
+                  <div class="cursor-chat-compose-toolbar">
                   <div class="cursor-chat-compose-left">
                   <div class="cursor-chat-picker" id="cursor-chat-mode-picker">
                     <button type="button" id="cursor-chat-mode-btn" class="cursor-chat-picker-btn" aria-haspopup="listbox" aria-expanded="false">
@@ -526,16 +533,25 @@
                   </div>
                   <div class="cursor-chat-compose-actions">
                     <button type="button" id="cursor-chat-add-file" class="cursor-chat-action-btn" data-i18n="cursorChat.addFile" title="添加文件" aria-label="添加文件">添加文件</button>
-                    <button type="button" id="cursor-chat-context-usage" class="cursor-chat-action-btn cursor-chat-context-usage-btn" data-i18n="cursorChat.contextUsage" data-i18n-title="cursorChat.contextUsageTitle" title="Context Usage" aria-label="Context Usage">Context</button>
+                    <button type="button" id="cursor-chat-context-usage" class="cursor-chat-action-btn cursor-chat-context-usage-btn" data-i18n-title="cursorChat.contextUsageTitle" title="Context Usage" aria-label="Context Usage">
+                      <span class="cursor-context-ring" aria-hidden="true">
+                        <svg class="cursor-context-ring-svg" viewBox="0 0 24 24" focusable="false">
+                          <circle class="cursor-context-ring-track" cx="12" cy="12" r="9"></circle>
+                          <circle class="cursor-context-ring-progress" cx="12" cy="12" r="9" transform="rotate(-90 12 12)"></circle>
+                        </svg>
+                        <span class="cursor-context-ring-label">0%</span>
+                      </span>
+                    </button>
                   </div>
-                </div>
-                <div class="cursor-chat-input-wrap">
-                  <textarea id="cursor-chat-input" class="cursor-chat-input" data-i18n-placeholder="cursorChat.inputPlaceholder" placeholder="Enter 发送 · Shift+Enter 换行 · Tab 切换模式" rows="1" autocomplete="off"></textarea>
-                  <button type="button" id="cursor-chat-send" class="cursor-chat-send" title="发送" aria-label="发送">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path d="M8 12V4M8 4l-3 3M8 4l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                  </button>
+                  </div>
+                  <div class="cursor-chat-input-wrap">
+                    <textarea id="cursor-chat-input" class="cursor-chat-input" data-i18n-placeholder="cursorChat.inputPlaceholder" placeholder="Enter 发送 · Shift+Enter 换行 · Tab 切换模式" rows="1" autocomplete="off"></textarea>
+                    <button type="button" id="cursor-chat-send" class="cursor-chat-send" title="发送" aria-label="发送">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M8 12V4M8 4l-3 3M8 4l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </button>
+                  </div>
                 </div>
               </footer>
             </aside>
@@ -559,8 +575,18 @@
         <div class="git-body">
           <aside class="git-sidebar">
             <div class="git-sidebar-branch-bar">
-              <button id="repo-refresh" class="btn btn-sm git-refresh-btn" type="button">刷新</button>
-              <select id="repo-branch" class="input branch-select"></select>
+              <div class="git-sidebar-toolbar-row">
+                <button id="repo-refresh" class="btn btn-sm git-refresh-btn" type="button">刷新</button>
+                <div class="git-remote-actions" role="group" aria-label="远程操作">
+                  <button id="repo-fetch" class="btn btn-sm btn-ghost git-remote-btn" type="button" title="从远程获取更新 (git fetch)">Fetch</button>
+                  <button id="repo-pull" class="btn btn-sm btn-ghost git-remote-btn" type="button" title="拉取并合并 (git pull)">Pull</button>
+                  <button id="repo-push" class="btn btn-sm btn-ghost git-remote-btn" type="button" title="推送到远程 (git push)">Push</button>
+                </div>
+              </div>
+              <div class="git-sidebar-branch-row">
+                <span class="git-branch-label">分支</span>
+                <select id="repo-branch" class="input branch-select"></select>
+              </div>
             </div>
             <div class="git-sidebar-history">
               <div id="git-wd-row" class="git-wd-row active" data-hash="WORKING">
@@ -613,16 +639,38 @@
       </div>
     </section>
 
-    <!-- Apps -->
+    <!-- 启动台 -->
     <section id="page-apps" class="page page-subtab">
-      <div class="apps-page-shell">
-        <div class="apps-panel" id="apps-panel">
-          <div id="apps-empty-overlay" class="notes-empty-overlay hidden">
-            <p id="apps-empty-message" class="notes-empty-message">暂无软件，点击 + 添加</p>
+      <div class="launchpad-shell">
+        <header class="launchpad-header">
+          <div>
+            <h1 class="launchpad-title" data-i18n="launchpad.title">启动台</h1>
+            <p class="launchpad-subtitle" data-i18n="launchpad.subtitle">一键打开终端、常用页面与本地软件</p>
           </div>
-          <div id="apps-grid" class="apps-grid">
-            <div class="loading">加载中...</div>
-          </div>
+        </header>
+        <div class="launchpad-body">
+          <section class="launchpad-section">
+            <h2 class="launchpad-section-title" data-i18n="launchpad.quickTitle">快捷启动</h2>
+            <div id="launchpad-quick-grid" class="launchpad-grid">
+              <div class="loading">加载中...</div>
+            </div>
+          </section>
+          <section class="launchpad-section">
+            <div class="launchpad-section-head">
+              <h2 class="launchpad-section-title" data-i18n="launchpad.appsTitle">我的软件</h2>
+            </div>
+            <div id="apps-grid" class="launchpad-grid apps-grid">
+              <div class="loading">加载中...</div>
+            </div>
+          </section>
+          <section class="launchpad-section">
+            <div class="launchpad-section-head">
+              <h2 class="launchpad-section-title" data-i18n="launchpad.customTitle">自定义按钮</h2>
+              <button type="button" id="launchpad-add-shortcut-btn" class="btn btn-sm" data-i18n="launchpad.addShortcut">+ 添加按钮</button>
+            </div>
+            <p class="launchpad-section-hint" data-i18n="launchpad.customHint">可将指定目录终端、程序或页面保存为一键启动按钮</p>
+            <div id="launchpad-custom-grid" class="launchpad-grid"></div>
+          </section>
         </div>
       </div>
     </section>
@@ -865,7 +913,7 @@
           </div>
           <div id="notes-split" class="notes-split">
             <div class="notes-editor-pane">
-              <textarea id="note-content" class="note-content" placeholder="支持 Markdown · Enter 智能续行 · Shift+Enter 普通换行 · Tab 列表缩进"></textarea>
+              <textarea id="note-content" class="note-content" placeholder="支持 Markdown · Ctrl+B 加粗 · Ctrl+I 斜体 · Ctrl+K 链接 · Ctrl+` 行内代码 · Enter 智能续行 · Shift+Enter 换行 · Tab 列表缩进"></textarea>
             </div>
             <div id="note-preview-pane" class="notes-preview-pane hidden">
               <div class="notes-preview-header">Markdown 预览</div>
@@ -1562,12 +1610,59 @@
     </div>
   </div>
 
+  <!-- 启动台：自定义按钮 -->
+  <div id="launchpad-shortcut-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-launchpad-shortcut></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 data-i18n="launchpad.shortcutModalTitle">添加启动按钮</h2>
+        <button type="button" class="modal-close" data-close-launchpad-shortcut aria-label="关闭">×</button>
+      </div>
+      <form id="launchpad-shortcut-form" class="modal-body project-form">
+        <div class="form-row">
+          <label for="launchpad-shortcut-kind" data-i18n="launchpad.shortcutKind">类型</label>
+          <select id="launchpad-shortcut-kind" class="input">
+            <option value="terminal" data-i18n="launchpad.kindTerminal">打开终端（指定目录）</option>
+            <option value="path" data-i18n="launchpad.kindPath">启动程序 / 打开文件夹</option>
+            <option value="page" data-i18n="launchpad.kindPage">跳转到页面</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="launchpad-shortcut-title" data-i18n="launchpad.shortcutName">按钮名称</label>
+          <input type="text" id="launchpad-shortcut-title" class="input" placeholder="显示在按钮上的名称" data-i18n-placeholder="launchpad.shortcutNamePlaceholder" required>
+        </div>
+        <div class="form-row" id="launchpad-shortcut-target-row">
+          <label for="launchpad-shortcut-target" id="launchpad-shortcut-target-label" data-i18n="launchpad.shortcutTarget">工作目录</label>
+          <div class="launchpad-shortcut-target-wrap">
+            <input type="text" id="launchpad-shortcut-target" class="input" placeholder="留空则使用项目默认目录" data-i18n-placeholder="launchpad.terminalCwdPlaceholder">
+            <button type="button" id="launchpad-shortcut-pick" class="btn btn-sm" data-i18n="launchpad.pickPath">选择</button>
+          </div>
+        </div>
+        <div class="form-row hidden" id="launchpad-shortcut-page-row">
+          <label for="launchpad-shortcut-page" data-i18n="launchpad.shortcutPage">页面</label>
+          <select id="launchpad-shortcut-page" class="input">
+            <option value="terminal" data-i18n="nav.terminal">终端</option>
+            <option value="files" data-i18n="nav.files">文件</option>
+            <option value="code" data-i18n="nav.code">代码</option>
+            <option value="repos" data-i18n="nav.repos">代码仓库</option>
+            <option value="boards" data-i18n="nav.boards">看板</option>
+            <option value="notes" data-i18n="nav.notes">笔记</option>
+          </select>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn" data-close-launchpad-shortcut data-i18n="launchpad.cancel">取消</button>
+          <button type="submit" class="btn btn-primary" data-i18n="launchpad.confirmAdd">添加</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 添加软件弹窗 -->
   <div id="apps-modal" class="modal hidden">
     <div class="modal-backdrop" data-close-apps-modal></div>
     <div class="modal-panel modal-panel-lg">
       <div class="modal-header">
-        <h2>添加软件</h2>
+        <h2 data-i18n="launchpad.addAppTitle">添加软件</h2>
         <button class="modal-close" data-close-apps-modal>×</button>
       </div>
       <div class="modal-body">
@@ -1648,24 +1743,24 @@
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
   <script src="ui-state.js?v=4"></script>
-  <script src="i18n.js?v=12"></script>
+  <script src="i18n.js?v=15"></script>
   <script src="contextmenu.js?v=3"></script>
   <script src="settings.js?v=15"></script>
   <script src="users.js?v=25"></script>
   <script src="subtabs.js?v=22"></script>
   <script src="projects.js?v=25"></script>
-  <script src="files.js?v=34"></script>
-  <script src="cursor.js?v=26"></script>
-  <script src="chatgpt.js?v=4"></script>
+  <script src="files.js?v=36"></script>
+  <script src="cursor.js?v=29"></script>
+  <script src="chatgpt.js?v=5"></script>
   <script src="knowledge.js?v=9"></script>
-  <script src="terminal.js?v=33"></script>
-  <script src="repos.js?v=41"></script>
-  <script src="vault.js?v=18"></script>
-  <script src="md-editor.js?v=1"></script>
+  <script src="terminal.js?v=34"></script>
+  <script src="repos.js?v=42"></script>
+  <script src="vault.js?v=19"></script>
+  <script src="md-editor.js?v=2"></script>
   <script src="notes.js?v=27"></script>
   <script src="boards.js?v=24"></script>
   <script src="dashboard.js?v=6"></script>
-  <script src="apps.js?v=24"></script>
-  <script src="hotkeys.js?v=2"></script>
+  <script src="apps.js?v=25"></script>
+  <script src="hotkeys.js?v=3"></script>
 </body>
 </html>
