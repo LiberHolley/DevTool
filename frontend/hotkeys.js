@@ -399,6 +399,10 @@ function onGlobalKeydown(e) {
     return;
   }
 
+  if (typeof markdownEditorHandlesKeydown === 'function' && markdownEditorHandlesKeydown(e)) {
+    return;
+  }
+
   const actionId = findMatchingHotkeyAction(e);
   if (!actionId) return;
 

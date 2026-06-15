@@ -251,8 +251,107 @@ function applyMarkdownEditorAction(textarea, action) {
   return false;
 }
 
+function normalizeMdShortcutKey(key) {
+  const k = String(key || '').toLowerCase();
+  const map = {
+    '~': '`',
+  };
+  return map[k] || k;
+}
+
+const MD_FORMAT_SHORTCUTS = [
+  { ctrl: true, shift: false, alt: false, key: 'b', action: 'bold' },
+  { ctrl: true, shift: false, alt: false, key: 'i', action: 'italic' },
+  { ctrl: true, shift: false, alt: false, key: 'k', action: 'link' },
+  { ctrl: true, shift: false, alt: false, key: '`', action: 'code' },
+];
+
+function getMarkdownFormatShortcut(e) {
+  if (!e || e.isComposing) return null;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (!ctrl || e.altKey) return null;
+  const key = normalizeMdShortcutKey(e.key);
+  return MD_FORMAT_SHORTCUTS.find((item) => (
+    item.ctrl === ctrl
+    && item.shift === e.shiftKey
+    && item.alt === e.altKey
+    && item.key === key
+  )) || null;
+}
+
+function isMarkdownEditorTextarea(el) {
+  return Boolean(el && el.tagName === 'TEXTAREA' && el.dataset.mdEditorBound === '1');
+}
+
+function markdownEditorHandlesKeydown(e) {
+  if (!isMarkdownEditorTextarea(e.target)) return false;
+  return Boolean(getMarkdownFormatShortcut(e));
+}
+
+function applyMarkdownInlineWrap(textarea, marker, placeholder) {
+  const { value, selectionStart: start, selectionEnd: end } = textarea;
+  const selected = value.slice(start, end);
+  const before = value.slice(Math.max(0, start - marker.length), start);
+  const after = value.slice(end, end + marker.length);
+
+  if (selected && before === marker && after === marker) {
+    applyTextareaEdit(textarea, start - marker.length, end + marker.length, selected, start - marker.length);
+    return;
+  }
+
+  const text = selected || placeholder;
+  const insert = `${marker}${text}${marker}`;
+  applyTextareaEdit(textarea, start, end, insert, start + insert.length);
+
+  if (!selected) {
+    const innerStart = start + marker.length;
+    textarea.selectionStart = innerStart;
+    textarea.selectionEnd = innerStart + placeholder.length;
+  }
+}
+
+function applyMarkdownLink(textarea) {
+  const { value, selectionStart: start, selectionEnd: end } = textarea;
+  const selected = value.slice(start, end);
+  const label = selected || 'text';
+  const insert = `[${label}](url)`;
+  applyTextareaEdit(textarea, start, end, insert, start + insert.length);
+
+  const urlStart = start + label.length + 3;
+  textarea.selectionStart = urlStart;
+  textarea.selectionEnd = urlStart + 3;
+}
+
+function handleMarkdownFormatShortcut(e, textarea) {
+  const shortcut = getMarkdownFormatShortcut(e);
+  if (!shortcut) return false;
+
+  e.preventDefault();
+  e.stopPropagation();
+
+  switch (shortcut.action) {
+    case 'bold':
+      applyMarkdownInlineWrap(textarea, '**', 'bold');
+      break;
+    case 'italic':
+      applyMarkdownInlineWrap(textarea, '*', 'italic');
+      break;
+    case 'link':
+      applyMarkdownLink(textarea);
+      break;
+    case 'code':
+      applyMarkdownInlineWrap(textarea, '`', 'code');
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
+
 function handleMarkdownEditorKeydown(e, textarea) {
   if (!textarea || textarea.disabled || textarea.readOnly) return false;
+
+  if (handleMarkdownFormatShortcut(e, textarea)) return true;
 
   const { selectionStart, selectionEnd } = textarea;
   if (selectionStart !== selectionEnd) return false;
@@ -292,3 +391,6 @@ function bindMarkdownEditor(textarea) {
     handleMarkdownEditorKeydown(e, textarea);
   });
 }
+
+window.isMarkdownEditorTextarea = isMarkdownEditorTextarea;
+window.markdownEditorHandlesKeydown = markdownEditorHandlesKeydown;
