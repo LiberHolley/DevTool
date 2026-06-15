@@ -582,13 +582,18 @@ function findFreeLane(lanes, start = 1) {
   return n === 0 ? 1 : n;
 }
 
-function assignParentLane(lanes, parentHash, mainLine) {
+function assignParentLane(lanes, parentHash, mainLine, preferCol = null) {
   if (mainLine.has(parentHash)) {
     ensureLane(lanes, 0);
     return 0;
   }
   const existing = lanes.indexOf(parentHash);
   if (existing > 0) return existing;
+  // 延续侧分支：第一父提交与当前提交同列，避免 lane 来回跳转
+  if (preferCol != null && preferCol > 0) {
+    ensureLane(lanes, preferCol);
+    return preferCol;
+  }
   const pc = findFreeLane(lanes, 1);
   ensureLane(lanes, pc);
   return pc;
@@ -613,7 +618,9 @@ function computeGraphRows(commits) {
     ensureLane(lanes, col);
 
     const parents = commit.parents || [];
-    const parentCols = parents.map(p => assignParentLane(lanes, p, mainLine));
+    const parentCols = parents.map((p, i) =>
+      assignParentLane(lanes, p, mainLine, i === 0 && col > 0 ? col : null),
+    );
 
     if (!parentCols.includes(col)) {
       lanes[col] = null;
@@ -671,11 +678,8 @@ function buildGraphNodeRefsHtml(refs, dotX) {
 }
 
 function laneActiveBetween(row, nextRow, lane) {
-  if (row.lanesAfter[lane]) return true;
-  if (row.parentCols.includes(lane)) return true;
-  if (row.col === lane) return true;
+  if (row.lanesAfter[lane] != null) return true;
   if (nextRow && nextRow.col === lane) return true;
-  if (nextRow && nextRow.parentCols.includes(lane)) return true;
   return false;
 }
 
@@ -705,6 +709,7 @@ function renderGraphSvg(rows) {
 
     if (nextRow) {
       const nextY = (i + 1) * ROW_H + ROW_H / 2;
+      const nextX = nextRow.col * LANE_W + 8;
       const spanLanes = Math.max(row.laneCount, nextRow.laneCount, 1);
 
       for (let l = 0; l < spanLanes; l++) {
@@ -718,16 +723,21 @@ function renderGraphSvg(rows) {
         );
       }
 
-      for (const pc of row.parentCols) {
-        if (pc !== row.col) {
-          const px = pc * LANE_W + 8;
-          const lc = LANE_COLORS[pc % LANE_COLORS.length];
-          const sy = y + 5;
-          const ey = nextY - 5;
-          parts.push(
-            `<line x1="${x}" y1="${sy}" x2="${px}" y2="${ey}" stroke="${lc}" stroke-width="2" stroke-linecap="round"/>`
-          );
-        }
+      if (row.col !== nextRow.col) {
+        const lc = LANE_COLORS[nextRow.col % LANE_COLORS.length];
+        parts.push(
+          `<line x1="${x}" y1="${y + 5}" x2="${nextX}" y2="${nextY - 5}" stroke="${lc}" stroke-width="2" stroke-linecap="round"/>`
+        );
+      }
+
+      for (let pi = 1; pi < row.parentCols.length; pi++) {
+        const pc = row.parentCols[pi];
+        if (pc === row.col || pc === nextRow.col) continue;
+        const px = pc * LANE_W + 8;
+        const lc = LANE_COLORS[pc % LANE_COLORS.length];
+        parts.push(
+          `<line x1="${px}" y1="${nextY - 5}" x2="${x}" y2="${y + 5}" stroke="${lc}" stroke-width="2" stroke-linecap="round"/>`
+        );
       }
     }
   }
