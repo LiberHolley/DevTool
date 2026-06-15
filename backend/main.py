@@ -938,27 +938,8 @@ def list_files(path: str = ""):
     if not target.is_dir():
         raise HTTPException(400, "路径不是目录")
 
-    entries = []
     try:
-        for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-            try:
-                stat = item.stat()
-                entries.append({
-                    "name": item.name,
-                    "path": str(item),
-                    "is_dir": item.is_dir(),
-                    "size": stat.st_size if item.is_file() else None,
-                    "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                })
-            except PermissionError:
-                entries.append({
-                    "name": item.name,
-                    "path": str(item),
-                    "is_dir": item.is_dir(),
-                    "size": None,
-                    "modified": None,
-                    "error": "无权限",
-                })
+        entries = file_manager.list_directory_entries(target)
     except PermissionError:
         raise HTTPException(403, f"无权限访问: {target}")
 
@@ -967,6 +948,13 @@ def list_files(path: str = ""):
         "parent": str(target.parent) if target.parent != target else None,
         "entries": entries,
     }
+
+
+@app.get("/api/files/search")
+def files_search(path: str = "", q: str = "", limit: int = 200):
+    if not path:
+        raise HTTPException(400, "缺少路径")
+    return file_manager.search_files(path, q, limit)
 
 
 TEXT_PREVIEW_MAX_BYTES = 512 * 1024
@@ -1113,6 +1101,11 @@ def cursor_chat(body: CursorChatBody):
     )
 
 
+@app.post("/api/cursor/chat/cancel")
+def cursor_chat_cancel():
+    return cursor_agent.cancel_active_chat()
+
+
 # --- ChatGPT (OpenAI) ---
 
 @app.get("/api/chatgpt/account")
@@ -1183,9 +1176,8 @@ def knowledge_delete_base(base_id: str, delete_files: bool = False):
 
 @app.get("/api/files/thumbnail")
 def files_thumbnail(path: str, size: int = 96):
-    if size < 32 or size > 256:
-        raise HTTPException(400, "缩略图尺寸须在 32–256 之间")
-    data = icon_util.get_thumbnail_bytes(path, size)
+    clamped = max(32, min(size, 512))
+    data = icon_util.get_thumbnail_bytes(path, clamped)
     if not data:
         raise HTTPException(404, "无法生成缩略图")
     return Response(content=data, media_type="image/png")
@@ -1654,6 +1646,21 @@ def project_git_discard(project_id: str, body: RepoPaths, repo_id: Optional[str]
 @app.post("/api/projects/{project_id}/git/commit")
 def project_git_commit(project_id: str, body: RepoCommit, repo_id: Optional[str] = None):
     return git_manager.commit(project_id, body.message, repo_id)
+
+
+@app.post("/api/projects/{project_id}/git/fetch")
+def project_git_fetch(project_id: str, repo_id: Optional[str] = None):
+    return git_manager.fetch_repo(project_id, repo_id)
+
+
+@app.post("/api/projects/{project_id}/git/pull")
+def project_git_pull(project_id: str, repo_id: Optional[str] = None):
+    return git_manager.pull_repo(project_id, repo_id)
+
+
+@app.post("/api/projects/{project_id}/git/push")
+def project_git_push(project_id: str, repo_id: Optional[str] = None):
+    return git_manager.push_repo(project_id, repo_id)
 
 
 # --- Legacy /api/repos (兼容旧版前端缓存) ---
