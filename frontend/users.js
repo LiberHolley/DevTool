@@ -329,6 +329,9 @@ function setSidebarUserName(name) {
   if (btn) {
     btn.title = name ? t('sidebar.userTitle', { name }) : t('sidebar.openSettings');
   }
+  if (typeof setActiveUserName === 'function') setActiveUserName(name);
+  if (typeof renderChatGptMessages === 'function') renderChatGptMessages();
+  if (typeof renderCursorChatMessages === 'function') renderCursorChatMessages();
 }
 
 function showUserGate(defaultTab = 'create') {
@@ -644,12 +647,14 @@ async function enterUserSession(userHint) {
 
 function applyAuthResponse(res) {
   if (res?.session_token) setSessionToken(res.session_token);
+  if (typeof resetVaultUnlockFailCount === 'function') resetVaultUnlockFailCount();
   const user = res?.user || res;
   if (user?.id) {
     if (typeof setActiveUserId === 'function') setActiveUserId(user.id);
     if (typeof setLastLoggedInUserId === 'function') setLastLoggedInUserId(user.id);
     if (typeof recordDeviceLoginUser === 'function') recordDeviceLoginUser(user);
   }
+  if (user?.name && typeof setActiveUserName === 'function') setActiveUserName(user.name);
   return user;
 }
 
@@ -661,6 +666,7 @@ async function initUserGate() {
     try {
       const user = await api('/users/me');
       if (user?.id && typeof setActiveUserId === 'function') setActiveUserId(user.id);
+      if (user?.name && typeof setActiveUserName === 'function') setActiveUserName(user.name);
       if (!user.has_password) {
         hideUserGate();
         showSetPasswordGate(user);

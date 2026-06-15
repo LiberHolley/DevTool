@@ -151,6 +151,7 @@ function getStoredActivePage() {
 }
 
 let _activeUserId = '';
+let _activeUserName = '';
 
 function setActiveUserId(userId) {
   _activeUserId = userId || '';
@@ -158,6 +159,21 @@ function setActiveUserId(userId) {
 
 function getActiveUserId() {
   return _activeUserId;
+}
+
+function setActiveUserName(name) {
+  _activeUserName = (name && name !== '—') ? String(name).trim() : '';
+}
+
+function getActiveUserName() {
+  if (_activeUserName) return _activeUserName;
+  const el = document.getElementById('sidebar-user-name');
+  const text = el?.textContent?.trim();
+  return (text && text !== '—') ? text : '';
+}
+
+function getChatUserRoleLabel() {
+  return getActiveUserName() || 'You';
 }
 
 function setLastLoggedInUserId(userId) {
@@ -522,7 +538,13 @@ async function api(path, options = {}) {
       showLanGate();
       throw new Error('需要局域网 PIN');
     }
-    if (res.status === 401 && !path.startsWith('/users/login') && !path.startsWith('/users/import')) {
+    const isVaultAuthPath = path.startsWith('/vault/');
+    if (
+      res.status === 401
+      && !path.startsWith('/users/login')
+      && !path.startsWith('/users/import')
+      && !isVaultAuthPath
+    ) {
       if (token) setSessionToken(null);
       const gate = document.getElementById('user-gate');
       const gateOpen = gate && !gate.classList.contains('hidden');
