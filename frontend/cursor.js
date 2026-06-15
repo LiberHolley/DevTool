@@ -45,6 +45,297 @@ let cursorChatMode = 'agent';
 let cursorChatModel = 'auto';
 let cursorAvailableModels = [];
 let cursorChatPickerOpen = null;
+let cursorChatInputSavedRange = null;
+let cursorChatInputDraftSaveTimer = null;
+
+const CURSOR_PROMPTS_LS_KEY = 'devtools_cursor_prompts';
+const CURSOR_PROMPTS_UI_KEY = 'cursor.prompts';
+const DEFAULT_CURSOR_PROMPTS = [
+  { id: 'batch-git-commit', label: '按功能分批次提交', text: '按照功能分批次提交git' },
+];
+
+let cursorPrompts = [...DEFAULT_CURSOR_PROMPTS];
+
+function normalizeCursorPrompts(list) {
+  if (!Array.isArray(list)) return [...DEFAULT_CURSOR_PROMPTS];
+  const items = list
+    .map((item, index) => {
+      if (!item || typeof item !== 'object') return null;
+      const text = String(item.text || '').trim();
+      if (!text) return null;
+      const label = String(item.label || text.slice(0, 24)).trim() || text.slice(0, 24);
+      return {
+        id: String(item.id || `prompt-${index}`),
+        label,
+        text,
+      };
+    })
+    .filter(Boolean);
+  return items.length ? items : [...DEFAULT_CURSOR_PROMPTS];
+}
+
+function loadCursorPrompts() {
+  try {
+    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      const stored = uiGetGlobal(CURSOR_PROMPTS_UI_KEY);
+      if (stored) {
+        cursorPrompts = normalizeCursorPrompts(stored);
+        return;
+      }
+    }
+    const raw = localStorage.getItem(CURSOR_PROMPTS_LS_KEY);
+    if (raw) {
+      cursorPrompts = normalizeCursorPrompts(JSON.parse(raw));
+      return;
+    }
+  } catch {
+    /* ignore */
+  }
+  cursorPrompts = [...DEFAULT_CURSOR_PROMPTS];
+}
+
+function saveCursorPrompts() {
+  const payload = cursorPrompts.map(({ id, label, text }) => ({ id, label, text }));
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal(CURSOR_PROMPTS_UI_KEY, payload);
+  }
+  localStorage.setItem(CURSOR_PROMPTS_LS_KEY, JSON.stringify(payload));
+}
+
+function cursorPromptsToSettingsText() {
+  return cursorPrompts.map((p) => `${p.label}|${p.text}`).join('\n');
+}
+
+function parseCursorPromptSettingsText(text) {
+  const lines = String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const parsed = lines.map((line, index) => {
+    const sep = line.indexOf('|');
+    if (sep >= 0) {
+      const label = line.slice(0, sep).trim();
+      const body = line.slice(sep + 1).trim();
+      if (!body) return null;
+      return { id: `custom-${index}`, label: label || body.slice(0, 24), text: body };
+    }
+    return { id: `custom-${index}`, label: line.slice(0, 24), text: line };
+  }).filter(Boolean);
+  return normalizeCursorPrompts(parsed);
+}
+
+function saveCursorPromptsFromSettingsText(text) {
+  cursorPrompts = parseCursorPromptSettingsText(text);
+  saveCursorPrompts();
+  renderCursorPromptMenu();
+}
+
+function syncCursorPromptPickerLabel() {
+  const label = document.getElementById('cursor-chat-prompt-label');
+  if (!label) return;
+  const text = typeof t === 'function' ? t('cursorChat.promptPlaceholder') : '选择提示词…';
+  label.textContent = text;
+}
+
+function renderCursorPromptMenu() {
+  const menu = document.getElementById('cursor-chat-prompt-menu');
+  if (!menu) return;
+  const customLabel = typeof t === 'function' ? t('cursorChat.promptCustom') : '自定义…';
+  const itemsHtml = cursorPrompts.map((p) => {
+    const title = p.label || p.text;
+    const desc = p.text !== title ? p.text : '';
+    return `<button type="button" class="cursor-chat-picker-option cursor-chat-prompt-option" data-prompt-id="${escapeAttr(p.id)}" role="option">
+      <span class="cursor-chat-picker-option-title">${escapeHtml(title)}</span>${desc ? `<span class="cursor-chat-picker-option-desc">${escapeHtml(desc)}</span>` : ''}
+    </button>`;
+  }).join('');
+  menu.innerHTML = `${itemsHtml}<div class="cursor-chat-picker-divider" role="separator"></div>
+    <button type="button" class="cursor-chat-picker-option cursor-chat-prompt-custom" data-action="custom" role="option">
+      <span class="cursor-chat-picker-option-title">${escapeHtml(customLabel)}</span>
+    </button>`;
+
+  menu.querySelectorAll('.cursor-chat-prompt-option').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyCursorPrompt(btn.dataset.promptId || '');
+      closeCursorChatPickers();
+      syncCursorPromptPickerLabel();
+    });
+  });
+  menu.querySelector('.cursor-chat-prompt-custom')?.addEventListener('click', () => {
+    closeCursorChatPickers();
+    openCursorPromptsModal();
+  });
+}
+
+function insertCursorChatText(text) {
+  const input = document.getElementById('cursor-chat-input');
+  if (!input || !text) return;
+  let start;
+  let end;
+  if (document.activeElement === input) {
+    start = input.selectionStart ?? input.value.length;
+    end = input.selectionEnd ?? start;
+  } else if (cursorChatInputSavedRange) {
+    start = cursorChatInputSavedRange.start;
+    end = cursorChatInputSavedRange.end;
+  } else {
+    start = input.value.length;
+    end = input.value.length;
+  }
+  cursorChatInputSavedRange = null;
+  const before = input.value.slice(0, start);
+  const after = input.value.slice(end);
+  let prefix = '';
+  let suffix = '';
+  if (before && !before.endsWith(' ') && !before.endsWith('\n')) prefix = ' ';
+  if (after && !after.startsWith(' ') && !after.startsWith('\n')) suffix = ' ';
+  const inserted = `${prefix}${text}${suffix}`;
+  input.value = before + inserted + after;
+  const newPos = before.length + inserted.length;
+  input.focus();
+  input.setSelectionRange(newPos, newPos);
+  autoResizeCursorChatInput();
+  persistCursorChatInputDraft();
+}
+
+function applyCursorPrompt(id) {
+  const prompt = cursorPrompts.find((p) => p.id === id);
+  if (!prompt) return;
+  insertCursorChatText(prompt.text);
+}
+
+let cursorPromptsDraft = [];
+let cursorPromptDragId = null;
+
+function openCursorPromptsModal() {
+  loadCursorPrompts();
+  cursorPromptsDraft = cursorPrompts.map((p) => ({ ...p }));
+  if (!cursorPromptsDraft.length) {
+    cursorPromptsDraft = DEFAULT_CURSOR_PROMPTS.map((p) => ({ ...p }));
+  }
+  renderCursorPromptsEditor();
+  document.getElementById('cursor-prompts-modal')?.classList.remove('hidden');
+}
+
+function closeCursorPromptsModal() {
+  document.getElementById('cursor-prompts-modal')?.classList.add('hidden');
+  cursorPromptDragId = null;
+}
+
+function renderCursorPromptsEditor() {
+  const list = document.getElementById('cursor-prompts-list');
+  if (!list) return;
+  const dragLabel = typeof t === 'function' ? t('cursorChat.promptsDrag') : '拖拽排序';
+  const removeLabel = typeof t === 'function' ? t('cursorChat.promptsRemove') : '删除';
+  const placeholder = typeof t === 'function' ? t('cursorChat.promptsInputPlaceholder') : '输入提示词内容';
+  list.innerHTML = cursorPromptsDraft.map((p) => `
+    <div class="cursor-prompt-row" draggable="true" data-id="${escapeAttr(p.id)}">
+      <button type="button" class="cursor-prompt-drag" aria-label="${escapeAttr(dragLabel)}" tabindex="-1">⋮⋮</button>
+      <input type="text" class="input cursor-prompt-input" value="${escapeAttr(p.text)}" placeholder="${escapeAttr(placeholder)}">
+      <button type="button" class="cursor-prompt-remove" aria-label="${escapeAttr(removeLabel)}">×</button>
+    </div>
+  `).join('');
+  bindCursorPromptsEditorRows(list);
+}
+
+function bindCursorPromptsEditorRows(list) {
+  list.querySelectorAll('.cursor-prompt-remove').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const row = btn.closest('.cursor-prompt-row');
+      const id = row?.dataset.id;
+      if (!id) return;
+      cursorPromptsDraft = cursorPromptsDraft.filter((p) => p.id !== id);
+      renderCursorPromptsEditor();
+    });
+  });
+
+  list.querySelectorAll('.cursor-prompt-row').forEach((row) => {
+    row.addEventListener('dragstart', (e) => {
+      if (e.target.closest('.cursor-prompt-input') || e.target.closest('.cursor-prompt-remove')) {
+        e.preventDefault();
+        return;
+      }
+      cursorPromptDragId = row.dataset.id || null;
+      row.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', cursorPromptDragId || '');
+      }
+    });
+    row.addEventListener('dragend', () => {
+      row.classList.remove('dragging');
+      list.querySelectorAll('.cursor-prompt-row').forEach((el) => el.classList.remove('drag-over'));
+      cursorPromptDragId = null;
+    });
+    row.addEventListener('dragover', (e) => {
+      if (!cursorPromptDragId || row.dataset.id === cursorPromptDragId) return;
+      e.preventDefault();
+      row.classList.add('drag-over');
+    });
+    row.addEventListener('dragleave', () => {
+      row.classList.remove('drag-over');
+    });
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      row.classList.remove('drag-over');
+      const fromId = cursorPromptDragId;
+      const beforeId = row.dataset.id;
+      if (!fromId || !beforeId || fromId === beforeId) return;
+      cursorPromptsDraft = reorderById(cursorPromptsDraft, fromId, beforeId, (p) => p.id);
+      renderCursorPromptsEditor();
+    });
+  });
+
+  list.querySelectorAll('.cursor-prompt-drag').forEach((handle) => {
+    handle.addEventListener('mousedown', (e) => e.stopPropagation());
+  });
+}
+
+function collectCursorPromptsFromEditor() {
+  const list = document.getElementById('cursor-prompts-list');
+  if (!list) return [];
+  return [...list.querySelectorAll('.cursor-prompt-row')].map((row, index) => {
+    const text = row.querySelector('.cursor-prompt-input')?.value?.trim() || '';
+    if (!text) return null;
+    const id = row.dataset.id || `prompt-${index}`;
+    return { id, label: text.slice(0, 24), text };
+  }).filter(Boolean);
+}
+
+function saveCursorPromptsFromEditor() {
+  cursorPrompts = normalizeCursorPrompts(collectCursorPromptsFromEditor());
+  saveCursorPrompts();
+  renderCursorPromptMenu();
+  syncCursorPromptPickerLabel();
+  closeCursorPromptsModal();
+}
+
+function addCursorPromptEditorRow() {
+  cursorPromptsDraft.push({ id: `prompt-${Date.now()}`, label: '', text: '' });
+  renderCursorPromptsEditor();
+  const list = document.getElementById('cursor-prompts-list');
+  const lastInput = list?.querySelector('.cursor-prompt-row:last-child .cursor-prompt-input');
+  lastInput?.focus();
+}
+
+function bindCursorPromptsModalEvents() {
+  document.querySelectorAll('[data-close-cursor-prompts-modal]').forEach((el) => {
+    el.addEventListener('click', closeCursorPromptsModal);
+  });
+  document.getElementById('cursor-prompts-add-row')?.addEventListener('click', addCursorPromptEditorRow);
+  document.getElementById('cursor-prompts-save')?.addEventListener('click', saveCursorPromptsFromEditor);
+  document.getElementById('cursor-prompts-cancel')?.addEventListener('click', closeCursorPromptsModal);
+}
+
+function bindCursorPromptPickerEvents() {
+  document.getElementById('cursor-chat-prompt-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCursorChatPicker('prompt');
+  });
+}
+
+window.getCursorPromptsSettingsText = function () {
+  loadCursorPrompts();
+  return cursorPromptsToSettingsText();
+};
+window.saveCursorPromptsFromSettingsText = saveCursorPromptsFromSettingsText;
+window.refreshCursorPromptSelect = renderCursorPromptMenu;
 
 function expandedDirsStorageKey() {
   const pid = cursorProjectId || getActiveProjectId() || 'global';
@@ -247,6 +538,7 @@ async function initCursorPage() {
 
 async function loadCursorFolders() {
   await projectsReady;
+  saveCurrentFolderChatBeforeSwitch();
 
   const active = getActiveProject();
   if (!active) {
@@ -297,9 +589,17 @@ async function applyActiveCursorFolder() {
   if (!folder || folder.missing) {
     workspaceRoot = '';
     clearAllOpenFiles();
+    tabChatStore = new Map();
+    cursorChatActiveTabPath = null;
+    cursorChatMessages = [];
+    cursorChatRunningTabPath = null;
     const tree = document.getElementById('cursor-file-tree');
     if (tree) tree.innerHTML = '';
     if (typeof syncCodeTerminalCwd === 'function') syncCodeTerminalCwd('');
+    renderCursorChatMessages();
+    renderCursorChatQueue();
+    updateCursorChatTabTitle();
+    updateCursorChatConnectUI();
     return;
   }
 
@@ -357,6 +657,7 @@ function renderCursorFolderTabs() {
 
 async function switchCursorFolder(folderId) {
   if (folderId === activeCursorFolderId) return;
+  saveCurrentFolderChatBeforeSwitch();
   activeCursorFolderId = folderId;
   saveActiveCursorFolderId();
   renderCursorFolderTabs();
@@ -383,6 +684,7 @@ async function removeCursorFolder(folderId) {
 
   cursorFolders = cursorFolders.filter((f) => f.id !== folderId);
   if (activeCursorFolderId === folderId) {
+    saveCurrentFolderChatBeforeSwitch();
     activeCursorFolderId = pickDefaultCursorFolderId();
     saveActiveCursorFolderId();
   }
@@ -452,6 +754,7 @@ async function addCursorFolder(path, name) {
     });
     closeCursorFolderAddModal();
     cursorFolders = await api(`/projects/${projectId}/cursor/folders`);
+    saveCurrentFolderChatBeforeSwitch();
     activeCursorFolderId = folder.id;
     saveActiveCursorFolderId();
     renderCursorFolderTabs();
@@ -528,8 +831,12 @@ function normalizeChatTabPath(path) {
   return path || CURSOR_CHAT_WORKSPACE_TAB;
 }
 
+function getActiveChatTabPath() {
+  return cursorChatActiveTabPath ?? CURSOR_CHAT_WORKSPACE_TAB;
+}
+
 function defaultTabChatState() {
-  return { messages: [], needsNewSession: false, queue: [], typing: false };
+  return { messages: [], needsNewSession: false, queue: [], typing: false, inputDraft: '' };
 }
 
 function tabChatStoreDiskKey() {
@@ -552,6 +859,8 @@ function persistCurrentTabChatToStore() {
   if (!state) return;
   state.messages = cursorChatMessages;
   state.needsNewSession = cursorChatNeedsNewSession;
+  const input = document.getElementById('cursor-chat-input');
+  state.inputDraft = input?.value || '';
 }
 
 function loadTabChatStoreForFolder() {
@@ -573,6 +882,7 @@ function loadTabChatStoreForFolder() {
           needsNewSession: Boolean(data?.needsNewSession),
           queue: [],
           typing: false,
+          inputDraft: typeof data?.inputDraft === 'string' ? data.inputDraft : '',
         });
       });
       return;
@@ -586,6 +896,7 @@ function loadTabChatStoreForFolder() {
           needsNewSession: false,
           queue: [],
           typing: false,
+          inputDraft: '',
         });
       }
     }
@@ -601,6 +912,7 @@ function saveTabChatStoreForFolder() {
     blob[path] = {
       messages: state.messages.slice(-80),
       needsNewSession: state.needsNewSession,
+      inputDraft: state.inputDraft || '',
     };
   });
   const pid = cursorProjectId || getActiveProjectId() || '';
@@ -608,6 +920,11 @@ function saveTabChatStoreForFolder() {
     uiSetProject(pid, `cursor.tab_chats.${activeCursorFolderId || 'none'}`, blob);
   }
   localStorage.setItem(tabChatStoreDiskKey(), JSON.stringify(blob));
+}
+
+function saveCurrentFolderChatBeforeSwitch() {
+  if (!cursorProjectId || activeCursorFolderId == null) return;
+  saveTabChatStoreForFolder();
 }
 
 function activateTabChatContext(path) {
@@ -622,6 +939,9 @@ function activateTabChatContext(path) {
   renderCursorChatQueue();
   updateCursorChatTabTitle();
   updateCursorChatConnectUI();
+  updateCursorChatThinkingUI();
+  updateCursorChatChanges();
+  syncCursorChatInputFromState(state.inputDraft || '');
   if (!cursorChatRunningTabPath && state.queue.length) {
     drainCursorChatQueue(key);
   }
@@ -630,17 +950,17 @@ function activateTabChatContext(path) {
 function updateCursorChatTabTitle() {
   const el = document.getElementById('cursor-chat-title');
   if (!el) return;
-  const label = activeFilePath
-    ? tabLabel(activeFilePath)
-    : (typeof t === 'function' ? t('cursorChat.workspace') : '工作区');
-  el.textContent = `Chat · ${label}`;
+  const folder = getActiveCursorFolder();
+  const label = folder?.name
+    || (typeof t === 'function' ? t('cursorChat.workspace') : '工作区');
+  el.textContent = `Cursor · ${label}`;
 }
 
 function renderCursorChatQueue() {
   const wrap = document.getElementById('cursor-chat-queue');
   const list = document.getElementById('cursor-chat-queue-list');
   if (!wrap || !list) return;
-  const state = getTabChatState(activeFilePath);
+  const state = getTabChatState(getActiveChatTabPath());
   const queue = state.queue;
   if (!queue.length) {
     wrap.classList.add('hidden');
@@ -671,6 +991,29 @@ function isCursorChatBusy() {
   return Boolean(cursorChatRunningTabPath);
 }
 
+function cursorChatThinkingLabel(generating = false) {
+  const key = generating ? 'cursorChat.generating' : 'cursorChat.thinking';
+  return typeof t === 'function' ? t(key) : (generating ? '生成回复中' : '正在思考');
+}
+
+function updateCursorChatThinkingUI() {
+  const panel = document.getElementById('cursor-chat-panel');
+  const status = document.getElementById('cursor-chat-thinking-status');
+  const statusLabel = document.getElementById('cursor-chat-thinking-status-label');
+  const toolbarChatBtn = document.getElementById('cursor-chat-toolbar-toggle');
+  const activityChatBtn = document.getElementById('cursor-activity-chat');
+  const busy = cursorChatTyping;
+  const state = getTabChatState(getActiveChatTabPath());
+  const last = state.messages[state.messages.length - 1];
+  const generating = busy && Boolean(last?.role === 'assistant' && last.content);
+
+  if (panel) panel.classList.toggle('is-thinking', busy);
+  if (status) status.classList.toggle('hidden', !busy);
+  if (statusLabel) statusLabel.textContent = cursorChatThinkingLabel(generating);
+  if (toolbarChatBtn) toolbarChatBtn.classList.toggle('is-busy', busy);
+  if (activityChatBtn) activityChatBtn.classList.toggle('is-busy', busy);
+}
+
 async function drainCursorChatQueue(tabPath) {
   const key = normalizeChatTabPath(tabPath);
   if (cursorChatRunningTabPath) return;
@@ -689,7 +1032,7 @@ function cursorChatHistoryKey() {
 
 function loadCursorChatHistory() {
   loadTabChatStoreForFolder();
-  activateTabChatContext(activeFilePath);
+  activateTabChatContext(null);
 }
 
 function saveCursorChatHistory() {
@@ -793,6 +1136,9 @@ function setCursorChatOpen(open, persist = true) {
 }
 
 function initCursorChatPanel() {
+  loadCursorPrompts();
+  renderCursorPromptMenu();
+  syncCursorPromptPickerLabel();
   cursorChatMode = getStoredCursorChatMode();
   cursorChatModel = getStoredCursorChatModel();
   syncCursorChatPickerLabels();
@@ -839,8 +1185,14 @@ function closeCursorChatPickers() {
 }
 
 function openCursorChatPicker(kind) {
-  const menuId = kind === 'mode' ? 'cursor-chat-mode-menu' : 'cursor-chat-model-menu';
-  const btnId = kind === 'mode' ? 'cursor-chat-mode-btn' : 'cursor-chat-model-btn';
+  const menus = {
+    mode: ['cursor-chat-mode-menu', 'cursor-chat-mode-btn'],
+    model: ['cursor-chat-model-menu', 'cursor-chat-model-btn'],
+    prompt: ['cursor-chat-prompt-menu', 'cursor-chat-prompt-btn'],
+  };
+  const pair = menus[kind];
+  if (!pair) return;
+  const [menuId, btnId] = pair;
   const menu = document.getElementById(menuId);
   const btn = document.getElementById(btnId);
   if (!menu || !btn) return;
@@ -886,7 +1238,7 @@ function setCursorChatMode(mode, { persist = true, newSession = true } = {}) {
   syncCursorChatPickerLabels();
   if (newSession) {
     cursorChatNeedsNewSession = true;
-    const state = getTabChatState(activeFilePath);
+    const state = getTabChatState(getActiveChatTabPath());
     state.needsNewSession = true;
   }
   if (persist) persistCursorChatPreferences({ mode: cursorChatMode });
@@ -1017,6 +1369,8 @@ function bindCursorChatPickerEvents() {
     openCursorChatPicker('model');
   });
 
+  bindCursorPromptPickerEvents();
+
   document.querySelectorAll('#cursor-chat-mode-menu .cursor-chat-picker-option').forEach((btn) => {
     btn.addEventListener('click', () => {
       setCursorChatMode(btn.dataset.mode || 'agent');
@@ -1035,7 +1389,11 @@ function bindCursorChatPickerEvents() {
   document.addEventListener('localechange', () => {
     syncCursorChatPickerLabels();
     renderCursorChatModelMenu(cursorAvailableModels);
+    renderCursorPromptMenu();
+    syncCursorPromptPickerLabel();
     updateCursorChatChanges();
+    updateCursorChatThinkingUI();
+    if (cursorChatTyping) renderCursorChatMessages();
   });
 }
 
@@ -1048,6 +1406,33 @@ function autoResizeCursorChatInput() {
   if (!input) return;
   input.style.height = 'auto';
   input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+}
+
+function syncCursorChatInputFromState(draft) {
+  const input = document.getElementById('cursor-chat-input');
+  if (!input) return;
+  input.value = draft || '';
+  autoResizeCursorChatInput();
+}
+
+function persistCursorChatInputDraft(immediate = false) {
+  const state = getTabChatState(getActiveChatTabPath());
+  const input = document.getElementById('cursor-chat-input');
+  state.inputDraft = input?.value || '';
+  clearTimeout(cursorChatInputDraftSaveTimer);
+  if (immediate) {
+    saveTabChatStoreForFolder();
+    return;
+  }
+  cursorChatInputDraftSaveTimer = setTimeout(() => {
+    saveTabChatStoreForFolder();
+  }, 300);
+}
+
+function clearCursorChatInputDraft() {
+  const state = getTabChatState(getActiveChatTabPath());
+  state.inputDraft = '';
+  persistCursorChatInputDraft(true);
 }
 
 function updateCursorChatConnectUI() {
@@ -1158,49 +1543,69 @@ function renderCursorChatMessages() {
         </div>
       </div>`;
     bindCursorChatSuggestions(container);
+    updateCursorChatThinkingUI();
     return;
   }
 
-  const html = cursorChatMessages.map((msg) => {
+  const html = cursorChatMessages.map((msg, index) => {
     const roleLabel = msg.role === 'user' ? 'You' : 'Cursor';
-    const content = msg.content || (msg.role === 'assistant' && cursorChatTyping ? '…' : '');
+    const isLast = index === cursorChatMessages.length - 1;
+    const isThinking = msg.role === 'assistant' && cursorChatTyping && isLast && !msg.content;
+    const isGenerating = msg.role === 'assistant' && cursorChatTyping && isLast && Boolean(msg.content);
+    let bubbleInner = '';
+    if (msg.content) {
+      bubbleInner = escapeHtml(msg.content);
+    }
+    const messageClass = `cursor-chat-message ${msg.role}${isThinking ? ' is-pending' : ''}`;
+    const bubbleClass = isThinking
+      ? 'cursor-chat-bubble is-pending'
+      : (isGenerating ? 'cursor-chat-bubble is-thinking' : 'cursor-chat-bubble');
     return `
-      <div class="cursor-chat-message ${msg.role}" data-msg-id="${escapeAttr(msg.id || '')}">
+      <div class="${messageClass}" data-msg-id="${escapeAttr(msg.id || '')}">
         <span class="cursor-chat-message-role">${roleLabel}</span>
-        <div class="cursor-chat-bubble">${escapeHtml(content)}</div>
+        <div class="${bubbleClass}">${bubbleInner}</div>
       </div>`;
   }).join('');
 
   container.innerHTML = html;
   container.scrollTop = container.scrollHeight;
+  updateCursorChatThinkingUI();
 }
 
 function bindCursorChatSuggestions(container) {
   container.querySelectorAll('.cursor-chat-suggestion').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const input = document.getElementById('cursor-chat-input');
-      if (!input) return;
-      input.value = btn.dataset.prompt || '';
-      autoResizeCursorChatInput();
-      input.focus();
+      insertCursorChatText(btn.dataset.prompt || '');
     });
   });
 }
 
 function updateStreamingAssistantBubble(text, tabPath) {
-  if (normalizeChatTabPath(activeFilePath) !== normalizeChatTabPath(tabPath)) return;
+  if (normalizeChatTabPath(getActiveChatTabPath()) !== normalizeChatTabPath(tabPath)) return;
   const container = document.getElementById('cursor-chat-messages');
   const state = getTabChatState(tabPath);
   const last = state.messages[state.messages.length - 1];
   if (!container || !last || last.role !== 'assistant') return;
-  const bubble = container.querySelector(`[data-msg-id="${last.id}"] .cursor-chat-bubble`);
-  if (bubble) bubble.textContent = text;
+  const row = container.querySelector(`[data-msg-id="${last.id}"]`);
+  const bubble = row?.querySelector('.cursor-chat-bubble');
+  if (!bubble) return;
+  if (text) {
+    row?.classList.remove('is-pending');
+    bubble.classList.remove('is-thinking', 'is-pending');
+    bubble.textContent = text;
+  } else {
+    row?.classList.add('is-pending');
+    bubble.classList.add('is-pending');
+    bubble.classList.remove('is-thinking');
+    bubble.textContent = '';
+  }
   container.scrollTop = container.scrollHeight;
+  updateCursorChatThinkingUI();
 }
 
 async function streamCursorChat(message, newSession, tabPath) {
   const state = getTabChatState(tabPath);
-  const filePath = tabPath === CURSOR_CHAT_WORKSPACE_TAB ? null : tabPath;
+  const filePath = tabPath === CURSOR_CHAT_WORKSPACE_TAB ? (activeFilePath || null) : tabPath;
   const token = getSessionToken();
   const headers = {
     'Content-Type': 'application/json',
@@ -1271,10 +1676,11 @@ async function executeCursorChatTurn(text, tabPath) {
   cursorChatRunningTabPath = key;
   state.typing = true;
 
-  const isActiveTab = normalizeChatTabPath(activeFilePath) === key;
+  const isActiveTab = key === getActiveChatTabPath();
   if (isActiveTab) {
     cursorChatTyping = true;
     updateCursorChatConnectUI();
+    updateCursorChatThinkingUI();
   }
 
   const userMsg = {
@@ -1314,17 +1720,18 @@ async function executeCursorChatTurn(text, tabPath) {
   if (isActiveTab) {
     cursorChatTyping = false;
     updateCursorChatConnectUI();
+    updateCursorChatThinkingUI();
     renderCursorChatMessages();
   }
 
   await drainCursorChatQueue(tabPath);
 
   if (!cursorChatRunningTabPath) {
-    const activeKey = normalizeChatTabPath(activeFilePath);
+    const activeKey = getActiveChatTabPath();
     if (activeKey !== key) {
-      const activeState = getTabChatState(activeFilePath);
+      const activeState = getTabChatState(activeKey);
       if (activeState.queue.length) {
-        await drainCursorChatQueue(activeFilePath);
+        await drainCursorChatQueue(activeKey === CURSOR_CHAT_WORKSPACE_TAB ? null : activeKey);
       }
     }
   }
@@ -1342,9 +1749,10 @@ async function sendCursorChatMessage() {
 
   input.value = '';
   autoResizeCursorChatInput();
+  clearCursorChatInputDraft();
 
-  const tabPath = activeFilePath;
-  const state = getTabChatState(tabPath);
+  const chatKey = getActiveChatTabPath();
+  const state = getTabChatState(chatKey);
 
   if (isCursorChatBusy()) {
     state.queue.push(text);
@@ -1352,11 +1760,11 @@ async function sendCursorChatMessage() {
     return;
   }
 
-  await executeCursorChatTurn(text, tabPath);
+  await executeCursorChatTurn(text, chatKey === CURSOR_CHAT_WORKSPACE_TAB ? null : chatKey);
 }
 
 function clearCursorChatHistory() {
-  const state = getTabChatState(activeFilePath);
+  const state = getTabChatState(getActiveChatTabPath());
   state.messages = [];
   state.queue = [];
   state.needsNewSession = true;
@@ -1382,7 +1790,7 @@ function bindCursorChatEvents() {
   const closeBtn = document.getElementById('cursor-chat-close');
   const newBtn = document.getElementById('cursor-chat-new');
   const exportBtn = document.getElementById('cursor-chat-export');
-  const refBtn = document.getElementById('cursor-chat-ref-file');
+  const addFileBtn = document.getElementById('cursor-chat-add-file');
   const sendBtn = document.getElementById('cursor-chat-send');
   const input = document.getElementById('cursor-chat-input');
   const resizer = document.getElementById('cursor-chat-resizer');
@@ -1403,12 +1811,22 @@ function bindCursorChatEvents() {
     const title = `Cursor ${project?.name || ''} · ${fileLabel}`.trim();
     exportChatAsMarkdown(title, cursorChatMessages);
   });
-  refBtn?.addEventListener('click', () => insertCursorChatFileRef());
+  addFileBtn?.addEventListener('click', () => pickAndInsertCursorChatFileRef());
   document.getElementById('cursor-chat-disconnect')?.addEventListener('click', disconnectCursorAccount);
   document.getElementById('cursor-api-key-save')?.addEventListener('click', saveCursorApiKey);
   sendBtn?.addEventListener('click', () => sendCursorChatMessage());
 
-  input?.addEventListener('input', () => autoResizeCursorChatInput());
+  input?.addEventListener('input', () => {
+    autoResizeCursorChatInput();
+    persistCursorChatInputDraft();
+  });
+  input?.addEventListener('blur', () => {
+    if (!input) return;
+    cursorChatInputSavedRange = {
+      start: input.selectionStart ?? input.value.length,
+      end: input.selectionEnd ?? input.selectionStart ?? input.value.length,
+    };
+  });
   input?.addEventListener('keydown', (e) => {
     if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
@@ -1422,6 +1840,7 @@ function bindCursorChatEvents() {
   });
 
   bindCursorChatPickerEvents();
+  bindCursorPromptsModalEvents();
 
   resizer?.addEventListener('mousedown', (e) => {
     if (!isCursorChatOpen()) return;
@@ -1451,14 +1870,9 @@ function bindCursorChatEvents() {
   });
 }
 
-async function insertCursorChatFileRef() {
+function insertCursorChatPathRef(path) {
   const input = document.getElementById('cursor-chat-input');
-  if (!input) return;
-  const path = activeFilePath;
-  if (!path) {
-    await showAlert('请先在编辑器中打开文件');
-    return;
-  }
+  if (!input || !path) return;
   const ref = `@${tabLabel(path)} (${path})`;
   const start = input.selectionStart ?? input.value.length;
   const end = input.selectionEnd ?? start;
@@ -1468,6 +1882,17 @@ async function insertCursorChatFileRef() {
   input.value = `${before}${spacer}${ref}${after ? ' ' : ''}${after}`;
   input.focus();
   autoResizeCursorChatInput();
+  persistCursorChatInputDraft();
+}
+
+async function pickAndInsertCursorChatFileRef() {
+  try {
+    const result = await pickSystemPath('file');
+    if (result.cancelled || !result.path) return;
+    insertCursorChatPathRef(result.path);
+  } catch (e) {
+    await showAlert(`选择失败: ${e.message}`);
+  }
 }
 
 async function initCodePage() {
@@ -1663,7 +2088,6 @@ async function openCursorFile(path) {
   renderCursorTabs();
   updateCursorStatusBar();
   highlightTreeFile(path);
-  activateTabChatContext(path);
 }
 
 function renderCursorTabs() {
@@ -1719,7 +2143,6 @@ async function closeCursorFile(path) {
   }
   renderCursorTabs();
   updateCursorStatusBar();
-  activateTabChatContext(activeFilePath);
 }
 
 async function saveCursorFile(path) {
@@ -1789,25 +2212,7 @@ async function refreshCodeGitStatus() {
   }
 }
 
-async function openInCursorDesktop() {
-  const path = activeFilePath || workspaceRoot;
-  if (!path) {
-    await showAlert('没有可打开的路径');
-    return;
-  }
-  try {
-    await api('/cursor/open', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
-    });
-  } catch (err) {
-    await showAlert(err.message);
-  }
-}
-
 function bindCursorEvents() {
-  document.getElementById('cursor-open-desktop-btn')?.addEventListener('click', openInCursorDesktop);
   document.getElementById('cursor-status-git')?.addEventListener('click', () => {
     if (typeof switchPage === 'function') switchPage('repos');
   });
@@ -1821,6 +2226,12 @@ function bindCursorEvents() {
   });
   bindCursorChatEvents();
   initCursorChatPanel();
+
+  window.addEventListener('beforeunload', () => {
+    if (!cursorProjectId || activeCursorFolderId == null) return;
+    persistCurrentTabChatToStore();
+    saveTabChatStoreForFolder();
+  });
 
   initTabListDragReorder(document.getElementById('cursor-folder-tabs'), {
     itemSelector: '.git-repo-tab',
