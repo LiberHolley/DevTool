@@ -128,20 +128,36 @@ def get_icon_bytes(path: str) -> Optional[bytes]:
 
 
 def _thumb_cache_path(path: str, size: int) -> Path:
-    return _icons_dir() / f"thumb_{size}_{_cache_key(path)}.png"
+    return _icons_dir() / f"thumb_ar2_{size}_{_cache_key(path)}.png"
 
 
-def _extract_image_thumbnail_windows(path: Path, out: Path, size: int) -> bool:
+def _resize_image_file_to_fit(path: Path, out: Path, max_size: int) -> bool:
+    """Resize an image file to fit within max_size box, preserving aspect ratio."""
     ps_path = str(path).replace("'", "''")
     ps_out = str(out).replace("'", "''")
     script = (
         "Add-Type -AssemblyName System.Drawing; "
-        f"$p='{ps_path}'; $o='{ps_out}'; $sz={size}; "
+        f"$p='{ps_path}'; $o='{ps_out}'; $max={max_size}; "
         "if (Test-Path -LiteralPath $p) { "
         "  $img=[System.Drawing.Image]::FromFile($p); "
-        "  $thumb=$img.GetThumbnailImage($sz,$sz,$null,[IntPtr]::Zero); "
-        "  $thumb.Save($o,[System.Drawing.Imaging.ImageFormat]::Png); "
-        "  $img.Dispose(); $thumb.Dispose() "
+        "  $w=$img.Width; $h=$img.Height; "
+        "  if ($w -gt 0 -and $h -gt 0) { "
+        "    $scale=[Math]::Min($max/$w, $max/$h); "
+        "    if ($scale -gt 1) { $scale=1 }; "
+        "    $nw=[int][Math]::Max(1,[Math]::Round($w*$scale)); "
+        "    $nh=[int][Math]::Max(1,[Math]::Round($h*$scale)); "
+        "    $bmp=New-Object System.Drawing.Bitmap $nw,$nh; "
+        "    $g=[System.Drawing.Graphics]::FromImage($bmp); "
+        "    $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; "
+        "    $g.PixelOffsetMode=[System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality; "
+        "    $g.CompositingQuality=[System.Drawing.Drawing2D.CompositingQuality]::HighQuality; "
+        "    $g.Clear([System.Drawing.Color]::Transparent); "
+        "    $g.DrawImage($img,0,0,$nw,$nh); "
+        "    $g.Dispose(); "
+        "    $bmp.Save($o,[System.Drawing.Imaging.ImageFormat]::Png); "
+        "    $bmp.Dispose() "
+        "  }; "
+        "  $img.Dispose() "
         "}"
     )
     try:
@@ -154,6 +170,10 @@ def _extract_image_thumbnail_windows(path: Path, out: Path, size: int) -> bool:
         return out.is_file() and out.stat().st_size > 0
     except Exception:
         return False
+
+
+def _extract_image_thumbnail_windows(path: Path, out: Path, size: int) -> bool:
+    return _resize_image_file_to_fit(path, out, size)
 
 
 def _extract_video_thumbnail_ffmpeg(path: Path, out: Path, size: int) -> bool:
@@ -237,7 +257,16 @@ Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing
             timeout=45,
             check=False,
         )
-        return out.is_file() and out.stat().st_size > 0
+        if not out.is_file() or out.stat().st_size <= 0:
+            return False
+        fitted = out.with_name(f"{out.stem}.fit{out.suffix}")
+        try:
+            if _resize_image_file_to_fit(out, fitted, size):
+                fitted.replace(out)
+            return out.is_file() and out.stat().st_size > 0
+        finally:
+            if fitted.is_file():
+                fitted.unlink(missing_ok=True)
     except Exception:
         return False
 
