@@ -207,6 +207,7 @@ function bindNotesPageEvents() {
 
   document.getElementById('note-tab-add').addEventListener('click', () => addNote());
   const contentEl = document.getElementById('note-content');
+  if (typeof bindMarkdownEditor === 'function') bindMarkdownEditor(contentEl);
   contentEl.addEventListener('input', () => {
     scheduleAutoSave();
     updateNotePreview();
