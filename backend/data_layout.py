@@ -37,6 +37,10 @@ def project_notes_path(project_id: str, root: Optional[Path] = None) -> Path:
     return project_dir(project_id, root) / "notes.json"
 
 
+def project_boards_path(project_id: str, root: Optional[Path] = None) -> Path:
+    return project_dir(project_id, root) / "boards.json"
+
+
 def project_apps_path(project_id: str, root: Optional[Path] = None) -> Path:
     return project_dir(project_id, root) / "apps.json"
 
@@ -104,6 +108,21 @@ def load_project_notes(project_id: str) -> list[dict]:
 def save_project_notes(project_id: str, notes: list[dict]) -> None:
     ensure_project_dir(project_id)
     _write_json(project_notes_path(project_id), notes)
+
+
+def load_project_boards(project_id: str) -> dict[str, Any]:
+    data = _read_json(project_boards_path(project_id), {"boards": []})
+    if not isinstance(data, dict):
+        return {"boards": []}
+    boards = data.get("boards")
+    if not isinstance(boards, list):
+        data["boards"] = []
+    return data
+
+
+def save_project_boards(project_id: str, data: dict[str, Any]) -> None:
+    ensure_project_dir(project_id)
+    _write_json(project_boards_path(project_id), data)
 
 
 def load_project_apps(project_id: str) -> list[dict]:

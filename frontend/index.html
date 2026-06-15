@@ -1,13 +1,23 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title data-i18n-doc="app.title">DevTool - 本地开发助手</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <script>
+    (function () {
+      var LEGACY = { blue: 'slate' };
+      var VALID = ['light', 'soft', 'dark', 'slate', 'warm', 'contrast'];
+      var raw = localStorage.getItem('devtools_theme') || 'light';
+      if (LEGACY[raw]) raw = LEGACY[raw];
+      if (VALID.indexOf(raw) === -1) raw = 'light';
+      document.documentElement.setAttribute('data-theme', raw);
+    })();
+  </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=70">
+  <link rel="stylesheet" href="styles.css?v=84">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -27,7 +37,8 @@
       <div id="user-gate-login" class="user-gate-section hidden">
         <form id="user-gate-login-form" class="project-form user-gate-form" autocomplete="off">
           <div class="form-row">
-            <input type="text" id="user-gate-login-name" class="input" maxlength="40" autocomplete="username" placeholder="昵称" data-i18n-placeholder="gate.displayName" required>
+            <label for="user-gate-login-name" data-i18n="gate.displayName">昵称</label>
+            <div id="user-gate-login-name-wrap"></div>
           </div>
           <div class="form-row">
             <input type="password" id="user-gate-login-password" class="input" autocomplete="new-password" placeholder="密码" data-i18n-placeholder="gate.password" required>
@@ -91,7 +102,7 @@
       </div>
       <form id="lan-pin-form" class="project-form user-gate-form">
         <div class="form-row">
-          <input type="password" id="lan-pin-input" class="input" autocomplete="off" placeholder="PIN（6 位）" required>
+          <input type="password" id="lan-pin-input" class="input" autocomplete="off" inputmode="numeric" pattern="[0-9]*" placeholder="PIN（6 位数字）" required>
         </div>
         <p id="lan-pin-error" class="vault-lock-error hidden"></p>
         <button type="submit" class="btn btn-primary btn-block">验证</button>
@@ -134,6 +145,10 @@
     </div>
 
     <nav class="nav" id="main-nav" data-i18n-aria-label="nav.main" aria-label="主导航">
+      <button type="button" class="nav-item" data-page="boards" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="5" height="16" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9.5" y="4" width="5" height="16" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="16" y="4" width="5" height="16" rx="1" stroke="currentColor" stroke-width="1.5"/></svg></span>
+        <span data-i18n="nav.boards">看板</span>
+      </button>
       <button type="button" class="nav-item" data-page="notes" draggable="true">
         <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M12 20h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
         <span data-i18n="nav.notes">笔记</span>
@@ -162,9 +177,9 @@
 
     <div class="sidebar-section-divider" aria-hidden="true"></div>
 
-    <!-- 全局（用户级，非项目） -->
+    <!-- 个人（随账号，非项目） -->
     <div class="global-bar">
-      <div class="global-bar-label" data-i18n="nav.global">全局</div>
+      <div class="global-bar-label" data-i18n="nav.global">个人</div>
       <button type="button" class="nav-item" data-page="knowledge" id="knowledge-sidebar-btn">
         <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v20H7.5A2.5 2.5 0 0 1 5 19.5v-15z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
         <span data-i18n="nav.knowledge">知识库</span>
@@ -235,85 +250,109 @@
           </header>
 
           <div class="dashboard-grid">
-        <article class="dashboard-card">
-          <header class="dashboard-card-header">
-            <span class="dashboard-card-icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
-                <circle cx="8" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.2"/>
-                <path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <div>
-              <h2 class="dashboard-card-title">当前用户</h2>
-              <p class="dashboard-card-desc">本机登录的 DevTool 账号与项目</p>
-            </div>
-          </header>
-          <div id="dashboard-user-loading" class="dashboard-card-loading">加载中…</div>
-          <div id="dashboard-user-error" class="dashboard-card-error hidden"></div>
-          <dl id="dashboard-user-list" class="dashboard-kv-list hidden"></dl>
-        </article>
-
-        <article class="dashboard-card">
-          <header class="dashboard-card-header">
-            <span class="dashboard-card-icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
-                <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/>
-                <path d="M5 6h6M5 8.5h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-              </svg>
-            </span>
-            <div>
-              <h2 class="dashboard-card-title">应用</h2>
-              <p class="dashboard-card-desc">全局配置与运行环境</p>
-            </div>
-          </header>
-          <div id="dashboard-app-loading" class="dashboard-card-loading">加载中…</div>
-          <div id="dashboard-app-error" class="dashboard-card-error hidden"></div>
-          <dl id="dashboard-app-list" class="dashboard-kv-list hidden"></dl>
-        </article>
-
-        <article class="dashboard-card dashboard-card-server">
-          <header class="dashboard-card-header dashboard-card-header-split">
-            <div class="dashboard-card-header-left">
-              <span class="dashboard-card-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
-                  <rect x="2" y="3" width="12" height="9" rx="1.2" stroke="currentColor" stroke-width="1.2"/>
-                  <path d="M5.5 12h5M8 12V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                </svg>
-              </span>
-              <div>
-                <h2 class="dashboard-card-title">服务器</h2>
-                <p class="dashboard-card-desc">运行后端的计算机硬件与资源占用</p>
+            <article class="dashboard-card dashboard-card-online">
+              <header class="dashboard-card-header dashboard-card-header-split">
+                <div class="dashboard-card-header-left">
+                  <span class="dashboard-card-icon dashboard-card-icon-online" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                      <circle cx="8" cy="8" r="2.5" fill="currentColor"/>
+                      <path d="M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z" stroke="currentColor" stroke-width="1.2" opacity="0.5"/>
+                    </svg>
+                  </span>
+                  <div>
+                    <h2 class="dashboard-card-title">在线状态</h2>
+                    <p class="dashboard-card-desc">全部账号及当前登录会话</p>
+                  </div>
+                </div>
+                <span id="dashboard-online-updated" class="dashboard-stats-meta">—</span>
+              </header>
+              <div id="dashboard-online-loading" class="dashboard-card-loading">加载中…</div>
+              <div id="dashboard-online-error" class="dashboard-card-error hidden"></div>
+              <div id="dashboard-online-content" class="dashboard-online-body hidden">
+                <div id="dashboard-online-stats" class="dashboard-online-stats"></div>
+                <div id="dashboard-online-list" class="dashboard-online-list"></div>
               </div>
-            </div>
-            <span id="system-stats-updated" class="dashboard-stats-meta">—</span>
-          </header>
-          <div id="system-stats-error" class="dashboard-card-error hidden"></div>
-          <div id="system-stats-loading" class="dashboard-card-loading hidden">加载中…</div>
-          <div id="system-stats-content" class="dashboard-server-body hidden">
-            <dl id="system-hardware-grid" class="dashboard-kv-list dashboard-kv-compact"></dl>
-            <h3 class="dashboard-usage-title">资源占用</h3>
-            <div class="system-usage-list" id="system-usage-list"></div>
+            </article>
+
+            <article class="dashboard-card dashboard-card-user">
+              <header class="dashboard-card-header">
+                <span class="dashboard-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                    <circle cx="8" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div>
+                  <h2 class="dashboard-card-title">当前用户</h2>
+                  <p class="dashboard-card-desc">本机登录的 DevTool 账号与项目</p>
+                </div>
+              </header>
+              <div id="dashboard-user-loading" class="dashboard-card-loading">加载中…</div>
+              <div id="dashboard-user-error" class="dashboard-card-error hidden"></div>
+              <dl id="dashboard-user-list" class="dashboard-kv-list hidden"></dl>
+            </article>
+
+            <article class="dashboard-card dashboard-card-app">
+              <header class="dashboard-card-header">
+                <span class="dashboard-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                    <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M5 6h6M5 8.5h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div>
+                  <h2 class="dashboard-card-title">应用</h2>
+                  <p class="dashboard-card-desc">全局配置与运行环境</p>
+                </div>
+              </header>
+              <div id="dashboard-app-loading" class="dashboard-card-loading">加载中…</div>
+              <div id="dashboard-app-error" class="dashboard-card-error hidden"></div>
+              <dl id="dashboard-app-list" class="dashboard-kv-list hidden"></dl>
+            </article>
+
+            <article class="dashboard-card dashboard-card-server">
+              <header class="dashboard-card-header dashboard-card-header-split">
+                <div class="dashboard-card-header-left">
+                  <span class="dashboard-card-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                      <rect x="2" y="3" width="12" height="9" rx="1.2" stroke="currentColor" stroke-width="1.2"/>
+                      <path d="M5.5 12h5M8 12V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
+                  </span>
+                  <div>
+                    <h2 class="dashboard-card-title">服务器</h2>
+                    <p class="dashboard-card-desc">运行后端的计算机硬件与资源占用</p>
+                  </div>
+                </div>
+                <span id="system-stats-updated" class="dashboard-stats-meta">—</span>
+              </header>
+              <div id="system-stats-error" class="dashboard-card-error hidden"></div>
+              <div id="system-stats-loading" class="dashboard-card-loading hidden">加载中…</div>
+              <div id="system-stats-content" class="dashboard-server-body hidden">
+                <dl id="system-hardware-grid" class="dashboard-kv-list dashboard-kv-compact"></dl>
+                <h3 class="dashboard-usage-title">资源占用</h3>
+                <div class="system-usage-list" id="system-usage-list"></div>
+              </div>
+            </article>
+
+            <article class="dashboard-card dashboard-card-help">
+              <header class="dashboard-card-header">
+                <span class="dashboard-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M8 5.5v4M8 11.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div>
+                  <h2 class="dashboard-card-title" data-i18n="dashboard.helpTitle">使用帮助</h2>
+                  <p class="dashboard-card-desc" data-i18n="dashboard.helpDesc">面向客户的产品说明与常见问题</p>
+                </div>
+              </header>
+              <div id="dashboard-help-loading" class="dashboard-card-loading">加载中…</div>
+              <div id="dashboard-help-error" class="dashboard-card-error hidden"></div>
+              <div id="dashboard-help-content" class="dashboard-help-content markdown-body hidden"></div>
+            </article>
           </div>
-        </article>
-
-          <article class="dashboard-card dashboard-card-wide dashboard-card-help">
-            <header class="dashboard-card-header">
-              <span class="dashboard-card-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
-                  <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z" stroke="currentColor" stroke-width="1.2"/>
-                  <path d="M8 5.5v4M8 11.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                </svg>
-              </span>
-              <div>
-                <h2 class="dashboard-card-title" data-i18n="dashboard.helpTitle">使用帮助</h2>
-                <p class="dashboard-card-desc" data-i18n="dashboard.helpDesc">面向客户的产品说明与常见问题</p>
-              </div>
-            </header>
-            <div id="dashboard-help-loading" class="dashboard-card-loading">加载中…</div>
-            <div id="dashboard-help-error" class="dashboard-card-error hidden"></div>
-            <div id="dashboard-help-content" class="dashboard-help-content markdown-body hidden"></div>
-          </article>
-      </div>
         </div>
       </div>
     </section>
@@ -755,6 +794,40 @@
       </div>
     </section>
 
+    <!-- Boards (Kanban) -->
+    <section id="page-boards" class="page page-subtab">
+      <div class="boards-page-shell">
+        <div class="board-tabs-bar">
+          <div id="board-tabs" class="board-tabs-list"></div>
+          <button type="button" id="board-tab-add" class="board-tab-add" aria-label="新建看板">+</button>
+        </div>
+        <div class="boards-toolbar" id="boards-toolbar">
+          <button type="button" id="board-columns-settings" class="btn btn-sm btn-ghost" title="列设置">列设置</button>
+          <span id="board-sync-status" class="board-sync-status"></span>
+        </div>
+        <div class="boards-workspace" id="boards-workspace">
+          <div class="boards-kanban-area">
+            <div id="boards-kanban" class="boards-kanban"></div>
+          </div>
+          <aside id="board-detail-panel" class="board-detail-panel">
+            <div id="board-detail-empty" class="board-detail-empty">
+              <p>点击卡片查看详情</p>
+            </div>
+            <div id="board-detail-body" class="board-detail-body hidden">
+              <div class="board-detail-header">
+                <h3 id="board-detail-title" class="board-detail-title">卡片详情</h3>
+                <button type="button" id="board-detail-edit-btn" class="btn btn-sm btn-primary">编辑</button>
+              </div>
+              <dl id="board-detail-fields" class="board-detail-fields"></dl>
+            </div>
+          </aside>
+        </div>
+        <div id="boards-empty-overlay" class="boards-empty-overlay hidden">
+          <p id="boards-empty-message" class="boards-empty-message"></p>
+        </div>
+      </div>
+    </section>
+
     <!-- Notes -->
     <section id="page-notes" class="page page-subtab">
       <div class="notes-page-shell">
@@ -796,7 +869,7 @@
   </main>
   <script>
     (function () {
-      var VALID = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'notes', 'vault', 'chatgpt', 'knowledge'];
+      var VALID = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'chatgpt', 'knowledge'];
       var page = localStorage.getItem('devtools_active_page');
       if (page === 'cursor') page = 'code';
       if (!VALID.includes(page)) page = 'dashboard';
@@ -1137,6 +1210,7 @@
               <textarea id="settings-lan-whitelist" class="input" rows="3" placeholder="每行一个，支持 192.168.* 通配"></textarea>
             </div>
             <button type="button" id="settings-lan-save-btn" class="btn btn-sm">保存局域网设置</button>
+            <button type="button" id="settings-lan-regenerate-btn" class="btn btn-sm">重新生成 PIN</button>
           </section>
           <section class="settings-section settings-section-divider">
             <h3 class="user-settings-block-title">本地缓存</h3>
@@ -1218,6 +1292,149 @@
           <button type="button" id="user-export-download-btn" class="btn btn-primary">下载 JSON</button>
           <button type="button" id="user-export-copy-btn" class="btn">复制到剪贴板</button>
           <button type="button" class="btn" data-close-user-export>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 统一应用弹窗（alert / confirm / prompt） -->
+  <div id="app-dialog-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-app-dialog></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 id="app-dialog-title">提示</h2>
+        <button type="button" class="modal-close" data-close-app-dialog aria-label="关闭">×</button>
+      </div>
+      <form id="app-dialog-form" class="modal-body project-form">
+        <p id="app-dialog-message" class="form-hint app-dialog-message"></p>
+        <div id="app-dialog-input-wrap" class="form-row hidden">
+          <label id="app-dialog-input-label" for="app-dialog-input">内容</label>
+          <input type="text" id="app-dialog-input" class="input">
+        </div>
+        <p id="app-dialog-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions" id="app-dialog-actions"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 删除看板（需密码） -->
+  <div id="board-delete-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-board-delete></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>删除看板</h2>
+        <button type="button" class="modal-close" data-close-board-delete>×</button>
+      </div>
+      <form id="board-delete-form" class="modal-body project-form">
+        <p class="form-hint" id="board-delete-hint">此操作将永久删除该看板及其全部卡片，无法恢复。</p>
+        <div class="form-row">
+          <label for="board-delete-password">账号密码</label>
+          <input type="password" id="board-delete-password" class="input" autocomplete="current-password" placeholder="请输入密码以确认" required>
+        </div>
+        <p id="board-delete-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-danger">永久删除</button>
+          <button type="button" class="btn" data-close-board-delete>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 看板卡片编辑 -->
+  <div id="board-card-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-board-card></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="board-card-modal-title">编辑卡片</h2>
+        <button type="button" class="modal-close" data-close-board-card>×</button>
+      </div>
+      <form id="board-card-form" class="modal-body project-form board-card-form">
+        <input type="hidden" id="board-card-id">
+        <div class="form-row board-card-field-row">
+          <label for="board-card-title">标题</label>
+          <input type="text" id="board-card-title" class="input" maxlength="120" placeholder="可选">
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-id-display">ID</label>
+          <input type="text" id="board-card-id-display" class="input input-readonly" readonly tabindex="-1">
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-stage">阶段</label>
+          <select id="board-card-stage" class="input" required></select>
+        </div>
+        <div class="form-row board-card-field-row">
+          <span class="board-card-field-label" id="board-card-priority-label">优先级</span>
+          <div
+            class="board-card-priority-picker"
+            id="board-card-priority-picker"
+            role="group"
+            aria-labelledby="board-card-priority-label"
+          >
+            <input type="hidden" id="board-card-priority" value="1">
+            <button type="button" class="board-priority-bolt active" data-level="1" aria-label="优先级 1" aria-pressed="true">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="2" aria-label="优先级 2" aria-pressed="false">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="3" aria-label="优先级 3" aria-pressed="false">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="4" aria-label="优先级 4" aria-pressed="false">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="5" aria-label="优先级 5" aria-pressed="false">⚡</button>
+          </div>
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-assignee">执行人</label>
+          <select id="board-card-assignee" class="input"></select>
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-due">截至时间</label>
+          <input type="datetime-local" id="board-card-due" class="input">
+        </div>
+        <div class="form-row board-card-field-row board-card-field-row-top">
+          <label for="board-card-details">详情</label>
+          <textarea id="board-card-details" class="input board-card-details-input" rows="6"></textarea>
+        </div>
+        <p id="board-card-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions board-card-form-actions">
+          <button type="submit" class="btn btn-primary">保存</button>
+          <button type="button" id="board-card-delete-btn" class="btn btn-danger">删除卡片</button>
+          <button type="button" class="btn" data-close-board-card>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 看板卡片显示设置 -->
+  <div id="board-card-display-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-board-card-display></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>卡片设置</h2>
+        <button type="button" class="modal-close" data-close-board-card-display>×</button>
+      </div>
+      <form id="board-card-display-form" class="modal-body project-form">
+        <p class="form-hint">选择在列中卡片上显示的信息。标题、详情、截至时间等仅在卡片有内容时显示；创建/编辑卡片时请在右侧详情页查看完整信息。</p>
+        <div id="board-card-display-fields" class="board-card-display-fields"></div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">保存</button>
+          <button type="button" class="btn" data-close-board-card-display>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 看板列设置 -->
+  <div id="board-columns-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-board-columns></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>列设置</h2>
+        <button type="button" class="modal-close" data-close-board-columns>×</button>
+      </div>
+      <form id="board-columns-form" class="modal-body project-form">
+        <p class="form-hint">修改列名或增删列（最多 5 列）。删除列时，该列卡片会移到默认列。</p>
+        <div id="board-columns-list" class="board-columns-edit-list"></div>
+        <button type="button" id="board-column-add-row" class="btn btn-sm">+ 添加列</button>
+        <p id="board-columns-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">保存</button>
+          <button type="button" class="btn" data-close-board-columns>取消</button>
         </div>
       </form>
     </div>
@@ -1368,26 +1585,28 @@
   <script src="vendor/xterm/xterm.min.js"></script>
   <script src="vendor/xterm/addon-fit.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-  <script src="app.js?v=47"></script>
+  <script src="app.js?v=48"></script>
+  <script src="dialog.js?v=1"></script>
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
-  <script src="ui-state.js?v=3"></script>
-  <script src="i18n.js?v=4"></script>
-  <script src="contextmenu.js?v=2"></script>
-  <script src="settings.js?v=12"></script>
-  <script src="users.js?v=22"></script>
-  <script src="subtabs.js?v=19"></script>
-  <script src="projects.js?v=24"></script>
-  <script src="files.js?v=33"></script>
-  <script src="cursor.js?v=13"></script>
-  <script src="chatgpt.js?v=3"></script>
-  <script src="knowledge.js?v=5"></script>
-  <script src="terminal.js?v=31"></script>
-  <script src="repos.js?v=26"></script>
-  <script src="vault.js?v=17"></script>
-  <script src="notes.js?v=22"></script>
-  <script src="dashboard.js?v=3"></script>
-  <script src="apps.js?v=21"></script>
-  <script src="hotkeys.js?v=1"></script>
+  <script src="ui-state.js?v=4"></script>
+  <script src="i18n.js?v=8"></script>
+  <script src="contextmenu.js?v=3"></script>
+  <script src="settings.js?v=14"></script>
+  <script src="users.js?v=25"></script>
+  <script src="subtabs.js?v=22"></script>
+  <script src="projects.js?v=25"></script>
+  <script src="files.js?v=34"></script>
+  <script src="cursor.js?v=16"></script>
+  <script src="chatgpt.js?v=4"></script>
+  <script src="knowledge.js?v=8"></script>
+  <script src="terminal.js?v=33"></script>
+  <script src="repos.js?v=29"></script>
+  <script src="vault.js?v=18"></script>
+  <script src="notes.js?v=26"></script>
+  <script src="boards.js?v=24"></script>
+  <script src="dashboard.js?v=6"></script>
+  <script src="apps.js?v=22"></script>
+  <script src="hotkeys.js?v=2"></script>
 </body>
 </html>

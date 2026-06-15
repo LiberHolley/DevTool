@@ -276,6 +276,19 @@ function migrateLegacyLocalStorageToUiState() {
   uiSetGlobal('_legacy_migrated', true);
 }
 
+function syncGlobalPrefsToLocalStorage() {
+  const stringKeys = [
+    ['devtools_theme', 'theme'],
+    ['devtools_font_size', 'font_size'],
+    ['devtools_font_ui', 'font_ui'],
+    ['devtools_font_mono', 'font_mono'],
+  ];
+  for (const [lsKey, uiPath] of stringKeys) {
+    const v = uiGetGlobal(uiPath);
+    if (v !== undefined && v !== null && v !== '') localStorage.setItem(lsKey, String(v));
+  }
+}
+
 async function loadUiState() {
   try {
     const data = await api('/ui-state');
@@ -286,6 +299,7 @@ async function loadUiState() {
     migrateLegacyLocalStorageToUiState();
     migrateCursorToCodeUiState();
     uiStateLoaded = true;
+    syncGlobalPrefsToLocalStorage();
     if (uiGetGlobal('_legacy_migrated')) scheduleUiSave();
   } catch (e) {
     console.warn('加载界面状态失败', e);

@@ -1,8 +1,10 @@
 const API = '/api';
 const SESSION_TOKEN_KEY = 'devtools_session_token';
 const LAST_USER_ID_KEY = 'devtools_last_user_id';
+const DEVICE_LOGIN_USERS_KEY = 'devtools_device_login_users';
+const DEVICE_LOGIN_USERS_MAX = 30;
 
-const VALID_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'notes', 'vault', 'chatgpt', 'knowledge'];
+const VALID_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'chatgpt', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
@@ -59,7 +61,7 @@ function initMobileLayout() {
   document.body.classList.toggle('layout-compact', isMobileLayout());
   updateSidebarBackdrop();
 }
-const DEFAULT_NAV_ORDER = ['notes', 'files', 'code', 'repos', 'apps', 'terminal'];
+const DEFAULT_NAV_ORDER = ['boards', 'notes', 'files', 'code', 'repos', 'apps', 'terminal'];
 const DEFAULT_GLOBAL_NAV_ORDER = ['knowledge', 'vault', 'chatgpt'];
 const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
 
@@ -166,6 +168,40 @@ function getLastLoggedInUserId() {
   return localStorage.getItem(LAST_USER_ID_KEY) || '';
 }
 
+function getDeviceLoginUsers() {
+  try {
+    const raw = localStorage.getItem(DEVICE_LOGIN_USERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((u) => u && u.id && u.name);
+  } catch {
+    return [];
+  }
+}
+
+function recordDeviceLoginUser(user) {
+  if (!user?.id || !user?.name) return;
+  const others = getDeviceLoginUsers().filter((u) => u.id !== user.id);
+  others.unshift({
+    id: user.id,
+    name: user.name,
+    lastLoginAt: new Date().toISOString(),
+  });
+  localStorage.setItem(
+    DEVICE_LOGIN_USERS_KEY,
+    JSON.stringify(others.slice(0, DEVICE_LOGIN_USERS_MAX)),
+  );
+}
+
+/** 本机访问（回环地址）；局域网/公网为 false */
+function isLocalGateAccess(health) {
+  if (health?.client?.is_loopback === true) return true;
+  if (health?.client?.is_remote === true) return false;
+  const host = (window.location.hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
 // --- Navigation ---
 
 function switchPage(name, options = {}) {
@@ -191,9 +227,11 @@ function switchPage(name, options = {}) {
 
   if (name === 'dashboard') {
     if (typeof startSystemStatsPolling === 'function') startSystemStatsPolling();
+    if (typeof startPresencePolling === 'function') startPresencePolling();
     if (typeof updateDashboard === 'function') updateDashboard();
-  } else if (typeof stopSystemStatsPolling === 'function') {
-    stopSystemStatsPolling();
+  } else {
+    if (typeof stopSystemStatsPolling === 'function') stopSystemStatsPolling();
+    if (typeof stopPresencePolling === 'function') stopPresencePolling();
   }
   if (name === 'terminal') initTerminalPage();
   if (name === 'files') initFilesPage();
@@ -201,9 +239,12 @@ function switchPage(name, options = {}) {
   if (name === 'chatgpt') initChatGptPage();
   if (name === 'knowledge') initKnowledgePage();
   if (name === 'notes') initNotesPage();
+  if (name === 'boards') initBoardsPage();
   if (name === 'repos') loadRepos();
   if (name === 'apps') loadApps();
   if (name === 'vault') initVaultPage();
+
+  if (name !== 'boards' && typeof stopBoardsPolling === 'function') stopBoardsPolling();
 
   if (typeof updateProjectEmptyState === 'function') updateProjectEmptyState();
 }
@@ -235,6 +276,12 @@ function getNavOrder() {
     const deduped = mapped.filter((p) => REORDERABLE_NAV_PAGES.includes(p));
     for (const page of DEFAULT_NAV_ORDER) {
       if (!deduped.includes(page)) deduped.push(page);
+    }
+    const bi = deduped.indexOf('boards');
+    const ni = deduped.indexOf('notes');
+    if (bi !== -1 && ni !== -1 && bi > ni) {
+      deduped.splice(bi, 1);
+      deduped.splice(ni, 0, 'boards');
     }
     const ci = deduped.indexOf('code');
     const ri = deduped.indexOf('repos');
@@ -599,7 +646,7 @@ async function handlePathPickerButton(btn) {
     if (result.cancelled) return;
     applyPathPickerResult(fieldId, result.path);
   } catch (e) {
-    alert(`选择失败: ${e.message}`);
+    await showAlert(`选择失败: ${e.message}`);
   }
 }
 
@@ -617,7 +664,7 @@ initGlobalPathPickers();
 
 async function exportChatAsMarkdown(title, messages) {
   if (!messages?.length) {
-    alert('当前没有可导出的对话');
+    await showAlert('当前没有可导出的对话');
     return;
   }
   const data = await api('/chat/export-markdown', {

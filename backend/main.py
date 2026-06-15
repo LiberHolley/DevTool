@@ -7,7 +7,7 @@ import uuid
 import asyncio
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from fastapi import FastAPI, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,6 +19,7 @@ from starlette.concurrency import iterate_in_threadpool
 import git_manager
 import project_manager
 import app_manager
+import board_manager
 import app_config
 import cursor_util
 import cursor_agent
@@ -38,6 +39,7 @@ import backup_manager
 import search_service
 import data_layout
 import write_guard
+import locale_utils
 from terminal_cwd import apply_cd_prefix
 from shell_exec import run_shell_command, describe_shell
 from terminal_pty import (
@@ -64,6 +66,8 @@ def _is_public_api(path: str, method: str) -> bool:
     if lan_access.is_lan_public_api(path, method):
         return True
     if path == "/api/health":
+        return True
+    if path == "/api/locale/detect" and method == "GET":
         return True
     if path == "/api/app-config" and method == "GET":
         return True
@@ -176,6 +180,63 @@ class NoteUpdate(BaseModel):
     content: Optional[str] = None
     tags: Optional[list[str]] = None
     expected_revision: Optional[int] = None
+
+
+RevisionField = Optional[Union[int, str]]
+
+
+class BoardCreate(BaseModel):
+    title: str = "新看板"
+    project_id: Optional[str] = None
+    expected_revision: RevisionField = None
+
+
+class BoardRename(BaseModel):
+    title: str
+    expected_revision: RevisionField = None
+
+
+class BoardDelete(BaseModel):
+    password: str = ""
+    expected_revision: RevisionField = None
+
+
+class BoardColumnsUpdate(BaseModel):
+    columns: list[dict[str, Any]] = Field(default_factory=list)
+    expected_revision: RevisionField = None
+    removed_column_actions: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class BoardCardCreate(BaseModel):
+    title: str = ""
+    column_id: str = ""
+    priority: str = "1"
+    assignee: str = ""
+    details: str = ""
+    due_at: Optional[str] = None
+    expected_revision: RevisionField = None
+
+
+class BoardCardUpdate(BaseModel):
+    title: Optional[str] = None
+    column_id: Optional[str] = None
+    priority: Optional[str] = None
+    assignee: Optional[str] = None
+    details: Optional[str] = None
+    due_at: Optional[str] = None
+    clear_due_at: bool = False
+    expected_revision: RevisionField = None
+
+
+class BoardCardReorderItem(BaseModel):
+    id: str
+    column_id: str
+    order: int
+
+
+class BoardCardReorder(BaseModel):
+    items: list[BoardCardReorderItem] = Field(default_factory=list)
+    expected_revision: RevisionField = None
 
 
 class ProjectCreate(BaseModel):
@@ -350,8 +411,13 @@ class UserUpdate(BaseModel):
     name: str
 
 
+class UserLocaleUpdate(BaseModel):
+    locale: str
+
+
 class UserLogin(BaseModel):
-    user_id: str
+    user_id: str = ""
+    user_name: str = ""
     password: str = ""
     revoke_token: Optional[str] = None
     revoke_other_sessions: bool = False
@@ -425,6 +491,12 @@ def _save_notes(project_id: str, notes: list[dict]) -> None:
 
 # --- API Routes ---
 
+@app.get("/api/locale/detect")
+def detect_locale(request: Request):
+    locale, source = locale_utils.detect_locale_from_request(request)
+    return {"locale": locale, "source": source}
+
+
 @app.get("/api/health")
 def health(request: Request):
     token = _session_token_from_request(request)
@@ -462,6 +534,14 @@ def lan_unlock(body: LanUnlock):
 @app.put("/api/lan/config")
 def lan_config_update(body: LanConfigUpdate):
     return lan_access.update_config(body.allowed_ips, body.new_pin)
+
+
+@app.post("/api/lan/regenerate-pin")
+def lan_regenerate_pin():
+    if not lan_access.is_lan_mode():
+        raise HTTPException(400, "当前未启用局域网模式")
+    pin = lan_access.regenerate_pin()
+    return {"ok": True, "pin": pin}
 
 
 @app.get("/api/backup/config")
@@ -534,9 +614,16 @@ def get_session_user():
     return user_manager.get_user_for_session(request_scope.get_user_id())
 
 
+@app.put("/api/users/me/locale")
+def update_my_locale(body: UserLocaleUpdate):
+    user_id = request_scope.get_user_id()
+    return user_manager.update_user_locale(user_id, body.locale, user_id)
+
+
 @app.post("/api/users")
-def create_user(body: UserCreate):
-    return user_manager.create_user(body.name, body.password)
+def create_user(body: UserCreate, request: Request):
+    locale, _ = locale_utils.detect_locale_from_request(request)
+    return user_manager.create_user(body.name, body.password, default_locale=locale)
 
 
 @app.post("/api/users/login")
@@ -546,6 +633,7 @@ def login_user(body: UserLogin):
         body.password,
         revoke_token=body.revoke_token,
         revoke_others=body.revoke_other_sessions,
+        user_name=body.user_name,
     )
 
 
@@ -586,6 +674,13 @@ def import_user_config(body: UserImport, request: Request):
 def import_user_config_current(body: UserImportCurrent):
     session_uid = request_scope.get_user_id()
     return user_manager.import_config_into_current(session_uid, body.config, body.password)
+
+
+@app.get("/api/presence")
+def get_online_presence(request: Request):
+    token = _session_token_from_request(request)
+    request_scope.get_user_id()
+    return user_manager.list_online_presence(token)
 
 
 @app.get("/api/users/me/sessions")
@@ -1195,6 +1290,139 @@ def delete_note(
     }
 
 
+# --- Boards (Kanban) ---
+
+
+@app.get("/api/boards")
+def get_boards(project_id: Optional[str] = None):
+    pid = _require_project_id(project_id)
+    boards_path = data_layout.project_boards_path(pid)
+    payload = board_manager.get_boards(pid)
+    return {
+        **payload,
+        "revision": write_guard.json_file_revision(boards_path),
+    }
+
+
+@app.post("/api/boards")
+def create_board(body: BoardCreate):
+    pid = _require_project_id(body.project_id)
+    return board_manager.create_board(pid, body.title, body.expected_revision)
+
+
+@app.put("/api/boards/{board_id}")
+def rename_board(board_id: str, body: BoardRename, project_id: Optional[str] = None):
+    pid = _require_project_id(project_id)
+    return board_manager.rename_board(pid, board_id, body.title, body.expected_revision)
+
+
+@app.delete("/api/boards/{board_id}")
+def delete_board(
+    board_id: str,
+    body: BoardDelete,
+    project_id: Optional[str] = None,
+):
+    pid = _require_project_id(project_id)
+    session_uid = request_scope.get_user_id()
+    if not session_uid:
+        raise HTTPException(401, "请先登录")
+    return board_manager.delete_board(
+        pid,
+        board_id,
+        body.password,
+        session_uid,
+        body.expected_revision,
+    )
+
+
+@app.put("/api/boards/{board_id}/columns")
+def update_board_columns(
+    board_id: str,
+    body: BoardColumnsUpdate,
+    project_id: Optional[str] = None,
+):
+    pid = _require_project_id(project_id)
+    return board_manager.update_board_columns(
+        pid, board_id, body.columns, body.expected_revision, body.removed_column_actions
+    )
+
+
+@app.post("/api/boards/{board_id}/cards")
+def create_board_card(
+    board_id: str,
+    body: BoardCardCreate,
+    project_id: Optional[str] = None,
+):
+    pid = _require_project_id(project_id)
+    actor = board_manager._actor_name(request_scope.get_user_id())
+    return board_manager.create_card(
+        pid,
+        board_id,
+        title=body.title,
+        column_id=body.column_id,
+        priority=body.priority,
+        assignee=body.assignee,
+        details=body.details,
+        due_at=body.due_at,
+        expected_revision=body.expected_revision,
+        actor_name=actor,
+    )
+
+
+@app.put("/api/boards/{board_id}/card-reorder")
+def reorder_board_cards(
+    board_id: str,
+    body: BoardCardReorder,
+    project_id: Optional[str] = None,
+):
+    pid = _require_project_id(project_id)
+    actor = board_manager._actor_name(request_scope.get_user_id())
+    items = [item.model_dump() for item in body.items]
+    return board_manager.reorder_cards(
+        pid,
+        board_id,
+        items,
+        body.expected_revision,
+        actor_name=actor,
+    )
+
+
+@app.put("/api/boards/{board_id}/cards/{card_id}")
+def update_board_card(
+    board_id: str,
+    card_id: str,
+    body: BoardCardUpdate,
+    project_id: Optional[str] = None,
+):
+    pid = _require_project_id(project_id)
+    actor = board_manager._actor_name(request_scope.get_user_id())
+    return board_manager.update_card(
+        pid,
+        board_id,
+        card_id,
+        title=body.title,
+        column_id=body.column_id,
+        priority=body.priority,
+        assignee=body.assignee,
+        details=body.details,
+        due_at=body.due_at,
+        clear_due_at=body.clear_due_at,
+        expected_revision=body.expected_revision,
+        actor_name=actor,
+    )
+
+
+@app.delete("/api/boards/{board_id}/cards/{card_id}")
+def delete_board_card(
+    board_id: str,
+    card_id: str,
+    project_id: Optional[str] = None,
+    expected_revision: Optional[str] = Query(None),
+):
+    pid = _require_project_id(project_id)
+    return board_manager.delete_card(pid, board_id, card_id, expected_revision)
+
+
 # --- Projects ---
 
 @app.get("/api/projects")
@@ -1593,10 +1821,21 @@ if __name__ == "__main__":
         action="store_true",
         help="监听局域网（绑定 0.0.0.0），允许同网段设备访问",
     )
+    parser.add_argument(
+        "--reset-lan-pin",
+        action="store_true",
+        help="重新生成局域网 PIN 并打印（需与 -l 同时使用）",
+    )
     args = parser.parse_args()
     bind_host = "0.0.0.0" if args.lan else "127.0.0.1"
 
+    if args.reset_lan_pin and not args.lan:
+        print("错误: --reset-lan-pin 需与 -l 同时使用")
+        sys.exit(1)
+
     new_lan_pin = lan_access.set_lan_mode(args.lan, DATA_DIR)
+    if args.lan and args.reset_lan_pin:
+        new_lan_pin = lan_access.regenerate_pin()
     backup_manager.start_scheduler(DATA_DIR)
 
     stopped: list[int] = []
@@ -1627,5 +1866,7 @@ if __name__ == "__main__":
         print("已启用局域网访问（监听 0.0.0.0）")
         if new_lan_pin:
             print(f"局域网 PIN（请妥善保存）: {new_lan_pin}")
+        else:
+            print("局域网 PIN 已配置（仅首次启动时显示；忘记请在服务端「设置 → 局域网」重新生成）")
 
     uvicorn.run(app, host=bind_host, port=PORT, log_level="info")
