@@ -125,13 +125,11 @@ function renderAppsGrid() {
   updateAppsEmptyState();
 
   const cardsHtml = savedApps.map(app => `
-    <div class="app-card" data-id="${app.id}">
-      <button class="app-launch-btn" title="启动">
+    <div class="app-card" data-id="${app.id}" title="${escapeAttr(app.path)}">
+      <button class="app-launch-btn" title="${escapeAttr(app.name)}">
         ${appIconHtml(app.path, app.name, 'app-icon-lg')}
         <span class="app-name">${escapeHtml(app.name)}</span>
       </button>
-      <div class="app-path" title="${escapeAttr(app.path)}">${escapeHtml(app.path)}</div>
-      <button type="button" class="btn-icon btn-del btn-del-overlay" data-id="${app.id}" title="移除" aria-label="移除">×</button>
     </div>
   `).join('');
 
@@ -143,19 +141,6 @@ function renderAppsGrid() {
     btn.addEventListener('click', () => {
       const card = btn.closest('.app-card');
       launchApp(card.dataset.id);
-    });
-  });
-
-  grid.querySelectorAll('.app-card .btn-del').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (!(await showConfirm('从列表中移除此软件？', { danger: true }))) return;
-      try {
-        await api(`/apps/${btn.dataset.id}${appsProjectQuery()}`, { method: 'DELETE' });
-        await loadApps();
-      } catch (err) {
-        await showAlert(`移除失败: ${err.message}`);
-      }
     });
   });
 }

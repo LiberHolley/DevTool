@@ -8296,70 +8296,69 @@ body.cursor-chat-resizing {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 14px;
+  gap: 8px;
 }
 
 .apps-add-tile {
-  flex-shrink: 0;
-  width: 48px;
-  height: 48px;
-  margin-top: 16px;
+  flex: 0 0 96px;
+  width: 96px;
+  min-height: 100px;
   padding: 0;
   border: 1px dashed var(--border);
-  border-radius: 10px;
-  background: var(--bg-tertiary);
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-muted);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: border-color 0.15s, color 0.15s, background 0.15s, transform 0.15s;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 
 .apps-add-tile:hover {
   border-color: var(--accent);
   color: var(--accent);
   background: var(--bg-hover);
-  transform: translateY(-2px);
+  transform: none;
 }
 
 .apps-add-tile-icon {
-  font-size: 26px;
+  font-size: 28px;
   line-height: 1;
   font-weight: 300;
 }
 
-.apps-grid:not(:has(.app-card)) .apps-add-tile {
-  margin-top: 0;
-}
-
 .app-card {
   position: relative;
-  width: 200px;
-  max-width: 100%;
+  flex: 0 0 96px;
+  width: 96px;
+  min-height: 100px;
   box-sizing: border-box;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
-  transition: border-color 0.15s, transform 0.15s;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 4px;
+  transition: background 0.15s;
 }
 
 .app-card:hover {
-  border-color: var(--accent);
-  transform: translateY(-2px);
+  background: var(--bg-hover);
+  transform: none;
 }
 
 .app-launch-btn {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: 8px;
   width: 100%;
+  height: 100%;
   background: none;
   border: none;
   color: var(--text-primary);
   cursor: pointer;
-  text-align: left;
+  text-align: center;
   padding: 0;
 }
 
@@ -8430,9 +8429,16 @@ body.cursor-chat-resizing {
 }
 
 .app-name {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.3;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.25;
+  width: 100%;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
 }
 
 .app-path {
