@@ -221,6 +221,18 @@ function resizeVaultNameInput(el) {
   el.style.height = `${el.scrollHeight}px`;
 }
 
+function makeUniqueVaultEntryName(entries, base = '新密码') {
+  const names = new Set(
+    (entries || [])
+      .map((entry) => (entry.name || '').trim())
+      .filter(Boolean),
+  );
+  if (!names.has(base)) return base;
+  let index = 2;
+  while (names.has(`${base}${index}`)) index += 1;
+  return `${base}${index}`;
+}
+
 function collectEntryPayload(entryId) {
   const entry = vaultEntries.find((e) => e.id === entryId);
   const nameEl = document.querySelector(`.vault-name-input[data-entry-id="${entryId}"]`);
@@ -266,25 +278,34 @@ async function saveVaultEntry(entryId) {
     }
   } catch (err) {
     console.error('保存密码条目失败:', err);
+    if (typeof showAlert === 'function') await showAlert(err.message || '保存失败');
   }
 }
 
 async function addVaultEntry() {
+  const name = makeUniqueVaultEntryName(vaultEntries);
   try {
     const created = await vaultApi('/vault/entries', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: '',
+        name,
         notes: '',
         fields: [
-          { label: '账号', value: '' },
           { label: '密码', value: '' },
         ],
       }),
     });
-    if (created?.id) vaultEditingEntries.add(created.id);
-    await loadVaultEntries();
+    if (created?.id) {
+      vaultEditingEntries.add(created.id);
+      await loadVaultEntries();
+      setVaultEntryEditing(created.id, true, { save: false });
+      requestAnimationFrame(() => {
+        const nameInput = document.querySelector(`.vault-name-input[data-entry-id="${created.id}"]`);
+        nameInput?.focus();
+        nameInput?.select();
+      });
+    }
   } catch (err) {
     await showAlert(err.message);
   }

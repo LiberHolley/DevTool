@@ -83,6 +83,38 @@ def _normalize_entry(entry: dict) -> dict:
     }
 
 
+def _entry_names(session: dict, exclude_id: Optional[str] = None) -> set[str]:
+    names: set[str] = set()
+    for entry in session["vault"].get("entries", []):
+        if exclude_id and entry.get("id") == exclude_id:
+            continue
+        name = (entry.get("name") or "").strip()
+        if name:
+            names.add(name)
+    return names
+
+
+def _make_unique_entry_name(session: dict, base: str = "新密码") -> str:
+    names = _entry_names(session)
+    if base not in names:
+        return base
+    index = 2
+    while f"{base}{index}" in names:
+        index += 1
+    return f"{base}{index}"
+
+
+def _assert_unique_entry_name(session: dict, name: str, exclude_id: Optional[str] = None) -> None:
+    if name in _entry_names(session, exclude_id):
+        raise HTTPException(400, f"平台名称「{name}」已存在，请使用其他名称")
+
+
+def _default_new_entry_fields() -> list[dict]:
+    return [
+        {"label": "密码", "value": ""},
+    ]
+
+
 def _find_entry(session: dict, entry_id: str) -> dict:
     for entry in session["vault"].get("entries", []):
         if entry["id"] == entry_id:
@@ -265,12 +297,13 @@ def create_entry(token: str, body: dict) -> dict:
     session = _touch_session(token)
     name = (body.get("name") or body.get("platform") or "").strip()
     if not name:
-        raise HTTPException(400, "密码名称不能为空")
+        name = _make_unique_entry_name(session)
+    else:
+        name = _make_unique_entry_name(session, name) if name in _entry_names(session) else name
     now = datetime.now().isoformat()
-    raw_fields = body.get("fields") or [
-        {"label": "账号", "value": ""},
-        {"label": "密码", "value": ""},
-    ]
+    raw_fields = body.get("fields") or _default_new_entry_fields()
+    if not raw_fields:
+        raw_fields = _default_new_entry_fields()
     entry = _normalize_entry({
         "id": str(uuid.uuid4()),
         "name": name,
@@ -290,7 +323,8 @@ def update_entry(token: str, entry_id: str, body: dict) -> dict:
     if "name" in body and body["name"] is not None:
         name = body["name"].strip()
         if not name:
-            raise HTTPException(400, "密码名称不能为空")
+            raise HTTPException(400, "平台名称不能为空")
+        _assert_unique_entry_name(session, name, entry_id)
         entry["name"] = name
     if "notes" in body and body["notes"] is not None:
         entry["notes"] = body["notes"].strip()
