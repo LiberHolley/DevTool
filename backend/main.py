@@ -363,7 +363,7 @@ class AppLaunchPath(BaseModel):
 
 
 class AppPickRequest(BaseModel):
-    kind: str = "exe"  # exe | folder
+    kind: str = "exe"  # exe | folder | file
 
 
 class VaultSetup(BaseModel):
@@ -720,8 +720,8 @@ def remove_user(user_id: str, password: str = ""):
 
 @app.post("/api/pick")
 def pick_system_path(body: AppPickRequest):
-    if body.kind not in ("exe", "folder"):
-        raise HTTPException(400, "kind 必须是 exe 或 folder")
+    if body.kind not in ("exe", "folder", "file"):
+        raise HTTPException(400, "kind 必须是 exe、folder 或 file")
     return app_manager.pick_path_dialog(body.kind)
 
 
@@ -1734,8 +1734,8 @@ def rescan_installed_apps():
 
 @app.post("/api/apps/pick")
 def pick_app_path(body: AppPickRequest):
-    if body.kind not in ("exe", "folder"):
-        raise HTTPException(400, "kind 必须是 exe 或 folder")
+    if body.kind not in ("exe", "folder", "file"):
+        raise HTTPException(400, "kind 必须是 exe、folder 或 file")
     return app_manager.pick_path_dialog(body.kind)
 
 

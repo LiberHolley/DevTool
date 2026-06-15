@@ -223,6 +223,14 @@ def pick_path_dialog(kind: str = "exe") -> dict:
                 "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
                 "p=filedialog.askdirectory(); print(p or '')"
             )
+        elif kind == "file":
+            script = (
+                "import tkinter as tk; from tkinter import filedialog; "
+                "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
+                "p=filedialog.askopenfilename("
+                "filetypes=[('所有文件','*.*')]"
+                "); print(p or '')"
+            )
         else:
             script = (
                 "import tkinter as tk; from tkinter import filedialog; "
