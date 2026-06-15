@@ -118,6 +118,39 @@ def checkout_branch(project_id: str, branch: str, repo_id: Optional[str] = None)
     return {"ok": True, "branch": branch}
 
 
+def _git_command_output(result: subprocess.CompletedProcess) -> str:
+    return (result.stdout or result.stderr or "").strip()
+
+
+def fetch_repo(project_id: str, repo_id: Optional[str] = None) -> dict:
+    cwd = _project_git_path(project_id, repo_id)
+    result = run_git_in(cwd, "fetch", "--prune", timeout=120)
+    if result.returncode != 0:
+        msg = (result.stderr or result.stdout or "fetch 失败").strip()
+        raise HTTPException(400, msg)
+    return {"ok": True, "output": _git_command_output(result)}
+
+
+def pull_repo(project_id: str, repo_id: Optional[str] = None) -> dict:
+    cwd = _project_git_path(project_id, repo_id)
+    branch = run_git_in(cwd, "branch", "--show-current").stdout.strip()
+    result = run_git_in(cwd, "pull", timeout=120)
+    if result.returncode != 0:
+        msg = (result.stderr or result.stdout or "pull 失败").strip()
+        raise HTTPException(400, msg)
+    return {"ok": True, "branch": branch, "output": _git_command_output(result)}
+
+
+def push_repo(project_id: str, repo_id: Optional[str] = None) -> dict:
+    cwd = _project_git_path(project_id, repo_id)
+    branch = run_git_in(cwd, "branch", "--show-current").stdout.strip()
+    result = run_git_in(cwd, "push", timeout=120)
+    if result.returncode != 0:
+        msg = (result.stderr or result.stdout or "push 失败").strip()
+        raise HTTPException(400, msg)
+    return {"ok": True, "branch": branch, "output": _git_command_output(result)}
+
+
 def get_log(project_id: str, limit: int = 50, repo_id: Optional[str] = None) -> list[dict]:
     cwd = _project_git_path(project_id, repo_id)
     fmt = "%H|%h|%s|%an|%ai"

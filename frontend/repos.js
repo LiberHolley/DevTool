@@ -26,6 +26,7 @@ let diffViewMode = 'inline';
 const DIFF_VIEW_MODE_KEY = 'devtools_git_diff_mode';
 let pendingRepoAddPath = '';
 let pendingRepoAddName = '';
+let gitRemoteBusy = false;
 
 const STATUS_LABELS = {
   modified: 'M', added: 'A', deleted: 'D', untracked: '?',
@@ -143,6 +144,9 @@ function rerenderDiffContents(diffByKey) {
 
 function bindRepoEvents() {
   document.getElementById('repo-refresh').addEventListener('click', () => refreshGitView());
+  document.getElementById('repo-fetch').addEventListener('click', () => runGitRemoteAction('fetch'));
+  document.getElementById('repo-pull').addEventListener('click', () => runGitRemoteAction('pull'));
+  document.getElementById('repo-push').addEventListener('click', () => runGitRemoteAction('push'));
   document.getElementById('repo-stage-all').addEventListener('click', () => stageFiles([]));
   document.getElementById('repo-discard-all').addEventListener('click', discardAllWorking);
   document.getElementById('repo-commit-btn').addEventListener('click', commitRepo);
@@ -238,6 +242,14 @@ function updateGitShellState(message) {
   if (shell) shell.classList.toggle('is-disabled', !enabled);
   if (overlay) overlay.classList.toggle('hidden', enabled);
   if (msgEl) msgEl.textContent = message || getGitDisabledMessage();
+  document.querySelectorAll('#repo-refresh, .git-remote-btn').forEach((btn) => {
+    btn.disabled = !enabled || gitRemoteBusy;
+  });
+}
+
+function setGitRemoteBusy(busy) {
+  gitRemoteBusy = busy;
+  updateGitShellState();
 }
 
 function pickDefaultRepoId() {
@@ -540,6 +552,28 @@ async function refreshGitView() {
     console.error('刷新 Git 视图失败:', e);
     document.getElementById('git-commit-tree').innerHTML =
       `<div class="loading">错误: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function runGitRemoteAction(action) {
+  if (gitRemoteBusy || !isGitViewActive()) return;
+
+  const labels = { fetch: 'Fetch', pull: 'Pull', push: 'Push' };
+  const label = labels[action] || action;
+
+  if (action === 'push') {
+    const dirty = repoStatus && !repoStatus.clean;
+    if (dirty && !(await showConfirm('工作区有未提交的更改，仍要推送到远程吗？'))) return;
+  }
+
+  setGitRemoteBusy(true);
+  try {
+    await gitApi(`/${action}`, { method: 'POST' });
+    await refreshGitView();
+  } catch (e) {
+    await showAlert(`${label} 失败: ${e.message}`);
+  } finally {
+    setGitRemoteBusy(false);
   }
 }
 
