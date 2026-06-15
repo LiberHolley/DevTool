@@ -223,7 +223,9 @@ function renderChatGptMessages() {
   }
 
   container.innerHTML = chatgptMessages.map((msg) => {
-    const roleLabel = msg.role === 'user' ? 'You' : 'ChatGPT';
+    const roleLabel = msg.role === 'user'
+      ? escapeHtml(typeof getChatUserRoleLabel === 'function' ? getChatUserRoleLabel() : 'You')
+      : 'ChatGPT';
     return `
       <div class="chatgpt-message ${msg.role}" data-msg-id="${escapeAttr(msg.id || '')}">
         <span class="chatgpt-message-role">${roleLabel}</span>
