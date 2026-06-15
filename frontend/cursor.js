@@ -29,6 +29,7 @@ let cursorChatNeedsNewSession = false;
 let tabChatStore = new Map();
 let cursorChatActiveTabPath = null;
 let cursorChatRunningTabPath = null;
+let cursorChatAbortController = null;
 
 const CURSOR_CHAT_MODE_KEY = 'devtools_cursor_chat_mode';
 const CURSOR_CHAT_MODEL_KEY = 'devtools_cursor_chat_model';
@@ -589,6 +590,7 @@ async function applyActiveCursorFolder() {
   if (!folder || folder.missing) {
     workspaceRoot = '';
     clearAllOpenFiles();
+    clearCursorFileSearch();
     tabChatStore = new Map();
     cursorChatActiveTabPath = null;
     cursorChatMessages = [];
@@ -872,42 +874,103 @@ function persistCurrentTabChatToStore() {
   }
 }
 
+function chatBlobHasData(blob) {
+  if (!blob || typeof blob !== 'object') return false;
+  return Object.values(blob).some((data) => {
+    if (!data || typeof data !== 'object') return false;
+    if (Array.isArray(data.messages) && data.messages.length > 0) return true;
+    return typeof data.inputDraft === 'string' && data.inputDraft.length > 0;
+  });
+}
+
+function chatBlobMessageCount(blob) {
+  if (!blob || typeof blob !== 'object') return 0;
+  return Object.values(blob).reduce((sum, data) => {
+    if (!data || !Array.isArray(data.messages)) return sum;
+    return sum + data.messages.length;
+  }, 0);
+}
+
+function legacyChatMessagesFromDisk(pid) {
+  try {
+    const legacyRaw = localStorage.getItem(`${CURSOR_CHAT_HISTORY_PREFIX}${pid || 'global'}`);
+    if (legacyRaw) {
+      const legacyMessages = JSON.parse(legacyRaw);
+      if (Array.isArray(legacyMessages) && legacyMessages.length) return legacyMessages;
+    }
+  } catch { /* ignore */ }
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded() && pid) {
+    const fromUi = uiGetProject(pid, 'cursor.chat_history');
+    if (Array.isArray(fromUi) && fromUi.length) return fromUi;
+  }
+  return null;
+}
+
+function readTabChatBlobFromDisk() {
+  const pid = cursorProjectId || getActiveProjectId() || 'global';
+  const uiPid = cursorProjectId || getActiveProjectId() || '';
+  let uiBlob = null;
+  let lsBlob = null;
+
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded() && uiPid) {
+    uiBlob = uiGetProject(uiPid, `cursor.tab_chats.${activeCursorFolderId || 'none'}`);
+    if (!chatBlobHasData(uiBlob)) uiBlob = null;
+  }
+
+  try {
+    const raw = localStorage.getItem(tabChatStoreDiskKey());
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (chatBlobHasData(parsed)) lsBlob = parsed;
+    }
+  } catch { /* ignore */ }
+
+  if (uiBlob && lsBlob) {
+    return chatBlobMessageCount(lsBlob) >= chatBlobMessageCount(uiBlob) ? lsBlob : uiBlob;
+  }
+  return uiBlob || lsBlob || null;
+}
+
+function applyTabChatBlob(blob) {
+  if (!chatBlobHasData(blob)) return false;
+  Object.entries(blob).forEach(([path, data]) => {
+    tabChatStore.set(path, {
+      messages: Array.isArray(data?.messages) ? data.messages : [],
+      needsNewSession: Boolean(data?.needsNewSession),
+      queue: [],
+      typing: false,
+      inputDraft: typeof data?.inputDraft === 'string' ? data.inputDraft : '',
+    });
+  });
+  return true;
+}
+
+function ensureCursorChatPersistenceContext() {
+  if (!cursorProjectId && typeof getActiveProjectId === 'function') {
+    const pid = getActiveProjectId();
+    if (pid) cursorProjectId = pid;
+  }
+  if (activeCursorFolderId == null && typeof loadStoredActiveCursorFolderId === 'function') {
+    const stored = loadStoredActiveCursorFolderId();
+    if (stored) activeCursorFolderId = stored;
+  }
+}
+
 function loadTabChatStoreForFolder() {
   tabChatStore = new Map();
   try {
-    let blob = null;
-    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
-      const pid = cursorProjectId || getActiveProjectId() || '';
-      blob = uiGetProject(pid, `cursor.tab_chats.${activeCursorFolderId || 'none'}`);
-    }
-    if (!blob) {
-      const raw = localStorage.getItem(tabChatStoreDiskKey());
-      if (raw) blob = JSON.parse(raw);
-    }
-    if (blob && typeof blob === 'object') {
-      Object.entries(blob).forEach(([path, data]) => {
-        tabChatStore.set(path, {
-          messages: Array.isArray(data?.messages) ? data.messages : [],
-          needsNewSession: Boolean(data?.needsNewSession),
-          queue: [],
-          typing: false,
-          inputDraft: typeof data?.inputDraft === 'string' ? data.inputDraft : '',
-        });
+    if (applyTabChatBlob(readTabChatBlobFromDisk())) return;
+
+    const pid = cursorProjectId || getActiveProjectId() || 'global';
+    const legacyMessages = legacyChatMessagesFromDisk(pid);
+    if (legacyMessages) {
+      tabChatStore.set(CURSOR_CHAT_WORKSPACE_TAB, {
+        messages: legacyMessages,
+        needsNewSession: false,
+        queue: [],
+        typing: false,
+        inputDraft: '',
       });
-      return;
-    }
-    const legacyRaw = localStorage.getItem(cursorChatHistoryKey());
-    if (legacyRaw) {
-      const legacyMessages = JSON.parse(legacyRaw);
-      if (Array.isArray(legacyMessages) && legacyMessages.length) {
-        tabChatStore.set(CURSOR_CHAT_WORKSPACE_TAB, {
-          messages: legacyMessages,
-          needsNewSession: false,
-          queue: [],
-          typing: false,
-          inputDraft: '',
-        });
-      }
     }
   } catch {
     tabChatStore = new Map();
@@ -932,12 +995,18 @@ function saveTabChatStoreForFolder() {
 }
 
 function saveCurrentFolderChatBeforeSwitch() {
-  if (!cursorProjectId || activeCursorFolderId == null) return;
+  ensureCursorChatPersistenceContext();
+  if (!cursorProjectId && typeof getActiveProjectId === 'function') {
+    cursorProjectId = getActiveProjectId() || null;
+  }
+  if (!cursorProjectId) return;
   saveTabChatStoreForFolder();
 }
 
 function activateTabChatContext(path) {
-  persistCurrentTabChatToStore();
+  if (cursorChatActiveTabPath !== null) {
+    persistCurrentTabChatToStore();
+  }
   const key = normalizeChatTabPath(path);
   cursorChatActiveTabPath = key;
   const state = getTabChatState(key);
@@ -956,6 +1025,8 @@ function activateTabChatContext(path) {
   }
   if (!document.getElementById('cursor-context-usage-modal')?.classList.contains('hidden')) {
     loadCursorContextUsage();
+  } else {
+    scheduleCursorContextRingRefresh();
   }
 }
 
@@ -971,39 +1042,90 @@ function updateCursorChatTabTitle() {
     : `Cursor · ${folderLabel}`;
 }
 
+function getCursorChatRunningUserMessage(tabPath = getActiveChatTabPath()) {
+  const key = normalizeChatTabPath(tabPath);
+  if (cursorChatRunningTabPath !== key) return null;
+  const state = getTabChatState(tabPath);
+  for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+    const msg = state.messages[i];
+    if (msg?.role === 'user' && String(msg.content || '').trim()) {
+      return String(msg.content).trim();
+    }
+  }
+  return null;
+}
+
 function renderCursorChatQueue() {
   const wrap = document.getElementById('cursor-chat-queue');
   const list = document.getElementById('cursor-chat-queue-list');
   if (!wrap || !list) return;
-  const state = getTabChatState(getActiveChatTabPath());
+  const tabPath = getActiveChatTabPath();
+  const state = getTabChatState(tabPath);
   const queue = state.queue;
-  if (!queue.length) {
+  const runningText = getCursorChatRunningUserMessage(tabPath);
+  const items = [];
+  if (runningText) items.push({ type: 'running', text: runningText });
+  queue.forEach((text, index) => {
+    items.push({ type: 'queued', text, index });
+  });
+
+  if (!items.length) {
     wrap.classList.add('hidden');
     list.innerHTML = '';
     return;
   }
+
   wrap.classList.remove('hidden');
-  list.innerHTML = queue.map((text, index) => `
-    <li class="cursor-chat-queue-item">
-      <span class="cursor-chat-queue-index">${index + 1}</span>
-      <span class="cursor-chat-queue-text">${escapeHtml(text)}</span>
-      <button type="button" class="cursor-chat-queue-remove btn-icon btn-icon-sm" data-index="${index}" title="移除" aria-label="移除">×</button>
-    </li>
-  `).join('');
+  const runningLabel = typeof t === 'function' ? t('cursorChat.queueRunning') : '执行中';
+  const removeLabel = typeof t === 'function' ? t('cursorChat.queueRemove') : '移除';
+  const stopLabel = typeof t === 'function' ? t('cursorChat.queueStop') : '停止';
+  list.innerHTML = items.map((item, orderIndex) => {
+    if (item.type === 'running') {
+      return `<li class="cursor-chat-queue-item is-running">
+        <span class="cursor-chat-queue-index is-running">${orderIndex + 1}</span>
+        <span class="cursor-chat-queue-text">${escapeHtml(item.text)}</span>
+        <span class="cursor-chat-queue-status">${escapeHtml(runningLabel)}</span>
+        <button type="button" class="cursor-chat-queue-remove btn-icon btn-icon-sm" data-action="cancel-running" title="${escapeAttr(stopLabel)}" aria-label="${escapeAttr(stopLabel)}">×</button>
+      </li>`;
+    }
+    return `<li class="cursor-chat-queue-item">
+      <span class="cursor-chat-queue-index">${orderIndex + 1}</span>
+      <span class="cursor-chat-queue-text">${escapeHtml(item.text)}</span>
+      <button type="button" class="cursor-chat-queue-remove btn-icon btn-icon-sm" data-index="${item.index}" title="${escapeAttr(removeLabel)}" aria-label="${escapeAttr(removeLabel)}">×</button>
+    </li>`;
+  }).join('');
+
   list.querySelectorAll('.cursor-chat-queue-remove').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (btn.dataset.action === 'cancel-running') {
+        cancelCursorChatRunning();
+        return;
+      }
       const idx = parseInt(btn.dataset.index, 10);
       if (Number.isFinite(idx) && idx >= 0 && idx < state.queue.length) {
         state.queue.splice(idx, 1);
         renderCursorChatQueue();
+        saveTabChatStoreForFolder();
       }
     });
   });
 }
 
-function isCursorChatBusy() {
-  return Boolean(cursorChatRunningTabPath);
+async function cancelCursorChatRunning() {
+  if (!cursorChatRunningTabPath) return;
+  try {
+    await api('/cursor/chat/cancel', { method: 'POST' });
+  } catch (_) {}
+  if (cursorChatAbortController) {
+    cursorChatAbortController.abort();
+  }
+}
+
+function isCursorChatBusy(tabPath = getActiveChatTabPath()) {
+  const key = normalizeChatTabPath(tabPath);
+  if (cursorChatRunningTabPath === key) return true;
+  return Boolean(getTabChatState(tabPath).typing);
 }
 
 function cursorChatThinkingLabel(generating = false) {
@@ -1041,6 +1163,7 @@ function updateCursorChatThinkingUI() {
   }
   if (toolbarChatBtn) toolbarChatBtn.classList.toggle('is-busy', busy);
   if (activityChatBtn) activityChatBtn.classList.toggle('is-busy', busy);
+  renderCursorChatQueue();
 }
 
 async function drainCursorChatQueue(tabPath) {
@@ -1271,6 +1394,7 @@ function setCursorChatMode(mode, { persist = true, newSession = true } = {}) {
     state.needsNewSession = true;
   }
   if (persist) persistCursorChatPreferences({ mode: cursorChatMode });
+  scheduleCursorContextRingRefresh();
 }
 
 function setCursorChatModel(model, { persist = true } = {}) {
@@ -1280,6 +1404,7 @@ function setCursorChatModel(model, { persist = true } = {}) {
   localStorage.setItem(CURSOR_CHAT_MODEL_KEY, cursorChatModel);
   syncCursorChatPickerLabels();
   if (persist) persistCursorChatPreferences({ model: cursorChatModel });
+  scheduleCursorContextRingRefresh();
 }
 
 function cycleCursorChatMode() {
@@ -1429,8 +1554,11 @@ function bindCursorChatPickerEvents() {
 function updateCursorChatContext() {
   updateCursorChatTabTitle();
   updateCursorChatChanges();
-  if (!document.getElementById('cursor-context-usage-modal')?.classList.contains('hidden')) {
+  const modalOpen = !document.getElementById('cursor-context-usage-modal')?.classList.contains('hidden');
+  if (modalOpen) {
     loadCursorContextUsage();
+  } else {
+    scheduleCursorContextRingRefresh();
   }
 }
 
@@ -1474,9 +1602,10 @@ function updateCursorChatConnectUI() {
   const footer = document.querySelector('.cursor-chat-footer');
   const input = document.getElementById('cursor-chat-input');
   const sendBtn = document.getElementById('cursor-chat-send');
+  const hasHistory = cursorChatMessages.length > 0 || cursorChatTyping;
 
   if (connect) connect.classList.toggle('hidden', cursorAccountConnected);
-  if (messages) messages.classList.toggle('hidden', !cursorAccountConnected);
+  if (messages) messages.classList.toggle('hidden', !cursorAccountConnected && !hasHistory);
   if (footer) footer.classList.toggle('hidden', !cursorAccountConnected);
   if (input) input.disabled = !cursorAccountConnected;
   if (sendBtn) sendBtn.disabled = !cursorAccountConnected;
@@ -1513,6 +1642,7 @@ async function refreshCursorAccount() {
   updateCursorChatChanges();
   if (cursorAccountConnected) {
     loadCursorChatModels();
+    scheduleCursorContextRingRefresh();
   } else {
     renderCursorChatModelMenu([]);
   }
@@ -1560,7 +1690,9 @@ async function disconnectCursorAccount() {
 
 function renderCursorChatMessages() {
   const container = document.getElementById('cursor-chat-messages');
-  if (!container || !cursorAccountConnected) return;
+  if (!container) return;
+  const hasHistory = cursorChatMessages.length > 0 || cursorChatTyping;
+  if (!cursorAccountConnected && !hasHistory) return;
 
   if (!cursorChatMessages.length && !cursorChatTyping) {
     container.innerHTML = `
@@ -1652,77 +1784,85 @@ async function streamCursorChat(message, newSession, tabPath) {
     'Content-Type': 'application/json',
     ...(token ? { 'X-DevTool-Session': token } : {}),
   };
-  const res = await fetch(`${API}/cursor/chat`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      message,
-      cwd: workspaceRoot || null,
-      file_path: filePath,
-      project_id: getActiveProjectId() || null,
-      new_session: newSession,
-      mode: cursorChatMode,
-      model: cursorChatModel,
-    }),
-  });
+  const abortController = new AbortController();
+  cursorChatAbortController = abortController;
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || res.statusText);
-  }
+  try {
+    const res = await fetch(`${API}/cursor/chat`, {
+      method: 'POST',
+      headers,
+      signal: abortController.signal,
+      body: JSON.stringify({
+        message,
+        cwd: workspaceRoot || null,
+        file_path: filePath,
+        project_id: getActiveProjectId() || null,
+        new_session: newSession,
+        mode: cursorChatMode,
+        model: cursorChatModel,
+      }),
+    });
 
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('无法读取响应流');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(err.detail || res.statusText);
+    }
 
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let assistantText = '';
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error('无法读取响应流');
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const jsonText = trimmed.slice(5).trim();
-      if (!jsonText) continue;
-      try {
-        const payload = JSON.parse(jsonText);
-        if (payload.type === 'delta' && payload.text) {
-          assistantText += payload.text;
-          const last = state.messages[state.messages.length - 1];
-          if (last?.role === 'assistant') last.content = assistantText;
-          updateStreamingAssistantBubble(assistantText, tabPath);
-        } else if (payload.type === 'error') {
-          throw new Error(payload.message || 'Cursor 对话失败');
-        } else if (payload.type === 'done' && payload.status === 'error') {
-          throw new Error('Cursor Agent 执行失败');
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let assistantText = '';
+
+    while (true) {
+      if (abortController.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const jsonText = trimmed.slice(5).trim();
+        if (!jsonText) continue;
+        try {
+          const payload = JSON.parse(jsonText);
+          if (payload.type === 'delta' && payload.text) {
+            assistantText += payload.text;
+            const last = state.messages[state.messages.length - 1];
+            if (last?.role === 'assistant') last.content = assistantText;
+            updateStreamingAssistantBubble(assistantText, tabPath);
+          } else if (payload.type === 'cancelled') {
+            throw new DOMException('Cancelled', 'AbortError');
+          } else if (payload.type === 'error') {
+            throw new Error(payload.message || 'Cursor 对话失败');
+          } else if (payload.type === 'done' && payload.status === 'error') {
+            throw new Error('Cursor Agent 执行失败');
+          } else if (payload.type === 'done' && payload.status === 'cancelled') {
+            throw new DOMException('Cancelled', 'AbortError');
+          }
+        } catch (parseErr) {
+          if (parseErr instanceof SyntaxError) continue;
+          throw parseErr;
         }
-      } catch (parseErr) {
-        if (parseErr instanceof SyntaxError) continue;
-        throw parseErr;
       }
     }
-  }
 
-  return assistantText;
+    return assistantText;
+  } finally {
+    if (cursorChatAbortController === abortController) {
+      cursorChatAbortController = null;
+    }
+  }
 }
 
 async function executeCursorChatTurn(text, tabPath) {
   const key = normalizeChatTabPath(tabPath);
   const state = getTabChatState(tabPath);
-  cursorChatRunningTabPath = key;
-  state.typing = true;
-
-  const isActiveTab = key === getActiveChatTabPath();
-  if (isActiveTab) {
-    cursorChatTyping = true;
-    updateCursorChatConnectUI();
-    updateCursorChatThinkingUI();
-  }
 
   const userMsg = {
     id: `m_${Date.now()}_u`,
@@ -1738,10 +1878,18 @@ async function executeCursorChatTurn(text, tabPath) {
   };
 
   state.messages.push(userMsg, assistantMsg);
+  cursorChatRunningTabPath = key;
+  state.typing = true;
   saveTabChatStoreForFolder();
 
+  const isActiveTab = key === getActiveChatTabPath();
   if (isActiveTab) {
+    cursorChatTyping = true;
+    updateCursorChatConnectUI();
+    updateCursorChatThinkingUI();
     renderCursorChatMessages();
+    renderCursorChatQueue();
+    scheduleCursorContextRingRefresh();
   }
 
   const useNewSession = state.needsNewSession;
@@ -1751,7 +1899,13 @@ async function executeCursorChatTurn(text, tabPath) {
     const finalText = await streamCursorChat(text, useNewSession, tabPath);
     assistantMsg.content = finalText || '（无文本回复）';
   } catch (e) {
-    assistantMsg.content = `错误: ${e.message}`;
+    if (e?.name === 'AbortError') {
+      const cancelledLabel = typeof t === 'function' ? t('cursorChat.cancelled') : '已取消';
+      const partial = String(assistantMsg.content || '').trim();
+      assistantMsg.content = partial ? `${partial}（${cancelledLabel}）` : cancelledLabel;
+    } else {
+      assistantMsg.content = `错误: ${e.message}`;
+    }
   }
 
   state.typing = false;
@@ -1763,6 +1917,8 @@ async function executeCursorChatTurn(text, tabPath) {
     updateCursorChatConnectUI();
     updateCursorChatThinkingUI();
     renderCursorChatMessages();
+    renderCursorChatQueue();
+    scheduleCursorContextRingRefresh();
   }
 
   await drainCursorChatQueue(tabPath);
@@ -1797,14 +1953,18 @@ async function sendCursorChatMessage() {
   const chatKey = getActiveChatTabPath();
   const state = getTabChatState(chatKey);
 
-  if (isCursorChatBusy()) {
+  if (isCursorChatBusy(chatKey)) {
     state.queue.push(text);
     renderCursorChatQueue();
+    saveTabChatStoreForFolder();
     return;
   }
 
   await executeCursorChatTurn(text, chatKey === CURSOR_CHAT_WORKSPACE_TAB ? null : chatKey);
 }
+
+const CURSOR_CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * 9;
+let cursorContextRingTimer = null;
 
 const CURSOR_CONTEXT_LABEL_KEYS = {
   system_prompt: 'cursorChat.context.systemPrompt',
@@ -1816,6 +1976,61 @@ const CURSOR_CONTEXT_LABEL_KEYS = {
   summarized_conversation: 'cursorChat.context.summarizedConversation',
   conversation: 'cursorChat.context.conversation',
 };
+
+function renderCursorContextRing(percent) {
+  const btn = document.getElementById('cursor-chat-context-usage');
+  const progress = btn?.querySelector('.cursor-context-ring-progress');
+  const label = btn?.querySelector('.cursor-context-ring-label');
+  if (!btn || !progress || !label) return;
+
+  const p = Math.max(0, Math.min(100, Number(percent) || 0));
+  const offset = CURSOR_CONTEXT_RING_CIRCUMFERENCE * (1 - p / 100);
+  progress.style.strokeDasharray = String(CURSOR_CONTEXT_RING_CIRCUMFERENCE);
+  progress.style.strokeDashoffset = String(offset);
+
+  label.textContent = `${p}%`;
+  const title = typeof t === 'function' ? t('cursorChat.contextUsageTitle') : 'Context Usage';
+  btn.title = title;
+  btn.setAttribute('aria-label', `${title}: ${p}% Full`);
+
+  if (p >= 90) {
+    progress.style.stroke = 'var(--danger)';
+  } else if (p >= 75) {
+    progress.style.stroke = 'var(--warning, #e69500)';
+  } else {
+    progress.style.stroke = 'var(--accent)';
+  }
+}
+
+function scheduleCursorContextRingRefresh() {
+  if (!cursorAccountConnected) {
+    renderCursorContextRing(0);
+    return;
+  }
+  clearTimeout(cursorContextRingTimer);
+  cursorContextRingTimer = setTimeout(() => {
+    refreshCursorContextRing();
+  }, 400);
+}
+
+async function refreshCursorContextRing() {
+  if (!cursorAccountConnected) {
+    renderCursorContextRing(0);
+    return;
+  }
+  try {
+    const data = await api('/cursor/context-usage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(getCursorContextUsagePayload()),
+    });
+    renderCursorContextRing(data?.percent_full);
+    const modalOpen = !document.getElementById('cursor-context-usage-modal')?.classList.contains('hidden');
+    if (modalOpen) {
+      renderCursorContextUsage(data);
+    }
+  } catch (_) {}
+}
 
 function formatContextUsageTokenLabel(tokens) {
   const n = Number(tokens) || 0;
@@ -1852,6 +2067,7 @@ function renderCursorContextUsage(data) {
   if (!percentEl || !totalEl || !barEl || !listEl) return;
 
   const percent = Number(data?.percent_full) || 0;
+  renderCursorContextRing(percent);
   const usedLabel = data?.used_label || formatContextUsageTokenLabel(data?.used_tokens || 0);
   const limitLabel = data?.limit_label || formatContextUsageTokenLabel(data?.limit_tokens || 0);
   percentEl.textContent = `${percent}% Full`;
@@ -1912,6 +2128,7 @@ function closeCursorContextUsageModal() {
 }
 
 function bindCursorContextUsageEvents() {
+  renderCursorContextRing(0);
   document.getElementById('cursor-chat-context-usage')?.addEventListener('click', openCursorContextUsageModal);
   document.getElementById('cursor-context-usage-refresh')?.addEventListener('click', loadCursorContextUsage);
   document.querySelectorAll('[data-close-cursor-context-usage]').forEach((el) => {
@@ -1972,6 +2189,7 @@ function bindCursorChatEvents() {
   input?.addEventListener('input', () => {
     autoResizeCursorChatInput();
     persistCursorChatInputDraft();
+    scheduleCursorContextRingRefresh();
   });
   input?.addEventListener('blur', () => {
     if (!input) return;
@@ -2083,6 +2301,7 @@ async function refreshCursorPage() {
 }
 
 async function refreshCursorFileTree() {
+  clearCursorFileSearch();
   const tree = document.getElementById('cursor-file-tree');
   if (!tree || !workspaceRoot) return;
   tree.innerHTML = '<div class="cursor-tree-loading">加载中…</div>';
@@ -2216,6 +2435,117 @@ function highlightTreeFile(path) {
     if (node.dataset.path === path) {
       const row = node.querySelector('.cursor-tree-row');
       if (row) row.classList.add('active');
+    }
+  });
+}
+
+let cursorFileSearchTimer = null;
+let cursorFileSearchToken = 0;
+
+function clearCursorFileSearch() {
+  cursorFileSearchToken += 1;
+  const input = document.getElementById('cursor-file-search');
+  const results = document.getElementById('cursor-file-search-results');
+  const tree = document.getElementById('cursor-file-tree');
+  if (input) input.value = '';
+  if (results) {
+    results.innerHTML = '';
+    results.classList.add('hidden');
+  }
+  tree?.classList.remove('hidden');
+  if (cursorFileSearchTimer) {
+    clearTimeout(cursorFileSearchTimer);
+    cursorFileSearchTimer = null;
+  }
+}
+
+function setCursorFileSearchMode(active) {
+  const tree = document.getElementById('cursor-file-tree');
+  const results = document.getElementById('cursor-file-search-results');
+  if (!tree || !results) return;
+  tree.classList.toggle('hidden', active);
+  results.classList.toggle('hidden', !active);
+}
+
+function renderCursorFileSearchResults(items, query) {
+  const results = document.getElementById('cursor-file-search-results');
+  if (!results) return;
+  if (!items.length) {
+    const emptyText = typeof t === 'function' ? t('code.explorerSearchNoResults') : '未找到匹配文件';
+    results.innerHTML = `<div class="cursor-tree-empty">${escapeHtml(emptyText)}</div>`;
+    setCursorFileSearchMode(true);
+    return;
+  }
+  results.innerHTML = items.map((item) => `
+    <button type="button" class="cursor-search-result-row" data-path="${escapeAttr(item.path)}" title="${escapeAttr(item.path)}">
+      <span class="cursor-tree-icon" aria-hidden="true">📄</span>
+      <span class="cursor-search-result-main">
+        <span class="cursor-search-result-name">${escapeHtml(item.name)}</span>
+        <span class="cursor-search-result-path">${escapeHtml(item.relative || item.name)}</span>
+      </span>
+    </button>
+  `).join('');
+  results.querySelectorAll('.cursor-search-result-row').forEach((row) => {
+    row.addEventListener('click', async () => {
+      await openCursorFile(row.dataset.path || '');
+      highlightTreeFile(row.dataset.path || '');
+    });
+  });
+  setCursorFileSearchMode(true);
+}
+
+async function runCursorFileSearch(query) {
+  const q = String(query || '').trim();
+  if (!q) {
+    clearCursorFileSearch();
+    return;
+  }
+  if (!workspaceRoot) return;
+
+  const token = ++cursorFileSearchToken;
+  const results = document.getElementById('cursor-file-search-results');
+  if (results) {
+    results.innerHTML = '<div class="cursor-tree-loading">…</div>';
+    setCursorFileSearchMode(true);
+  }
+
+  try {
+    const data = await api(`/files/search?path=${encodeURIComponent(workspaceRoot)}&q=${encodeURIComponent(q)}&limit=200`);
+    if (token !== cursorFileSearchToken) return;
+    renderCursorFileSearchResults(data.results || [], q);
+  } catch (err) {
+    if (token !== cursorFileSearchToken) return;
+    if (results) {
+      results.innerHTML = `<div class="cursor-tree-error">${escapeHtml(err.message)}</div>`;
+      setCursorFileSearchMode(true);
+    }
+  }
+}
+
+function scheduleCursorFileSearch(query) {
+  if (cursorFileSearchTimer) clearTimeout(cursorFileSearchTimer);
+  cursorFileSearchTimer = setTimeout(() => {
+    cursorFileSearchTimer = null;
+    runCursorFileSearch(query);
+  }, 250);
+}
+
+function bindCursorFileSearchEvents() {
+  const input = document.getElementById('cursor-file-search');
+  if (!input) return;
+  input.addEventListener('input', () => {
+    const q = input.value;
+    if (!q.trim()) {
+      clearCursorFileSearch();
+      return;
+    }
+    scheduleCursorFileSearch(q);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      clearCursorFileSearch();
+      input.blur();
     }
   });
 }
@@ -2372,6 +2702,7 @@ function bindCursorEvents() {
   });
   document.getElementById('cursor-save-btn')?.addEventListener('click', () => saveCursorFile(activeFilePath));
   document.getElementById('cursor-refresh-tree-btn')?.addEventListener('click', () => refreshCursorFileTree());
+  bindCursorFileSearchEvents();
   document.getElementById('cursor-folder-add')?.addEventListener('click', openCursorFolderAddModal);
   document.getElementById('cursor-folder-add-cancel')?.addEventListener('click', closeCursorFolderAddModal);
   document.getElementById('cursor-folder-add-form')?.addEventListener('submit', submitCursorFolderAdd);
@@ -2382,7 +2713,12 @@ function bindCursorEvents() {
   initCursorChatPanel();
 
   window.addEventListener('beforeunload', () => {
-    if (!cursorProjectId || activeCursorFolderId == null) return;
+    ensureCursorChatPersistenceContext();
+    if (!cursorProjectId && typeof getActiveProjectId === 'function') {
+      cursorProjectId = getActiveProjectId() || null;
+    }
+    if (!cursorProjectId) return;
+    if (cursorChatActiveTabPath === null && !cursorChatMessages.length && tabChatStore.size === 0) return;
     persistCurrentTabChatToStore();
     saveTabChatStoreForFolder();
   });

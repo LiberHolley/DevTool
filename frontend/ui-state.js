@@ -238,6 +238,18 @@ function migrateLegacyLocalStorageToUiState() {
         const arr = JSON.parse(localStorage.getItem(key));
         if (Array.isArray(arr)) uiSetProject(projectId, 'cursor.chat_history', arr);
       } catch { /* ignore */ }
+      continue;
+    }
+
+    const tabChatMatch = key.match(/^devtools_cursor_tab_chat:([^:]+):(.+)$/);
+    if (tabChatMatch) {
+      const [, projectId, folderId] = tabChatMatch;
+      const path = `cursor.tab_chats.${folderId}`;
+      if (uiGetProject(projectId, path)) continue;
+      try {
+        const blob = JSON.parse(localStorage.getItem(key));
+        if (blob && typeof blob === 'object') uiSetProject(projectId, path, blob);
+      } catch { /* ignore */ }
     }
   }
 

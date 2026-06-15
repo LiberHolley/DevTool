@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 _CONFIG_NAME = "cursor.json"
 _pepper_path: Optional[Path] = None
 _pepper_lock = threading.Lock()
+_active_chat_lock = threading.Lock()
+_active_chats: dict[str, dict[str, Any]] = {}
 
 CURSOR_API_BASE = "https://api.cursor.com"
 CURSOR_HTTP_TIMEOUT = 30.0
@@ -373,6 +375,35 @@ def clear_session(
     return {"ok": True}
 
 
+def cancel_active_chat() -> dict[str, Any]:
+    user_id = get_user_id()
+    with _active_chat_lock:
+        entry = _active_chats.get(user_id)
+    if not entry:
+        return {"ok": True, "cancelled": False}
+    run = entry.get("run")
+    if run is None:
+        return {"ok": True, "cancelled": False}
+    try:
+        run.cancel()
+        return {"ok": True, "cancelled": True}
+    except Exception as exc:
+        logger.warning("Failed to cancel Cursor chat for user %s: %s", user_id, exc)
+        return {"ok": True, "cancelled": False}
+
+
+def _register_active_run(user_id: str, run: Any) -> None:
+    with _active_chat_lock:
+        _active_chats[user_id] = {"run": run}
+
+
+def _unregister_active_run(user_id: str, run: Any) -> None:
+    with _active_chat_lock:
+        current = _active_chats.get(user_id)
+        if current and current.get("run") is run:
+            _active_chats.pop(user_id, None)
+
+
 def list_models() -> dict[str, Any]:
     user_id = get_user_id()
     api_key = _get_api_key(user_id)
@@ -620,13 +651,27 @@ def stream_chat_sse(
 
 
 def _stream_agent_run(agent: Any, prompt: str, send_options: Any = None) -> Generator[str, None, None]:
+    user_id = get_user_id()
     run = agent.send(prompt, send_options)
-    for chunk in run.iter_text():
-        if chunk:
-            yield _sse({"type": "delta", "text": chunk})
-    result = run.wait()
-    yield _sse({
-        "type": "done",
-        "status": result.status,
-        "agent_id": agent.agent_id,
-    })
+    _register_active_run(user_id, run)
+    try:
+        for chunk in run.iter_text():
+            if chunk:
+                yield _sse({"type": "delta", "text": chunk})
+        result = run.wait()
+        if result.status == "cancelled":
+            yield _sse({"type": "cancelled"})
+            return
+        yield _sse({
+            "type": "done",
+            "status": result.status,
+            "agent_id": agent.agent_id,
+        })
+    except GeneratorExit:
+        try:
+            run.cancel()
+        except Exception:
+            pass
+        raise
+    finally:
+        _unregister_active_run(user_id, run)
