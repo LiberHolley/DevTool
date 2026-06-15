@@ -11,7 +11,10 @@ const MESSAGES = {
     'dashboard.helpDesc': '面向客户的产品说明与常见问题',
     'dashboard.helpMissing': '帮助文档未找到，请在项目根目录创建 {path}',
     'dashboard.helpError': '无法加载帮助文档：{message}',
+    'dashboard.diskLabel': '磁盘 {mount}',
+    'dashboard.diskBitLockerLocked': 'BitLocker 已锁定，无法读取容量',
     'nav.main': '主导航',
+    'nav.boards': '看板',
     'nav.notes': '笔记',
     'nav.files': '文件',
     'nav.repos': '代码仓库',
@@ -19,7 +22,7 @@ const MESSAGES = {
     'nav.chatgpt': 'ChatGPT',
     'nav.apps': '启动软件',
     'nav.terminal': '终端',
-    'nav.global': '全局',
+    'nav.global': '个人',
     'nav.knowledge': '知识库',
     'nav.vault': '密码库',
     'locale.switch': '切换语言',
@@ -40,6 +43,7 @@ const MESSAGES = {
     'gate.loginSubmit': '登录',
     'gate.displayName': '昵称',
     'gate.displayNamePlaceholder': '显示名称',
+    'gate.loginNamePlaceholder': '输入昵称',
     'gate.loginNameRequired': '请输入昵称',
     'gate.loginNameNotFound': '账号不存在',
     'gate.loginNameAmbiguous': '存在多个同名账号',
@@ -87,6 +91,8 @@ const MESSAGES = {
     'ctx.discard': '丢弃修改',
     'ctx.openNote': '打开笔记',
     'ctx.deleteNote': '删除笔记',
+    'ctx.renameBoard': '重命名',
+    'ctx.deleteBoard': '删除看板',
     'ctx.open': '打开',
     'ctx.copyClipboard': '复制到剪贴板',
     'ctx.copyRelPath': '复制相对路径',
@@ -94,6 +100,7 @@ const MESSAGES = {
     'ctx.properties': '属性',
     'ctx.launch': '启动',
     'ctx.removeFromList': '从列表移除',
+    'ctx.closeTab': '关闭标签',
     'ctx.copyValue': '复制内容',
     'ctx.deletePassword': '删除此密码',
     'subtab.closeConfirm': '确定关闭此标签页？',
@@ -203,7 +210,10 @@ const MESSAGES = {
     'dashboard.helpDesc': 'Product guide and FAQ for customers',
     'dashboard.helpMissing': 'Help file not found. Create {path} in the project root.',
     'dashboard.helpError': 'Failed to load help: {message}',
+    'dashboard.diskLabel': 'Disk {mount}',
+    'dashboard.diskBitLockerLocked': 'BitLocker locked — capacity unavailable',
     'nav.main': 'Main navigation',
+    'nav.boards': 'Boards',
     'nav.notes': 'Notes',
     'nav.files': 'Files',
     'nav.repos': 'Repositories',
@@ -211,7 +221,7 @@ const MESSAGES = {
     'nav.chatgpt': 'ChatGPT',
     'nav.apps': 'Apps',
     'nav.terminal': 'Terminal',
-    'nav.global': 'Global',
+    'nav.global': 'Personal',
     'nav.knowledge': 'Knowledge',
     'nav.vault': 'Password Vault',
     'locale.switch': 'Change language',
@@ -232,6 +242,7 @@ const MESSAGES = {
     'gate.loginSubmit': 'Sign in',
     'gate.displayName': 'Display name',
     'gate.displayNamePlaceholder': 'Display name',
+    'gate.loginNamePlaceholder': 'Enter display name',
     'gate.loginNameRequired': 'Enter display name',
     'gate.loginNameNotFound': 'Account not found',
     'gate.loginNameAmbiguous': 'Multiple accounts with this name',
@@ -279,6 +290,8 @@ const MESSAGES = {
     'ctx.discard': 'Discard changes',
     'ctx.openNote': 'Open note',
     'ctx.deleteNote': 'Delete note',
+    'ctx.renameBoard': 'Rename',
+    'ctx.deleteBoard': 'Delete board',
     'ctx.open': 'Open',
     'ctx.copyClipboard': 'Copy to clipboard',
     'ctx.copyRelPath': 'Copy relative path',
@@ -286,6 +299,7 @@ const MESSAGES = {
     'ctx.properties': 'Properties',
     'ctx.launch': 'Launch',
     'ctx.removeFromList': 'Remove from list',
+    'ctx.closeTab': 'Close tab',
     'ctx.copyValue': 'Copy value',
     'ctx.deletePassword': 'Delete entry',
     'subtab.closeConfirm': 'Close this tab?',
@@ -399,9 +413,25 @@ function detectBrowserLocale() {
 }
 
 function detectDefaultLocale() {
-  const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-  if (stored === 'zh' || stored === 'en') return stored;
   return detectBrowserLocale();
+}
+
+async function fetchServerDefaultLocale() {
+  try {
+    const apiBase = typeof API === 'string' ? API : '/api';
+    const res = await fetch(`${apiBase}/locale/detect`);
+    if (!res.ok) throw new Error('detect failed');
+    const data = await res.json();
+    if (data.locale === 'zh' || data.locale === 'en') return data.locale;
+  } catch {
+    /* fallback below */
+  }
+  return detectBrowserLocale();
+}
+
+async function initGateLocaleFromServer() {
+  const locale = await fetchServerDefaultLocale();
+  setLocale(locale, false);
 }
 
 function getLocale() {
@@ -422,14 +452,27 @@ function setLocale(locale, persist = true) {
   currentLocale = locale;
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   if (persist) {
-    localStorage.setItem(LOCALE_STORAGE_KEY, locale);
     if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
       uiSetGlobal('locale', locale);
     }
+    persistUserLocale(locale);
   }
   applyDocumentI18n();
   updateLocaleMenuState();
   document.dispatchEvent(new CustomEvent('localechange', { detail: { locale } }));
+}
+
+async function persistUserLocale(locale) {
+  const token = typeof getSessionToken === 'function' ? getSessionToken() : null;
+  if (!token) return;
+  try {
+    await api('/users/me/locale', {
+      method: 'PUT',
+      body: JSON.stringify({ locale }),
+    });
+  } catch (e) {
+    console.warn('保存用户语言偏好失败', e);
+  }
 }
 
 function applyDocumentI18n() {
@@ -476,6 +519,20 @@ function syncLocaleFromUiState() {
       uiSetGlobal('locale', getLocale());
     }
   }
+}
+
+async function applyUserLocale(user) {
+  let locale = user?.locale;
+  if (locale !== 'zh' && locale !== 'en') {
+    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      locale = uiGetGlobal('locale');
+    }
+  }
+  if (locale === 'zh' || locale === 'en') {
+    setLocale(locale, true);
+    return;
+  }
+  setLocale(await fetchServerDefaultLocale(), true);
 }
 
 function hideLocaleMenu() {
@@ -579,3 +636,6 @@ window.getLocale = getLocale;
 window.setLocale = setLocale;
 window.applyDocumentI18n = applyDocumentI18n;
 window.syncLocaleFromUiState = syncLocaleFromUiState;
+window.applyUserLocale = applyUserLocale;
+window.fetchServerDefaultLocale = fetchServerDefaultLocale;
+window.initGateLocaleFromServer = initGateLocaleFromServer;

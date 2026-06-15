@@ -15,6 +15,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 
 import data_layout
+from locale_utils import normalize_locale
 from request_scope import require_same_user
 
 DATA_ROOT: Optional[Path] = None
@@ -124,7 +125,59 @@ def _public_user(user: dict) -> dict:
         "created_at": user.get("created_at"),
         "updated_at": user.get("updated_at"),
         "has_password": bool(user.get("password_hash")),
+        "locale": _resolve_user_locale(user),
     }
+
+
+def _read_ui_state_locale(user_id: str) -> Optional[str]:
+    ui_path = _user_dir(user_id) / "ui_state.json"
+    if not ui_path.is_file():
+        return None
+    try:
+        with open(ui_path, encoding="utf-8") as f:
+            data = json.load(f)
+        loc = (data.get("global") or {}).get("locale")
+        return loc if loc in SUPPORTED_LOCALES else None
+    except (json.JSONDecodeError, OSError, TypeError):
+        return None
+
+
+def _sync_user_locale_to_ui_state(user_id: str, locale: str) -> None:
+    ui_path = _user_dir(user_id) / "ui_state.json"
+    if ui_path.is_file():
+        try:
+            with open(ui_path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                data = {"version": 1, "global": {}, "projects": {}}
+        except (json.JSONDecodeError, OSError, TypeError):
+            data = {"version": 1, "global": {}, "projects": {}}
+    else:
+        data = {"version": 1, "global": {}, "projects": {}}
+    data.setdefault("version", 1)
+    data.setdefault("global", {})
+    data.setdefault("projects", {})
+    if not isinstance(data["global"], dict):
+        data["global"] = {}
+    data["global"]["locale"] = locale
+    ui_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(ui_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def _resolve_user_locale(user: dict) -> str:
+    loc = user.get("locale")
+    if loc in SUPPORTED_LOCALES:
+        return loc
+    uid = user.get("id")
+    if uid:
+        ui_loc = _read_ui_state_locale(uid)
+        if ui_loc:
+            return ui_loc
+    return "en"
+
+
+SUPPORTED_LOCALES = ("zh", "en")
 
 
 def _user_dir(user_id: str) -> Path:
@@ -223,6 +276,108 @@ def list_user_sessions(user_id: str, current_token: Optional[str]) -> list[dict[
     return rows
 
 
+def list_online_presence(current_token: Optional[str]) -> dict[str, Any]:
+    """All active login sessions across accounts (for dashboard presence)."""
+    _cleanup_expired_sessions()
+    registry = _load_registry()
+    users_by_id = {
+        u["id"]: u
+        for u in registry.get("users", [])
+        if isinstance(u, dict) and u.get("id")
+    }
+
+    current_user_id: Optional[str] = None
+    now = time.time()
+    sessions: list[dict[str, Any]] = []
+
+    with _session_lock:
+        if current_token:
+            current_sess = _sessions.get(current_token)
+            if current_sess and current_sess.get("expires", 0) > now:
+                current_user_id = current_sess.get("user_id")
+
+        for token, sess in _sessions.items():
+            if sess.get("expires", 0) <= now:
+                continue
+            uid = sess.get("user_id")
+            user = users_by_id.get(uid) if uid else None
+            sessions.append({
+                "session_id": _session_public_id(token),
+                "user_id": uid,
+                "user_name": (user.get("name") if user else None) or "未知用户",
+                "created_at": sess.get("created_at"),
+                "last_seen_at": sess.get("last_seen_at"),
+                "is_current": token == current_token,
+            })
+
+    grouped: dict[str, dict[str, Any]] = {}
+    for s in sessions:
+        uid = s.get("user_id") or ""
+        if uid not in grouped:
+            grouped[uid] = {
+                "user_id": uid,
+                "user_name": s["user_name"],
+                "is_self": uid == current_user_id,
+                "is_online": True,
+                "session_count": 0,
+                "sessions": [],
+            }
+        grouped[uid]["sessions"].append({
+            "session_id": s["session_id"],
+            "created_at": s["created_at"],
+            "last_seen_at": s["last_seen_at"],
+            "is_current": s["is_current"],
+        })
+
+    for entry in grouped.values():
+        entry["session_count"] = len(entry["sessions"])
+
+    all_registry_users = [
+        u for u in registry.get("users", [])
+        if isinstance(u, dict) and u.get("id")
+    ]
+
+    users_list: list[dict[str, Any]] = []
+    for user in all_registry_users:
+        uid = user["id"]
+        if uid in grouped:
+            users_list.append(grouped[uid])
+            continue
+        users_list.append({
+            "user_id": uid,
+            "user_name": user.get("name") or "未知用户",
+            "is_self": uid == current_user_id,
+            "is_online": False,
+            "session_count": 0,
+            "sessions": [],
+        })
+
+    users_list.sort(
+        key=lambda u: (
+            not u.get("is_self"),
+            not u.get("is_online"),
+            (u.get("user_name") or "").lower(),
+        ),
+    )
+
+    online_user_ids = set(grouped.keys())
+    other_online_user_ids = [uid for uid in online_user_ids if uid and uid != current_user_id]
+
+    my_other_sessions = sum(
+        1 for s in sessions if s.get("user_id") == current_user_id and not s.get("is_current")
+    )
+
+    return {
+        "total_sessions": len(sessions),
+        "online_users_count": len(online_user_ids),
+        "total_users": len(all_registry_users),
+        "other_users_count": len(other_online_user_ids),
+        "my_other_sessions_count": my_other_sessions,
+        "current_user_id": current_user_id,
+        "users": users_list,
+    }
+
+
 def revoke_other_sessions(user_id: str, keep_token: Optional[str]) -> int:
     removed = 0
     with _session_lock:
@@ -315,6 +470,15 @@ def _check_user_password(user: dict, password: str) -> None:
             raise HTTPException(401, "密码错误")
 
 
+def verify_session_user_password(session_user_id: str, password: str) -> None:
+    """Verify password for the logged-in user (for destructive actions)."""
+    registry = _load_registry()
+    user = _find_user(registry, session_user_id)
+    if not user:
+        raise HTTPException(401, "请先登录")
+    _check_user_password(user, password or "")
+
+
 def user_must_set_password(user_id: str) -> bool:
     user = get_public_user_by_id(user_id)
     return user is not None and not user.get("has_password")
@@ -331,7 +495,7 @@ def _login_response(user: dict) -> dict:
     }
 
 
-def create_user(name: str, password: str) -> dict:
+def create_user(name: str, password: str, *, default_locale: str = "en") -> dict:
     name = (name or "").strip()
     if not name:
         raise HTTPException(400, "昵称不能为空")
@@ -339,6 +503,7 @@ def create_user(name: str, password: str) -> dict:
         raise HTTPException(400, "昵称过长")
 
     password = _validate_new_password(password)
+    locale = normalize_locale(default_locale)
 
     registry = _load_registry()
     for u in registry.get("users", []):
@@ -354,9 +519,11 @@ def create_user(name: str, password: str) -> dict:
         "name": name,
         "password_hash": _hash_password(password),
         "created_at": datetime.now().isoformat(),
+        "locale": locale,
     }
     registry.setdefault("users", []).append(user)
     _save_registry(registry)
+    _sync_user_locale_to_ui_state(user_id, locale)
     return _login_response(user)
 
 
@@ -366,9 +533,25 @@ def login_user(
     revoke_token: Optional[str] = None,
     *,
     revoke_others: bool = False,
+    user_name: str = "",
 ) -> dict:
     registry = _load_registry()
-    user = _find_user(registry, user_id)
+    uid = (user_id or "").strip()
+    if not uid:
+        name = (user_name or "").strip()
+        if not name:
+            raise HTTPException(400, "请输入昵称")
+        matches = [
+            u for u in registry.get("users", [])
+            if isinstance(u, dict) and (u.get("name") or "").lower() == name.lower()
+        ]
+        if not matches:
+            raise HTTPException(404, "账号不存在")
+        if len(matches) > 1:
+            raise HTTPException(400, "存在多个同名账号")
+        uid = matches[0]["id"]
+
+    user = _find_user(registry, uid)
     if not user:
         raise HTTPException(404, "账号不存在")
 
@@ -376,8 +559,8 @@ def login_user(
 
     revoke_session(revoke_token)
     if revoke_others:
-        revoke_other_sessions(user_id, keep_token=None)
-    user_dir = _user_dir(user_id)
+        revoke_other_sessions(uid, keep_token=None)
+    user_dir = _user_dir(uid)
     user_dir.mkdir(parents=True, exist_ok=True)
     return _login_response(user)
 
@@ -406,6 +589,22 @@ def update_user(user_id: str, name: str, session_user_id: str) -> dict:
     user["name"] = name
     user["updated_at"] = datetime.now().isoformat()
     _save_registry(registry)
+    return _public_user(user)
+
+
+def update_user_locale(user_id: str, locale: str, session_user_id: str) -> dict:
+    require_same_user(session_user_id, user_id)
+
+    locale = normalize_locale(locale)
+    registry = _load_registry()
+    user = _find_user(registry, user_id)
+    if not user:
+        raise HTTPException(404, "账号不存在")
+
+    user["locale"] = locale
+    user["updated_at"] = datetime.now().isoformat()
+    _save_registry(registry)
+    _sync_user_locale_to_ui_state(user_id, locale)
     return _public_user(user)
 
 
@@ -548,6 +747,7 @@ def export_user_config(
             "name": user["name"],
             "password_hash": user.get("password_hash"),
             "created_at": user.get("created_at"),
+            "locale": _resolve_user_locale(user),
         },
         "files": packed["files"],
         "vault_enc": packed["vault_enc"],
@@ -669,6 +869,9 @@ def import_user_config(
         "created_at": bundle_user.get("created_at") or datetime.now().isoformat(),
         "updated_at": datetime.now().isoformat(),
     }
+    bundle_locale = bundle_user.get("locale")
+    if bundle_locale in SUPPORTED_LOCALES:
+        user["locale"] = bundle_locale
     registry.setdefault("users", []).append(user)
     _save_registry(registry)
     return _login_response(user)
