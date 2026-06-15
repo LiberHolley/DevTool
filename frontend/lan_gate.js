@@ -22,6 +22,19 @@ function hideLanGate() {
   document.getElementById('lan-pin-error')?.classList.add('hidden');
 }
 
+function formatApiErrorDetail(data) {
+  const detail = data?.detail;
+  if (!detail) return '';
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((d) => d.msg || d.message || JSON.stringify(d)).join('；');
+  }
+  if (typeof detail === 'object') {
+    return detail.message || detail.msg || JSON.stringify(detail);
+  }
+  return String(detail);
+}
+
 async function submitLanPin(e) {
   e.preventDefault();
   const pin = document.getElementById('lan-pin-input')?.value || '';
@@ -30,12 +43,15 @@ async function submitLanPin(e) {
     const res = await fetch(`${API}/lan/unlock`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin }),
+      body: JSON.stringify({ pin: pin.trim() }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (errEl) {
-        errEl.textContent = data.detail || 'PIN 错误';
+        const msg = formatApiErrorDetail(data) || 'PIN 错误';
+        errEl.textContent = msg === 'PIN 错误'
+          ? `${msg}。请确认使用半角数字；若忘记 PIN，请在服务端 DevTool「设置 → 局域网」重新生成。`
+          : msg;
         errEl.classList.remove('hidden');
       }
       return;

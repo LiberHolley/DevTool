@@ -20,10 +20,12 @@ const LEGACY_THEME_MAP = {
   blue: 'slate',
 };
 
+const DEFAULT_THEME = 'light';
+
 function normalizeThemeId(id) {
-  const raw = id || 'dark';
+  const raw = id || DEFAULT_THEME;
   const mapped = LEGACY_THEME_MAP[raw] || raw;
-  return THEMES.some((t) => t.id === mapped) ? mapped : 'dark';
+  return THEMES.some((t) => t.id === mapped) ? mapped : DEFAULT_THEME;
 }
 
 const MONO_FONTS = {
@@ -124,7 +126,7 @@ window.getUiFontSizePx = getUiFontSizePx;
 window.getUiMonoFontFamily = getUiMonoFontFamily;
 
 function applyPreferences() {
-  const storedTheme = readUiString(THEME_KEY, 'theme', 'dark');
+  const storedTheme = readUiString(THEME_KEY, 'theme', DEFAULT_THEME);
   const theme = normalizeThemeId(storedTheme);
   if (theme !== storedTheme) {
     writeUiString(THEME_KEY, 'theme', theme);
@@ -136,6 +138,7 @@ function applyPreferences() {
   const px = getUiFontSizePx();
 
   document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem(THEME_KEY, theme);
   document.documentElement.setAttribute('data-font-size', fontSize);
   document.documentElement.setAttribute('data-font-ui', fontUi);
   document.documentElement.setAttribute('data-font-mono', fontMono);
@@ -203,7 +206,7 @@ function switchSettingsTab(tab) {
 function renderThemeGrid() {
   const grid = document.getElementById('settings-theme-grid');
   if (!grid) return;
-  const current = normalizeThemeId(readUiString(THEME_KEY, 'theme', 'dark'));
+  const current = normalizeThemeId(readUiString(THEME_KEY, 'theme', DEFAULT_THEME));
 
   grid.innerHTML = THEMES.map((theme) => `
     <button type="button" class="settings-theme-card ${theme.id === current ? 'active' : ''}" data-theme-id="${escapeAttr(theme.id)}">
@@ -339,9 +342,22 @@ async function saveLanSettings() {
     });
     const pinEl = document.getElementById('settings-lan-pin');
     if (pinEl) pinEl.value = '';
-    alert('局域网设置已保存');
+    await showAlert('局域网设置已保存');
   } catch (e) {
-    alert(`保存失败: ${e.message}`);
+    await showAlert(`保存失败: ${e.message}`);
+  }
+}
+
+async function regenerateLanPin() {
+  if (!(await showConfirm('将生成新的 6 位局域网 PIN，旧 PIN 与已连接设备会失效。继续？'))) return;
+  try {
+    const data = await api('/lan/regenerate-pin', { method: 'POST' });
+    const pin = data?.pin || '';
+    await showAlert(pin
+      ? `新 PIN 已生成（请妥善保存，关闭后无法再次查看）：\n\n${pin}`
+      : 'PIN 已重新生成');
+  } catch (e) {
+    await showAlert(`生成失败: ${e.message}`);
   }
 }
 
@@ -409,11 +425,11 @@ async function refreshAboutPanel() {
   const urlEl = document.getElementById('settings-api-url');
   const themeEl = document.getElementById('settings-current-theme');
   if (urlEl) urlEl.textContent = `${window.location.origin}${typeof API === 'string' ? API : '/api'}`;
-  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', 'dark'));
+  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', DEFAULT_THEME));
 }
 
-function clearUiCache() {
-  if (!confirm('确定清除界面缓存？\n将重置记住的页面、子标签等界面状态，不会删除账号与项目数据。')) return;
+async function clearUiCache() {
+  if (!(await showConfirm('确定清除界面缓存？\n将重置记住的页面、子标签等界面状态，不会删除账号与项目数据。'))) return;
 
   const preserve = new Set([
     THEME_KEY, FONT_SIZE_KEY, FONT_UI_KEY, FONT_MONO_KEY,
@@ -436,7 +452,7 @@ function clearUiCache() {
     resetUiStateOnServer();
   }
 
-  alert('界面缓存已清除，刷新页面后生效。');
+  await showAlert('界面缓存已清除，刷新页面后生效。');
 }
 
 function bindSettingsEvents() {
@@ -492,6 +508,7 @@ function bindSettingsEvents() {
   document.getElementById('settings-backup-save-btn')?.addEventListener('click', saveBackupSettings);
   document.getElementById('settings-backup-run-btn')?.addEventListener('click', runBackupNow);
   document.getElementById('settings-lan-save-btn')?.addEventListener('click', saveLanSettings);
+  document.getElementById('settings-lan-regenerate-btn')?.addEventListener('click', regenerateLanPin);
 
   document.addEventListener('keydown', (e) => {
     const modal = document.getElementById('settings-modal');
@@ -507,7 +524,7 @@ document.addEventListener('localechange', () => {
   populateFontSizeSelect();
   renderThemeGrid();
   const themeEl = document.getElementById('settings-current-theme');
-  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', 'dark'));
+  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', DEFAULT_THEME));
 });
 
 applyPreferences();

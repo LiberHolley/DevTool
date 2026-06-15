@@ -46,8 +46,20 @@ def _config_path() -> Path:
     return _data_dir / _CONFIG_NAME
 
 
+def _normalize_pin(pin: str) -> str:
+    """Strip whitespace and map fullwidth digits to ASCII."""
+    pin = (pin or "").strip()
+    out: list[str] = []
+    for ch in pin:
+        if "\uff10" <= ch <= "\uff19":
+            out.append(chr(ord(ch) - 0xFEE0))
+        elif not ch.isspace():
+            out.append(ch)
+    return "".join(out)
+
+
 def _hash_pin(pin: str) -> str:
-    return hashlib.sha256((pin or "").strip().encode("utf-8")).hexdigest()
+    return hashlib.sha256(_normalize_pin(pin).encode("utf-8")).hexdigest()
 
 
 def _load_config() -> dict[str, Any]:
@@ -98,7 +110,11 @@ def is_lan_public_api(path: str, method: str) -> bool:
         return True
     if path == "/api/app-config" and method == "GET":
         return True
-    if path.startswith("/api/lan/"):
+    if path == "/api/lan/status" and method == "GET":
+        return True
+    if path == "/api/locale/detect" and method == "GET":
+        return True
+    if path == "/api/lan/unlock" and method == "POST":
         return True
     if path == "/api/users" and method in ("GET", "POST"):
         return True
@@ -141,15 +157,30 @@ def get_status() -> dict[str, Any]:
 
 def verify_pin(pin: str) -> dict[str, Any]:
     cfg = _load_config()
+    normalized = _normalize_pin(pin)
+    if not normalized:
+        raise HTTPException(401, "请输入 PIN")
     if not cfg.get("pin_hash"):
         token = secrets.token_urlsafe(32)
         _tokens[token] = time.time() + _TOKEN_TTL
         return {"lan_token": token, "expires_in": _TOKEN_TTL}
-    if _hash_pin(pin) != cfg["pin_hash"]:
+    if _hash_pin(normalized) != cfg["pin_hash"]:
         raise HTTPException(401, "PIN 错误")
     token = secrets.token_urlsafe(32)
     _tokens[token] = time.time() + _TOKEN_TTL
     return {"lan_token": token, "expires_in": _TOKEN_TTL}
+
+
+def regenerate_pin() -> str:
+    """Generate a new 6-digit PIN and invalidate existing LAN tokens."""
+    pin = f"{secrets.randbelow(900000) + 100000:06d}"
+    cfg = _load_config()
+    cfg["pin_hash"] = _hash_pin(pin)
+    cfg.setdefault("allowed_ips", [])
+    cfg["updated_at"] = datetime.now().isoformat()
+    _save_config(cfg)
+    _tokens.clear()
+    return pin
 
 
 def update_config(allowed_ips: Optional[list[str]] = None, new_pin: Optional[str] = None) -> dict[str, Any]:
@@ -157,9 +188,10 @@ def update_config(allowed_ips: Optional[list[str]] = None, new_pin: Optional[str
     if allowed_ips is not None:
         cfg["allowed_ips"] = [p.strip() for p in allowed_ips if p and p.strip()]
     if new_pin is not None:
-        pin = new_pin.strip()
+        pin = _normalize_pin(new_pin)
         if len(pin) < 4:
             raise HTTPException(400, "PIN 至少 4 位")
         cfg["pin_hash"] = _hash_pin(pin)
+        _tokens.clear()
     _save_config(cfg)
     return get_status()
