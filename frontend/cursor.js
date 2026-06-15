@@ -608,6 +608,9 @@ async function applyActiveCursorFolder() {
   loadExpandedDirs();
   loadTabChatStoreForFolder();
   clearAllOpenFiles();
+  // 已加载新文件夹的 tabChatStore；若仍保留旧的 cursorChatActiveTabPath，
+  // persistCurrentTabChatToStore 会把上一份聊天写进新 store。
+  cursorChatActiveTabPath = null;
   activateTabChatContext(null);
 
   try {
@@ -664,6 +667,10 @@ async function switchCursorFolder(folderId) {
   await applyActiveCursorFolder();
   if (typeof syncCodeTerminalCwd === 'function') {
     syncCodeTerminalCwd(workspaceRoot);
+  }
+  if (isCursorChatOpen()) {
+    updateCursorChatTabTitle();
+    updateCursorChatThinkingUI();
   }
 }
 
@@ -854,13 +861,15 @@ function getTabChatState(path) {
 }
 
 function persistCurrentTabChatToStore() {
-  if (cursorChatActiveTabPath === null) return;
-  const state = tabChatStore.get(cursorChatActiveTabPath);
-  if (!state) return;
+  const key = getActiveChatTabPath();
+  const state = getTabChatState(key);
   state.messages = cursorChatMessages;
   state.needsNewSession = cursorChatNeedsNewSession;
   const input = document.getElementById('cursor-chat-input');
   state.inputDraft = input?.value || '';
+  if (cursorChatActiveTabPath === null) {
+    cursorChatActiveTabPath = key;
+  }
 }
 
 function loadTabChatStoreForFolder() {
@@ -945,15 +954,21 @@ function activateTabChatContext(path) {
   if (!cursorChatRunningTabPath && state.queue.length) {
     drainCursorChatQueue(key);
   }
+  if (!document.getElementById('cursor-context-usage-modal')?.classList.contains('hidden')) {
+    loadCursorContextUsage();
+  }
 }
 
 function updateCursorChatTabTitle() {
   const el = document.getElementById('cursor-chat-title');
   if (!el) return;
   const folder = getActiveCursorFolder();
-  const label = folder?.name
+  const folderLabel = folder?.name
     || (typeof t === 'function' ? t('cursorChat.workspace') : '工作区');
-  el.textContent = `Cursor · ${label}`;
+  const fileLabel = activeFilePath ? tabLabel(activeFilePath) : null;
+  el.textContent = fileLabel
+    ? `Cursor · ${folderLabel} · ${fileLabel}`
+    : `Cursor · ${folderLabel}`;
 }
 
 function renderCursorChatQueue() {
@@ -996,21 +1011,22 @@ function cursorChatThinkingLabel(generating = false) {
   return typeof t === 'function' ? t(key) : (generating ? '生成回复中' : '正在思考');
 }
 
-function cursorChatInlineThinkingHtml(generating = false) {
-  const label = cursorChatThinkingLabel(generating);
-  return `<span class="cursor-chat-thinking-inline" aria-hidden="true"><span class="cursor-chat-thinking-indicator-dots"><span></span><span></span><span></span></span><span>${escapeHtml(label)}</span></span>`;
+function cursorChatInlineThinkingHtml(standalone = false) {
+  const cls = standalone
+    ? 'cursor-chat-thinking-inline is-standalone'
+    : 'cursor-chat-thinking-inline';
+  return `<span class="${cls}" aria-hidden="true"><span class="cursor-chat-thinking-indicator-dots"><span></span><span></span><span></span></span></span>`;
 }
 
 function buildAssistantBubbleInner(content, isGenerating = false) {
   let inner = content ? escapeHtml(content) : '';
-  if (isGenerating) inner += cursorChatInlineThinkingHtml(true);
+  if (isGenerating) inner += cursorChatInlineThinkingHtml();
   return inner;
 }
 
 function updateCursorChatThinkingUI() {
   const panel = document.getElementById('cursor-chat-panel');
   const status = document.getElementById('cursor-chat-thinking-status');
-  const statusLabel = document.getElementById('cursor-chat-thinking-status-label');
   const toolbarChatBtn = document.getElementById('cursor-chat-toolbar-toggle');
   const activityChatBtn = document.getElementById('cursor-activity-chat');
   const busy = cursorChatTyping;
@@ -1019,8 +1035,10 @@ function updateCursorChatThinkingUI() {
   const generating = busy && Boolean(last?.role === 'assistant' && last.content);
 
   if (panel) panel.classList.toggle('is-thinking', busy);
-  if (status) status.classList.toggle('hidden', !busy || generating);
-  if (statusLabel) statusLabel.textContent = cursorChatThinkingLabel(false);
+  if (status) {
+    status.classList.add('hidden');
+    status.setAttribute('aria-label', cursorChatThinkingLabel(generating));
+  }
   if (toolbarChatBtn) toolbarChatBtn.classList.toggle('is-busy', busy);
   if (activityChatBtn) activityChatBtn.classList.toggle('is-busy', busy);
 }
@@ -1409,7 +1427,11 @@ function bindCursorChatPickerEvents() {
 }
 
 function updateCursorChatContext() {
+  updateCursorChatTabTitle();
   updateCursorChatChanges();
+  if (!document.getElementById('cursor-context-usage-modal')?.classList.contains('hidden')) {
+    loadCursorContextUsage();
+  }
 }
 
 function autoResizeCursorChatInput() {
@@ -1450,14 +1472,12 @@ function updateCursorChatConnectUI() {
   const connect = document.getElementById('cursor-chat-connect');
   const messages = document.getElementById('cursor-chat-messages');
   const footer = document.querySelector('.cursor-chat-footer');
-  const disconnectBtn = document.getElementById('cursor-chat-disconnect');
   const input = document.getElementById('cursor-chat-input');
   const sendBtn = document.getElementById('cursor-chat-send');
 
   if (connect) connect.classList.toggle('hidden', cursorAccountConnected);
   if (messages) messages.classList.toggle('hidden', !cursorAccountConnected);
   if (footer) footer.classList.toggle('hidden', !cursorAccountConnected);
-  if (disconnectBtn) disconnectBtn.classList.toggle('hidden', !cursorAccountConnected);
   if (input) input.disabled = !cursorAccountConnected;
   if (sendBtn) sendBtn.disabled = !cursorAccountConnected;
 }
@@ -1559,22 +1579,28 @@ function renderCursorChatMessages() {
   }
 
   const html = cursorChatMessages.map((msg, index) => {
-    const roleLabel = msg.role === 'user' ? 'You' : 'Cursor';
+    const roleLabel = msg.role === 'user'
+      ? escapeHtml(typeof getChatUserRoleLabel === 'function' ? getChatUserRoleLabel() : 'You')
+      : 'Cursor';
     const isLast = index === cursorChatMessages.length - 1;
     const isThinking = msg.role === 'assistant' && cursorChatTyping && isLast && !msg.content;
     const isGenerating = msg.role === 'assistant' && cursorChatTyping && isLast && Boolean(msg.content);
     let bubbleInner = '';
-    if (msg.content || isGenerating) {
+    if (isThinking) {
+      bubbleInner = cursorChatInlineThinkingHtml(true);
+    } else if (msg.content || isGenerating) {
       bubbleInner = buildAssistantBubbleInner(msg.content, isGenerating);
     }
-    const messageClass = `cursor-chat-message ${msg.role}${isThinking ? ' is-pending' : ''}`;
-    const bubbleClass = isThinking
-      ? 'cursor-chat-bubble is-pending'
-      : (isGenerating ? 'cursor-chat-bubble is-thinking' : 'cursor-chat-bubble');
+    const bubbleClass = (isThinking || isGenerating)
+      ? 'cursor-chat-bubble is-thinking'
+      : 'cursor-chat-bubble';
+    const bubbleAttrs = isThinking
+      ? ` role="status" aria-live="polite" aria-label="${escapeAttr(cursorChatThinkingLabel(false))}"`
+      : '';
     return `
-      <div class="${messageClass}" data-msg-id="${escapeAttr(msg.id || '')}">
+      <div class="cursor-chat-message ${msg.role}" data-msg-id="${escapeAttr(msg.id || '')}">
         <span class="cursor-chat-message-role">${roleLabel}</span>
-        <div class="${bubbleClass}">${bubbleInner}</div>
+        <div class="${bubbleClass}"${bubbleAttrs}>${bubbleInner}</div>
       </div>`;
   }).join('');
 
@@ -1602,15 +1628,17 @@ function updateStreamingAssistantBubble(text, tabPath) {
   if (!bubble) return;
   const isGenerating = cursorChatTyping && Boolean(text);
   if (text) {
-    row?.classList.remove('is-pending');
-    bubble.classList.remove('is-pending');
     bubble.classList.toggle('is-thinking', isGenerating);
+    bubble.removeAttribute('role');
+    bubble.removeAttribute('aria-live');
+    bubble.removeAttribute('aria-label');
     bubble.innerHTML = buildAssistantBubbleInner(text, isGenerating);
   } else {
-    row?.classList.add('is-pending');
-    bubble.classList.add('is-pending');
-    bubble.classList.remove('is-thinking');
-    bubble.textContent = '';
+    bubble.classList.add('is-thinking');
+    bubble.setAttribute('role', 'status');
+    bubble.setAttribute('aria-live', 'polite');
+    bubble.setAttribute('aria-label', cursorChatThinkingLabel(false));
+    bubble.innerHTML = cursorChatInlineThinkingHtml(true);
   }
   container.scrollTop = container.scrollHeight;
   updateCursorChatThinkingUI();
@@ -1764,6 +1792,8 @@ async function sendCursorChatMessage() {
   autoResizeCursorChatInput();
   clearCursorChatInputDraft();
 
+  if (!isCursorChatOpen()) setCursorChatOpen(true);
+
   const chatKey = getActiveChatTabPath();
   const state = getTabChatState(chatKey);
 
@@ -1774,6 +1804,119 @@ async function sendCursorChatMessage() {
   }
 
   await executeCursorChatTurn(text, chatKey === CURSOR_CHAT_WORKSPACE_TAB ? null : chatKey);
+}
+
+const CURSOR_CONTEXT_LABEL_KEYS = {
+  system_prompt: 'cursorChat.context.systemPrompt',
+  tool_definitions: 'cursorChat.context.toolDefinitions',
+  rules: 'cursorChat.context.rules',
+  skills: 'cursorChat.context.skills',
+  mcp: 'cursorChat.context.mcp',
+  subagent_definitions: 'cursorChat.context.subagentDefinitions',
+  summarized_conversation: 'cursorChat.context.summarizedConversation',
+  conversation: 'cursorChat.context.conversation',
+};
+
+function formatContextUsageTokenLabel(tokens) {
+  const n = Number(tokens) || 0;
+  if (n >= 1000) {
+    const value = (n / 1000).toFixed(1).replace(/\.0$/, '');
+    return `~${value}K`;
+  }
+  return String(n);
+}
+
+function getCursorContextUsagePayload() {
+  persistCurrentTabChatToStore();
+  const tabPath = getActiveChatTabPath();
+  const state = getTabChatState(tabPath);
+  const input = document.getElementById('cursor-chat-input');
+  const filePath = tabPath === CURSOR_CHAT_WORKSPACE_TAB ? (activeFilePath || null) : tabPath;
+  return {
+    cwd: workspaceRoot || null,
+    file_path: filePath,
+    project_id: getActiveProjectId() || null,
+    mode: cursorChatMode,
+    model: cursorChatModel,
+    pending_message: input?.value || state.inputDraft || '',
+    history: state.messages.map((msg) => ({ role: msg.role, content: msg.content })),
+  };
+}
+
+function renderCursorContextUsage(data) {
+  const percentEl = document.getElementById('cursor-context-usage-percent');
+  const totalEl = document.getElementById('cursor-context-usage-total');
+  const barEl = document.getElementById('cursor-context-usage-bar');
+  const listEl = document.getElementById('cursor-context-usage-list');
+  const noteEl = document.getElementById('cursor-context-usage-note');
+  if (!percentEl || !totalEl || !barEl || !listEl) return;
+
+  const percent = Number(data?.percent_full) || 0;
+  const usedLabel = data?.used_label || formatContextUsageTokenLabel(data?.used_tokens || 0);
+  const limitLabel = data?.limit_label || formatContextUsageTokenLabel(data?.limit_tokens || 0);
+  percentEl.textContent = `${percent}% Full`;
+  totalEl.textContent = `${usedLabel} / ${limitLabel} Tokens`;
+
+  const categories = Array.isArray(data?.categories) ? data.categories : [];
+  const limit = Number(data?.limit_tokens) || 1;
+  const segments = categories.filter((item) => Number(item.tokens) > 0);
+  barEl.innerHTML = segments.map((item) => {
+    const width = Math.max(0.4, (Number(item.tokens) / limit) * 100);
+    return `<span class="cursor-context-usage-segment" style="width:${width}%;background:${escapeAttr(item.color || '#8b949e')}"></span>`;
+  }).join('');
+  if (!segments.length) {
+    barEl.innerHTML = '<span class="cursor-context-usage-segment cursor-context-usage-segment-empty"></span>';
+  }
+
+  listEl.innerHTML = categories.map((item) => {
+    const labelKey = CURSOR_CONTEXT_LABEL_KEYS[item.id];
+    const label = labelKey && typeof t === 'function' ? t(labelKey) : (item.label || item.id);
+    const count = formatContextUsageTokenLabel(item.tokens || 0);
+    return `<li class="cursor-context-usage-item">
+      <span class="cursor-context-usage-swatch" style="background:${escapeAttr(item.color || '#8b949e')}"></span>
+      <span class="cursor-context-usage-label">${escapeHtml(label)}</span>
+      <span class="cursor-context-usage-count">${escapeHtml(count)} tokens</span>
+    </li>`;
+  }).join('');
+
+  if (noteEl) {
+    noteEl.textContent = typeof t === 'function' ? t('cursorChat.contextUsageEstimated') : 'Token 用量为估算值，实际以 Cursor Agent 为准。';
+    noteEl.classList.toggle('hidden', !data?.estimated);
+  }
+}
+
+async function loadCursorContextUsage() {
+  const noteEl = document.getElementById('cursor-context-usage-note');
+  try {
+    const data = await api('/cursor/context-usage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(getCursorContextUsagePayload()),
+    });
+    renderCursorContextUsage(data);
+  } catch (e) {
+    if (noteEl) {
+      noteEl.textContent = `${typeof t === 'function' ? t('cursorChat.contextUsageLoadFailed') : '无法加载 Context Usage'}: ${e.message}`;
+      noteEl.classList.remove('hidden');
+    }
+  }
+}
+
+function openCursorContextUsageModal() {
+  document.getElementById('cursor-context-usage-modal')?.classList.remove('hidden');
+  loadCursorContextUsage();
+}
+
+function closeCursorContextUsageModal() {
+  document.getElementById('cursor-context-usage-modal')?.classList.add('hidden');
+}
+
+function bindCursorContextUsageEvents() {
+  document.getElementById('cursor-chat-context-usage')?.addEventListener('click', openCursorContextUsageModal);
+  document.getElementById('cursor-context-usage-refresh')?.addEventListener('click', loadCursorContextUsage);
+  document.querySelectorAll('[data-close-cursor-context-usage]').forEach((el) => {
+    el.addEventListener('click', closeCursorContextUsageModal);
+  });
 }
 
 function clearCursorChatHistory() {
@@ -1801,7 +1944,6 @@ function bindCursorChatEvents() {
   const chatBtn = document.getElementById('cursor-activity-chat');
   const toolbarChatBtn = document.getElementById('cursor-chat-toolbar-toggle');
   const closeBtn = document.getElementById('cursor-chat-close');
-  const newBtn = document.getElementById('cursor-chat-new');
   const exportBtn = document.getElementById('cursor-chat-export');
   const addFileBtn = document.getElementById('cursor-chat-add-file');
   const sendBtn = document.getElementById('cursor-chat-send');
@@ -1817,7 +1959,6 @@ function bindCursorChatEvents() {
   });
 
   closeBtn?.addEventListener('click', () => setCursorChatOpen(false));
-  newBtn?.addEventListener('click', () => clearCursorChatHistory());
   exportBtn?.addEventListener('click', () => {
     const project = typeof getActiveProject === 'function' ? getActiveProject() : null;
     const fileLabel = activeFilePath ? tabLabel(activeFilePath) : '工作区';
@@ -1825,7 +1966,6 @@ function bindCursorChatEvents() {
     exportChatAsMarkdown(title, cursorChatMessages);
   });
   addFileBtn?.addEventListener('click', () => pickAndInsertCursorChatFileRef());
-  document.getElementById('cursor-chat-disconnect')?.addEventListener('click', disconnectCursorAccount);
   document.getElementById('cursor-api-key-save')?.addEventListener('click', saveCursorApiKey);
   sendBtn?.addEventListener('click', () => sendCursorChatMessage());
 
@@ -1854,6 +1994,7 @@ function bindCursorChatEvents() {
 
   bindCursorChatPickerEvents();
   bindCursorPromptsModalEvents();
+  bindCursorContextUsageEvents();
 
   resizer?.addEventListener('mousedown', (e) => {
     if (!isCursorChatOpen()) return;

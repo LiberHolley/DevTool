@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=101">
+  <link rel="stylesheet" href="styles.css?v=103">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -428,16 +428,6 @@
                   <span class="cursor-chat-title" id="cursor-chat-title">Cursor</span>
                 </div>
                 <div class="cursor-chat-header-actions">
-                  <button type="button" id="cursor-chat-disconnect" class="cursor-chat-icon-btn hidden" title="断开 Cursor 连接" aria-label="断开连接">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path d="M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                    </svg>
-                  </button>
-                  <button type="button" id="cursor-chat-new" class="cursor-chat-icon-btn" title="新对话" aria-label="新对话">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                    </svg>
-                  </button>
                   <button type="button" id="cursor-chat-export" class="cursor-chat-icon-btn" title="导出 Markdown" aria-label="导出 Markdown">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                       <path d="M8 2v8M5 7l3 3 3-3M3 13h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -451,9 +441,8 @@
                 </div>
               </header>
               <div id="cursor-chat-messages" class="cursor-chat-messages"></div>
-              <div id="cursor-chat-thinking-status" class="cursor-chat-thinking-status hidden" role="status" aria-live="polite">
+              <div id="cursor-chat-thinking-status" class="cursor-chat-thinking-status hidden" role="status" aria-live="polite" aria-label="正在思考">
                 <span class="cursor-chat-thinking-indicator-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-                <span id="cursor-chat-thinking-status-label" data-i18n="cursorChat.thinking">正在思考</span>
               </div>
               <div id="cursor-chat-connect" class="cursor-chat-connect hidden">
                 <p class="cursor-chat-connect-title">连接 Cursor 账户</p>
@@ -537,6 +526,7 @@
                   </div>
                   <div class="cursor-chat-compose-actions">
                     <button type="button" id="cursor-chat-add-file" class="cursor-chat-action-btn" data-i18n="cursorChat.addFile" title="添加文件" aria-label="添加文件">添加文件</button>
+                    <button type="button" id="cursor-chat-context-usage" class="cursor-chat-action-btn cursor-chat-context-usage-btn" data-i18n="cursorChat.contextUsage" data-i18n-title="cursorChat.contextUsageTitle" title="Context Usage" aria-label="Context Usage">Context</button>
                   </div>
                 </div>
                 <div class="cursor-chat-input-wrap">
@@ -569,7 +559,6 @@
         <div class="git-body">
           <aside class="git-sidebar">
             <div class="git-sidebar-branch-bar">
-              <span class="git-branch-label">分支</span>
               <button id="repo-refresh" class="btn btn-sm git-refresh-btn" type="button">刷新</button>
               <select id="repo-branch" class="input branch-select"></select>
             </div>
@@ -926,6 +915,29 @@
           <button type="button" id="cursor-prompts-save" class="btn btn-primary" data-i18n="cursorChat.promptsSave">保存</button>
           <button type="button" id="cursor-prompts-cancel" class="btn" data-i18n="cursorChat.promptsCancel">取消</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cursor Context Usage -->
+  <div id="cursor-context-usage-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-cursor-context-usage></div>
+    <div class="modal-panel cursor-context-usage-panel">
+      <div class="cursor-context-usage-header">
+        <h2 class="cursor-context-usage-title" data-i18n="cursorChat.contextUsageTitle">Context Usage</h2>
+        <div class="cursor-context-usage-header-actions">
+          <button type="button" id="cursor-context-usage-refresh" class="cursor-context-usage-link" data-i18n="cursorChat.contextUsageRefresh">Refresh</button>
+          <button type="button" class="modal-close cursor-context-usage-close" data-close-cursor-context-usage aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="cursor-context-usage-body">
+        <div class="cursor-context-usage-summary">
+          <span id="cursor-context-usage-percent">0% Full</span>
+          <span id="cursor-context-usage-total">~0 / 200K Tokens</span>
+        </div>
+        <div id="cursor-context-usage-bar" class="cursor-context-usage-bar" role="presentation"></div>
+        <ul id="cursor-context-usage-list" class="cursor-context-usage-list"></ul>
+        <p id="cursor-context-usage-note" class="cursor-context-usage-note form-hint hidden"></p>
       </div>
     </div>
   </div>
@@ -1636,14 +1648,14 @@
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
   <script src="ui-state.js?v=4"></script>
-  <script src="i18n.js?v=11"></script>
+  <script src="i18n.js?v=12"></script>
   <script src="contextmenu.js?v=3"></script>
   <script src="settings.js?v=15"></script>
   <script src="users.js?v=25"></script>
   <script src="subtabs.js?v=22"></script>
   <script src="projects.js?v=25"></script>
   <script src="files.js?v=34"></script>
-  <script src="cursor.js?v=24"></script>
+  <script src="cursor.js?v=26"></script>
   <script src="chatgpt.js?v=4"></script>
   <script src="knowledge.js?v=9"></script>
   <script src="terminal.js?v=33"></script>
