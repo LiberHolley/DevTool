@@ -4,6 +4,8 @@ let vaultToken = null;
 let vaultEntries = [];
 let vaultInitialized = false;
 let vaultPageBound = false;
+let vaultUnlockFailCount = 0;
+const VAULT_UNLOCK_MAX_ATTEMPTS = 3;
 const vaultSaveTimers = new Map();
 let vaultDragGroup = null;
 /** 处于编辑状态的条目 id */
@@ -107,6 +109,10 @@ async function refreshVaultStatus() {
   }
 }
 
+function resetVaultUnlockFailCount() {
+  vaultUnlockFailCount = 0;
+}
+
 function resetVaultUnlockForm() {
   const input = document.getElementById('vault-master-input');
   const newPwd = document.getElementById('vault-master-new');
@@ -115,6 +121,19 @@ function resetVaultUnlockForm() {
   if (newPwd) newPwd.value = '';
   if (confirm) confirm.value = '';
   setVaultLockError('');
+}
+
+async function forceLogoutFromVaultFailures() {
+  resetVaultUnlockFailCount();
+  setVaultLockError('连续输错 3 次密码库独立密码，已退出登录');
+  try {
+    await api('/users/logout', { method: 'POST' });
+  } catch {
+    /* ignore */
+  }
+  if (typeof setSessionToken === 'function') setSessionToken(null);
+  await clearVaultSession(false);
+  if (typeof showUserGate === 'function') showUserGate('login');
 }
 
 function clearVaultTableDom() {
@@ -604,6 +623,7 @@ function bindVaultPageEvents() {
         });
         vaultToken = res.token;
       }
+      resetVaultUnlockFailCount();
       setVaultLockError('');
       document.getElementById('vault-master-input').value = '';
       document.getElementById('vault-master-new').value = '';
@@ -612,6 +632,16 @@ function bindVaultPageEvents() {
       await loadVaultEntries();
       showVaultMainPanel();
     } catch (err) {
+      if (!isSetup && err.status === 401) {
+        vaultUnlockFailCount += 1;
+        if (vaultUnlockFailCount >= VAULT_UNLOCK_MAX_ATTEMPTS) {
+          await forceLogoutFromVaultFailures();
+          return;
+        }
+        const remaining = VAULT_UNLOCK_MAX_ATTEMPTS - vaultUnlockFailCount;
+        setVaultLockError(`密码库独立密码错误，还可尝试 ${remaining} 次`);
+        return;
+      }
       setVaultLockError(err.message || '操作失败');
     }
   });
