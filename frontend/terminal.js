@@ -49,6 +49,7 @@ function ensureXtermLoaded() {
 
   xtermAssetsPromise = loadScriptIsolated(`${XTERM_SCRIPT_BASE}/xterm.min.js`, 'xterm-core-script')
     .then(() => loadScriptIsolated(`${XTERM_SCRIPT_BASE}/addon-fit.min.js`, 'xterm-fit-script'))
+    .then(() => loadScriptIsolated(`${XTERM_SCRIPT_BASE}/addon-webgl.min.js`, 'xterm-webgl-script'))
     .then(() => {
       if (!isXtermReady()) {
         throw new Error('xterm 未注册到全局（可能与 Monaco AMD 冲突，请强刷页面）');
@@ -79,6 +80,29 @@ function getFitAddonConstructor() {
   }
   if (!raw) return null;
   return raw.FitAddon || raw;
+}
+
+function getWebglAddonConstructor() {
+  let raw = globalThis.WebglAddon || window.WebglAddon;
+  if (!raw) {
+    const mod = typeof window.module !== 'undefined' && window.module?.exports;
+    raw = mod?.WebglAddon || mod?.default?.WebglAddon;
+  }
+  if (!raw) return null;
+  return raw.WebglAddon || raw;
+}
+
+function mergeUint8Arrays(chunks) {
+  if (chunks.length === 1) return chunks[0];
+  let total = 0;
+  for (let i = 0; i < chunks.length; i += 1) total += chunks[i].length;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i += 1) {
+    out.set(chunks[i], offset);
+    offset += chunks[i].length;
+  }
+  return out;
 }
 
 let terminalTabManager = null;
@@ -161,8 +185,16 @@ class TerminalPtyClient {
     this.embedded = options.embedded || false;
     this.term = null;
     this.fitAddon = null;
+    this.webglAddon = null;
     this.ws = null;
     this.shellLabel = null;
+    this._textEncoder = new TextEncoder();
+    this._outputChunks = [];
+    this._outputRaf = 0;
+    this._resizeTimer = null;
+    this._pendingResize = null;
+    this._lastResizeCols = 0;
+    this._lastResizeRows = 0;
   }
 
   mount() {
@@ -195,7 +227,9 @@ class TerminalPtyClient {
       fontSize: 13,
       lineHeight: 1.2,
       theme: this.getXtermTheme(),
-      scrollback: 5000,
+      scrollback: 3000,
+      smoothScrollDuration: 0,
+      windowsMode: /Windows/i.test(navigator.userAgent),
     });
 
     const FitCtor = getFitAddonConstructor();
@@ -205,6 +239,27 @@ class TerminalPtyClient {
     }
 
     this.term.open(host);
+
+    const WebglCtor = getWebglAddonConstructor();
+    if (WebglCtor) {
+      try {
+        this.webglAddon = new WebglCtor();
+        this.term.loadAddon(this.webglAddon);
+        if (typeof this.webglAddon.onContextLoss === 'function') {
+          this.webglAddon.onContextLoss(() => {
+            try {
+              this.webglAddon?.dispose();
+            } catch {
+              /* ignore */
+            }
+            this.webglAddon = null;
+          });
+        }
+      } catch {
+        this.webglAddon = null;
+      }
+    }
+
     this.term.onData((data) => this.sendInput(data));
     this.fit();
     this.connect();
@@ -260,9 +315,7 @@ class TerminalPtyClient {
     this.ws.addEventListener('message', (ev) => {
       if (typeof ev.data !== 'string') {
         const buf = ev.data instanceof ArrayBuffer ? ev.data : ev.data?.buffer;
-        if (buf && this.term) {
-          this.term.write(new Uint8Array(buf));
-        }
+        if (buf) this.queueOutput(new Uint8Array(buf));
         return;
       }
       try {
@@ -298,6 +351,8 @@ class TerminalPtyClient {
   sendInit(type) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const dims = this.getDims();
+    this._lastResizeCols = dims.cols;
+    this._lastResizeRows = dims.rows;
     this.ws.send(JSON.stringify({
       type,
       cwd: this.tab.cwd || '',
@@ -308,13 +363,29 @@ class TerminalPtyClient {
 
   sendInput(data) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const bytes = new TextEncoder().encode(data);
-    this.ws.send(bytes);
+    this.ws.send(this._textEncoder.encode(data));
+  }
+
+  queueOutput(data) {
+    if (!data || !data.length) return;
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    this._outputChunks.push(bytes);
+    if (!this._outputRaf) {
+      this._outputRaf = requestAnimationFrame(() => this.flushOutput());
+    }
+  }
+
+  flushOutput() {
+    this._outputRaf = 0;
+    if (!this.term || this._outputChunks.length === 0) return;
+    const chunks = this._outputChunks;
+    this._outputChunks = [];
+    this.term.write(chunks.length === 1 ? chunks[0] : mergeUint8Arrays(chunks));
   }
 
   handleMessage(msg) {
     if (msg.type === 'output' && msg.data) {
-      this.term?.write(base64ToBytes(msg.data));
+      this.queueOutput(base64ToBytes(msg.data));
       return;
     }
     if (msg.type === 'ready') {
@@ -352,7 +423,7 @@ class TerminalPtyClient {
   }
 
   writeRaw(text) {
-    this.term?.write(text);
+    this.queueOutput(this._textEncoder.encode(text));
   }
 
   restart(cwd) {
@@ -394,7 +465,24 @@ class TerminalPtyClient {
   }
 
   dispose() {
+    if (this._outputRaf) {
+      cancelAnimationFrame(this._outputRaf);
+      this._outputRaf = 0;
+    }
+    this._outputChunks = [];
+    if (this._resizeTimer) {
+      clearTimeout(this._resizeTimer);
+      this._resizeTimer = null;
+    }
     this.disconnect();
+    if (this.webglAddon) {
+      try {
+        this.webglAddon.dispose();
+      } catch {
+        /* ignore */
+      }
+      this.webglAddon = null;
+    }
     if (this.term) {
       this.term.dispose();
       this.term = null;
@@ -403,17 +491,41 @@ class TerminalPtyClient {
     TERMINAL_CLIENTS.delete(this.tab.id);
   }
 
+  notifyResize(cols, rows, immediate = false) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (cols === this._lastResizeCols && rows === this._lastResizeRows) return;
+    const send = () => {
+      this._resizeTimer = null;
+      const pending = this._pendingResize;
+      this._pendingResize = null;
+      if (!pending || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (pending.cols === this._lastResizeCols && pending.rows === this._lastResizeRows) return;
+      this._lastResizeCols = pending.cols;
+      this._lastResizeRows = pending.rows;
+      this.ws.send(JSON.stringify({
+        type: 'resize',
+        cols: pending.cols,
+        rows: pending.rows,
+      }));
+    };
+    this._pendingResize = { cols, rows };
+    if (immediate) {
+      if (this._resizeTimer) {
+        clearTimeout(this._resizeTimer);
+        this._resizeTimer = null;
+      }
+      send();
+      return;
+    }
+    if (this._resizeTimer) return;
+    this._resizeTimer = setTimeout(send, 80);
+  }
+
   fit() {
     if (!this.term) return;
     try {
       if (this.fitAddon) this.fitAddon.fit();
-      if (this.ws?.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({
-          type: 'resize',
-          cols: this.term.cols,
-          rows: this.term.rows,
-        }));
-      }
+      this.notifyResize(this.term.cols, this.term.rows);
     } catch {
       /* panel hidden */
     }
@@ -431,8 +543,13 @@ class TerminalPtyClient {
 }
 
 function fitAllTerminals() {
-  TERMINAL_CLIENTS.forEach((client) => client.fit());
+  if (fitAllTerminals._raf) return;
+  fitAllTerminals._raf = requestAnimationFrame(() => {
+    fitAllTerminals._raf = 0;
+    TERMINAL_CLIENTS.forEach((client) => client.fit());
+  });
 }
+fitAllTerminals._raf = 0;
 
 window.fitAllTerminals = fitAllTerminals;
 window.applyTerminalThemes = function applyTerminalThemes() {

@@ -164,10 +164,16 @@ class PtySession:
                 if not self.isalive():
                     break
                 chunk = self._read_once(16384)
-                if chunk:
-                    self._push_output(chunk)
-                else:
-                    time.sleep(0.001)
+                if not chunk:
+                    time.sleep(0.002)
+                    continue
+                self._push_output(chunk)
+                # PSReadLine emits many small ANSI chunks on backspace — read burst without sleeping.
+                for _ in range(48):
+                    more = self._read_once(16384)
+                    if not more:
+                        break
+                    self._push_output(more)
 
             self._signal_pump_end()
 
@@ -189,7 +195,17 @@ class PtySession:
                     continue
                 if data is None:
                     break
-                self._write_sync(data)
+                parts = [data]
+                while True:
+                    try:
+                        more = self._write_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if more is None:
+                        self._write_sync(b"".join(parts))
+                        return
+                    parts.append(more)
+                self._write_sync(b"".join(parts))
 
         self._write_thread = threading.Thread(target=_writer, daemon=True)
         self._write_thread.start()
@@ -293,7 +309,7 @@ async def pump_pty_output(
     send_bytes,
     send_json,
 ) -> None:
-    """Forward PTY output to websocket (binary frames for low latency)."""
+    """Forward PTY output to websocket (binary frames, coalesced for smooth redraw)."""
     loop = asyncio.get_running_loop()
     aio_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue()
     pty.bind_async_pump(loop, aio_queue)
@@ -302,24 +318,41 @@ async def pump_pty_output(
     if backlog:
         await send_bytes(backlog)
 
-    while True:
+    coalesce_s = 0.008
+    ended = False
+
+    while not ended:
+        batch = bytearray()
         try:
-            chunk = await asyncio.wait_for(aio_queue.get(), timeout=0.05)
+            chunk = await asyncio.wait_for(aio_queue.get(), timeout=coalesce_s)
         except asyncio.TimeoutError:
             if not pty.isalive():
                 leftover = pty.drain_output(0)
                 if leftover:
                     await send_bytes(leftover)
-                break
+                ended = True
             continue
 
         if chunk is None:
             leftover = pty.drain_output(0)
             if leftover:
                 await send_bytes(leftover)
-            break
+            ended = True
+            continue
 
-        await send_bytes(chunk)
+        batch.extend(chunk)
+        while True:
+            try:
+                more = aio_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if more is None:
+                ended = True
+                break
+            batch.extend(more)
+
+        if batch:
+            await send_bytes(bytes(batch))
 
     await send_json({"type": "exit"})
 
