@@ -62,7 +62,7 @@ function initMobileLayout() {
   updateSidebarBackdrop();
 }
 const DEFAULT_NAV_ORDER = ['boards', 'notes', 'files', 'code', 'repos', 'apps', 'terminal'];
-const DEFAULT_GLOBAL_NAV_ORDER = ['knowledge', 'vault', 'chatgpt'];
+const DEFAULT_GLOBAL_NAV_ORDER = ['chatgpt', 'knowledge', 'vault'];
 const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
 
 function getSessionToken() {
