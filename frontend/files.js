@@ -43,7 +43,11 @@ const filesPreviewBlobUrls = new Map();
 const filesThumbBlobUrls = new Map();
 const filesThumbObservers = new Map();
 
-const FILES_VIEW_MODES = ['details', 'icons-md', 'thumb'];
+const FILES_VIEW_MODES = ['details', 'icons-md', 'thumb', 'masonry'];
+const FILES_MASONRY_MIN_COL_WIDTH = 168;
+const FILES_MASONRY_GAP = 12;
+const filesMasonryLayoutTimers = new Map();
+const filesMasonryResizeObservers = new Map();
 const FILES_VIEW_LEGACY_MAP = {
   list: 'details',
   'icons-sm': 'icons-md',
@@ -366,18 +370,123 @@ function isFileItemVisibleInList(item, list) {
 function getThumbSize(viewMode) {
   if (viewMode === 'details') return 32;
   if (viewMode === 'thumb') return 256;
+  if (viewMode === 'masonry') return 384;
   return 48;
+}
+
+function entrySupportsVisualThumbnail(entry) {
+  if (!entry || entry.is_dir) return false;
+  const ext = fileExtension(entry.name);
+  if (IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext)) return true;
+  if (PDF_EXTS.has(ext)) return true;
+  return false;
 }
 
 function shouldLoadEntryThumbnail(entry, viewMode) {
   if (viewMode === 'icons-md') return false;
-  if (viewMode === 'thumb') return true;
-  if (viewMode === 'details') {
-    if (entry.is_dir) return true;
-    const ext = fileExtension(entry.name);
-    return !IMAGE_EXTS.has(ext) && !VIDEO_EXTS.has(ext);
+  if (viewMode === 'masonry') return entrySupportsVisualThumbnail(entry);
+  return true;
+}
+
+function applyFileThumbImageFit(img, viewMode = '') {
+  if (!img) return;
+  const mode = normalizeFilesViewMode(viewMode);
+  if (mode === 'masonry') {
+    img.style.width = '100%';
+    img.style.height = 'auto';
+    img.style.maxWidth = '100%';
+    img.style.maxHeight = 'none';
+    img.style.objectFit = 'contain';
+    img.style.aspectRatio = '';
+    return;
   }
-  return false;
+  img.style.width = 'auto';
+  img.style.height = 'auto';
+  img.style.maxWidth = '100%';
+  img.style.objectFit = 'contain';
+  const onReady = () => {
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      img.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+    }
+  };
+  if (img.complete) onReady();
+  else img.addEventListener('load', onReady, { once: true });
+}
+
+function getFilesMasonryColumnCount(listEl) {
+  if (!listEl) return 1;
+  const styles = getComputedStyle(listEl);
+  const paddingX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
+  const available = Math.max(0, listEl.clientWidth - paddingX);
+  return Math.max(1, Math.floor((available + FILES_MASONRY_GAP) / (FILES_MASONRY_MIN_COL_WIDTH + FILES_MASONRY_GAP)));
+}
+
+function layoutFilesMasonry(panelEl) {
+  const list = panelEl?.querySelector('.files-list');
+  if (!list?.classList.contains('view-masonry')) return;
+
+  const items = [...list.querySelectorAll('.file-item')];
+  if (!items.length) return;
+
+  items.sort((a, b) => Number(a.dataset.masonryOrder || 0) - Number(b.dataset.masonryOrder || 0));
+  items.forEach((item) => item.remove());
+
+  const colCount = getFilesMasonryColumnCount(list);
+  let grid = list.querySelector('.files-masonry-grid');
+  if (!grid) {
+    grid = document.createElement('div');
+    grid.className = 'files-masonry-grid';
+    list.appendChild(grid);
+  }
+
+  while (grid.children.length < colCount) {
+    grid.appendChild(document.createElement('div'));
+  }
+  while (grid.children.length > colCount) {
+    grid.lastElementChild?.remove();
+  }
+
+  const cols = [...grid.children].map((col) => {
+    col.className = 'files-masonry-col';
+    col.replaceChildren();
+    return col;
+  });
+  const colHeights = cols.map(() => 0);
+
+  items.forEach((item) => {
+    let minIdx = 0;
+    for (let i = 1; i < colCount; i += 1) {
+      if (colHeights[i] < colHeights[minIdx]) minIdx = i;
+    }
+    cols[minIdx].appendChild(item);
+    colHeights[minIdx] += item.offsetHeight + FILES_MASONRY_GAP;
+  });
+}
+
+function scheduleFilesMasonryLayout(panelEl) {
+  const key = panelEl?.dataset?.panelKey || panelEl?.id || 'default';
+  const prev = filesMasonryLayoutTimers.get(key);
+  if (prev) clearTimeout(prev);
+  filesMasonryLayoutTimers.set(key, setTimeout(() => {
+    filesMasonryLayoutTimers.delete(key);
+    layoutFilesMasonry(panelEl);
+  }, 80));
+}
+
+function bindFilesMasonryResize(panelEl) {
+  const list = panelEl?.querySelector('.files-list');
+  if (!list) return;
+
+  const key = panelEl.dataset.panelKey || panelEl.id || 'default';
+  const existing = filesMasonryResizeObservers.get(key);
+  if (existing) existing.disconnect();
+
+  const observer = new ResizeObserver(() => {
+    if (!list.classList.contains('view-masonry')) return;
+    scheduleFilesMasonryLayout(panelEl);
+  });
+  observer.observe(list);
+  filesMasonryResizeObservers.set(key, observer);
 }
 
 function getFileTypeLabel(entry) {
@@ -690,10 +799,23 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
       filesThumbBlobUrls.set(`${key}:${path}`, url);
       img.src = url;
       img.hidden = false;
+      applyFileThumbImageFit(img, viewMode);
       if (fallback) fallback.classList.add('hidden');
       item.dataset.thumbLoaded = '1';
+      if (viewMode === 'masonry') scheduleFilesMasonryLayout(panelEl);
     } catch {
-      if (fallback) fallback.classList.remove('hidden');
+      if (fallback) {
+        fallback.classList.remove('hidden');
+        if (fallback.classList.contains('file-masonry-placeholder')) {
+          const failedEntry = entryMap.get(path) || {
+            path,
+            name: item.dataset.name || '',
+            is_dir: item.dataset.isDir === 'true',
+          };
+          fallback.textContent = getFileGlyph(failedEntry);
+          fallback.classList.remove('file-masonry-placeholder');
+        }
+      }
     } finally {
       delete item.dataset.thumbLoading;
     }
@@ -725,6 +847,7 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, ordered.length) }, () => worker()));
+  if (viewMode === 'masonry') scheduleFilesMasonryLayout(panelEl);
 }
 
 function hideFilesContextMenu() {
@@ -1087,7 +1210,7 @@ function applyFilesViewMode(panelEl, mode) {
   const list = panelEl.querySelector('.files-list');
   if (!list) return;
   const viewMode = normalizeFilesViewMode(mode);
-  list.classList.remove('view-details', 'view-icons-md', 'view-thumb');
+  list.classList.remove('view-details', 'view-icons-md', 'view-thumb', 'view-masonry');
   list.classList.add(`view-${viewMode}`);
   panelEl.querySelectorAll('.files-view-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === viewMode);
@@ -1152,6 +1275,7 @@ function renderFilesPanel(tab, panelEl) {
           <button type="button" class="files-view-btn" data-view="details" title="详细信息">☰</button>
           <button type="button" class="files-view-btn" data-view="icons-md" title="中等图标">▦</button>
           <button type="button" class="files-view-btn" data-view="thumb" title="缩略图">▣</button>
+          <button type="button" class="files-view-btn" data-view="masonry" title="瀑布流">▥</button>
         </div>
       </div>
       <div class="files-body files-split">
@@ -1392,10 +1516,10 @@ function goFilesForward(tab, panelEl) {
   loadFilesInPanel(tab, panelEl, tab.history[tab.historyIndex]);
 }
 
-function buildFileItemHtml(entry, viewMode) {
+function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
   const glyph = getFileGlyph(entry);
   const mode = normalizeFilesViewMode(viewMode);
-  const dataAttrs = `data-path="${escapeAttr(entry.path)}" data-is-dir="${entry.is_dir}" data-name="${escapeAttr(entry.name)}"`;
+  const dataAttrs = `data-path="${escapeAttr(entry.path)}" data-is-dir="${entry.is_dir}" data-name="${escapeAttr(entry.name)}" data-masonry-order="${orderIndex}"`;
 
   if (mode === 'details') {
     const typeLabel = getFileTypeLabel(entry);
@@ -1417,6 +1541,17 @@ function buildFileItemHtml(entry, viewMode) {
     return `<div class="file-item file-item-icon-md" ${dataAttrs}>
       <div class="file-thumb-wrap file-type-thumb-md" aria-hidden="true">
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}">${glyph}</span>
+      </div>
+      <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}</span>
+    </div>`;
+  }
+
+  if (mode === 'masonry') {
+    const visual = entrySupportsVisualThumbnail(entry);
+    return `<div class="file-item file-item-masonry${visual ? ' file-item-masonry-visual' : ''}" ${dataAttrs}>
+      <div class="file-thumb-wrap file-thumb-masonry${visual ? ' file-thumb-masonry-visual' : ''}" aria-hidden="true">
+        <img class="file-thumb-img" alt="" hidden>
+        <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}${visual ? ' file-masonry-placeholder' : ''}">${visual ? '' : glyph}</span>
       </div>
       <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}</span>
     </div>`;
@@ -1501,8 +1636,12 @@ async function loadFilesInPanel(tab, panelEl, path) {
 
     const viewMode = normalizeFilesViewMode(tab.viewMode || getFilesViewMode());
     tab.viewMode = viewMode;
-    list.innerHTML = data.entries.map((entry) => buildFileItemHtml(entry, viewMode)).join('');
+    list.innerHTML = data.entries.map((entry, index) => buildFileItemHtml(entry, viewMode, index)).join('');
     bindFileItems(tab, panelEl, data.entries);
+    if (viewMode === 'masonry') {
+      layoutFilesMasonry(panelEl);
+      bindFilesMasonryResize(panelEl);
+    }
     loadFileThumbnails(panelEl, viewMode, data.entries);
   } catch (e) {
     list.innerHTML = `<div class="loading">错误: ${escapeHtml(e.message)}</div>`;

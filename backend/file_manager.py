@@ -162,3 +162,132 @@ def create_file(path: str, content: str = "") -> dict:
     except OSError as e:
         raise HTTPException(400, f"创建文件失败: {e}")
     return {"ok": True, "path": str(target)}
+
+
+SEARCH_SKIP_DIR_NAMES = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    ".next",
+    ".turbo",
+    "target",
+    ".idea",
+    ".vscode",
+}
+
+# 文件列表中隐藏的系统/杂项条目（大小写不敏感）
+SKIP_LISTING_NAMES = frozenset({
+    "desktop.ini",
+    "thumbs.db",
+    "ehthumbs.db",
+    "ehthumbs_vista.db",
+    ".ds_store",
+})
+
+SKIP_LISTING_DIR_NAMES = frozenset({
+    "$recycle.bin",
+    "system volume information",
+})
+
+
+def should_skip_file_listing(path: Path) -> bool:
+    """Return True for system junk entries that should not appear in file browser."""
+    name_lower = path.name.lower()
+    if name_lower in SKIP_LISTING_NAMES:
+        return True
+    if name_lower.startswith("~$"):
+        return True
+    if path.is_dir() and name_lower in SKIP_LISTING_DIR_NAMES:
+        return True
+    if sys.platform == "win32":
+        attrs = _windows_attributes(path)
+        if attrs.get("hidden") and attrs.get("system"):
+            return True
+    return False
+
+
+def list_directory_entries(target: Path) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if should_skip_file_listing(item):
+            continue
+        try:
+            stat = item.stat()
+            entries.append({
+                "name": item.name,
+                "path": str(item),
+                "is_dir": item.is_dir(),
+                "size": stat.st_size if item.is_file() else None,
+                "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            })
+        except PermissionError:
+            entries.append({
+                "name": item.name,
+                "path": str(item),
+                "is_dir": item.is_dir(),
+                "size": None,
+                "modified": None,
+                "error": "无权限",
+            })
+    return entries
+
+
+def search_files(root: str, query: str, limit: int = 200) -> dict[str, Any]:
+    root_path = Path(root).resolve()
+    if not root_path.exists():
+        raise HTTPException(404, f"路径不存在: {root_path}")
+    if not root_path.is_dir():
+        raise HTTPException(400, "路径不是目录")
+
+    q = (query or "").strip().lower()
+    if not q:
+        return {"root": str(root_path), "query": "", "results": []}
+
+    limit = max(1, min(limit, 500))
+    results: list[dict[str, Any]] = []
+
+    def walk(current: Path) -> None:
+        if len(results) >= limit:
+            return
+        try:
+            items = sorted(current.iterdir(), key=lambda p: p.name.lower())
+        except (OSError, PermissionError):
+            return
+        for item in items:
+            if len(results) >= limit:
+                return
+            if should_skip_file_listing(item):
+                continue
+            name = item.name
+            if item.is_dir():
+                if name in SEARCH_SKIP_DIR_NAMES or name.startswith("."):
+                    continue
+                walk(item)
+                continue
+            if not item.is_file():
+                continue
+            try:
+                rel = item.relative_to(root_path).as_posix()
+            except ValueError:
+                rel = name
+            haystack = f"{name} {rel}".lower()
+            if q not in haystack:
+                continue
+            try:
+                stat = item.stat()
+                modified = datetime.fromtimestamp(stat.st_mtime).isoformat()
+            except OSError:
+                modified = None
+            results.append({
+                "name": name,
+                "path": str(item),
+                "relative": rel,
+                "modified": modified,
+            })
+
+    walk(root_path)
+    return {"root": str(root_path), "query": query.strip(), "results": results}
