@@ -257,6 +257,10 @@ function refreshGlobalSettingsPanel() {
   }
   loadBackupSettings();
   loadLanSettings();
+  const promptsEl = document.getElementById('settings-cursor-prompts');
+  if (promptsEl && typeof window.getCursorPromptsSettingsText === 'function') {
+    promptsEl.value = window.getCursorPromptsSettingsText();
+  }
 }
 
 async function loadBackupSettings() {
@@ -313,6 +317,13 @@ async function runBackupNow() {
     loadBackupSettings();
   } catch (e) {
     if (statusEl) statusEl.textContent = `备份失败: ${e.message}`;
+  }
+}
+
+function saveCursorPromptsSettings() {
+  const text = document.getElementById('settings-cursor-prompts')?.value ?? '';
+  if (typeof window.saveCursorPromptsFromSettingsText === 'function') {
+    window.saveCursorPromptsFromSettingsText(text);
   }
 }
 
@@ -507,6 +518,7 @@ function bindSettingsEvents() {
   document.getElementById('settings-clear-cache-btn')?.addEventListener('click', clearUiCache);
   document.getElementById('settings-backup-save-btn')?.addEventListener('click', saveBackupSettings);
   document.getElementById('settings-backup-run-btn')?.addEventListener('click', runBackupNow);
+  document.getElementById('settings-cursor-prompts-save-btn')?.addEventListener('click', saveCursorPromptsSettings);
   document.getElementById('settings-lan-save-btn')?.addEventListener('click', saveLanSettings);
   document.getElementById('settings-lan-regenerate-btn')?.addEventListener('click', regenerateLanPin);
 
