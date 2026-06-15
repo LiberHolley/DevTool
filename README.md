@@ -9,7 +9,7 @@
 | 区域 | 功能 |
 |------|------|
 | **概览** | 当前用户、应用信息、服务器资源、客户帮助文档 |
-| **项目区** | 笔记、文件、代码仓库、Code、启动软件、终端 |
+| **项目区** | 笔记、文件（含瀑布流）、代码仓库（Fetch/Pull/Push）、Code、启动台、终端 |
 | **全局** | 知识库、密码库、ChatGPT（OpenAI API Key） |
 
 详细说明见 [`docs/user-guide.md`](docs/user-guide.md)（概览页也会渲染该文件）。
@@ -92,7 +92,30 @@ DevTool: http://127.0.0.1:55555
 
 1. 在 Code 页配置 Cursor API Key（对话栏连接区）。
 2. 选择工作文件夹与对话模式（Agent / Plan / Ask 等）。
-3. Key 在 [Cursor 控制台 → API Keys](https://cursor.com/dashboard) 获取。
+3. Agent 执行中可继续发送消息，会进入**消息队列**按顺序执行；可单独移除队列项或停止当前任务。
+4. 资源管理器支持**文件名搜索**；对话栏可查看 **Context Usage** 估算占比。
+5. Key 在 [Cursor 控制台 → API Keys](https://cursor.com/dashboard) 获取。
+
+### 文件浏览
+
+- 视图模式：详细信息、中等图标、缩略图、**瀑布流**（多列等宽，图片按原始比例排列）。
+- 目录列表自动隐藏 `desktop.ini`、`Thumbs.db` 等系统杂项。
+- 支持在当前目录下按文件名搜索（Code 页资源管理器与文件 API 共用后端搜索）。
+
+### 启动台
+
+- **快捷启动**：项目终端、Code、文件、仓库、在资源管理器中打开项目目录。
+- **我的软件**：扫描或手动添加本地程序。
+- **自定义按钮**：一键打开指定目录终端、启动程序/文件夹或跳转到应用内页面。
+
+### 代码仓库
+
+侧栏提供 **Fetch / Pull / Push**，对应当前选中仓库执行 Git 远程操作（需本机已配置 remote 与凭据）。
+
+### 终端
+
+- 基于 xterm.js，可选 **WebGL** 渲染以提升大量输出时的流畅度。
+- PTY 读写针对 Windows / PSReadLine 等场景做了合并与批量优化。
 
 ### ChatGPT 页
 
@@ -242,8 +265,14 @@ DevTool/
 | GET | `/api/users/me` | 当前用户 |
 | GET | `/api/system/stats` | 服务器硬件与占用 |
 | GET | `/api/files?path=` | 列出目录 |
+| GET | `/api/files/search?path=&q=` | 当前目录下按文件名搜索 |
+| GET | `/api/files/thumbnail?path=&size=` | 文件缩略图（32–512px，保持宽高比） |
 | GET | `/api/files/rich-preview` | 富文本预览 |
 | POST | `/api/cursor/chat` | Cursor 对话（SSE） |
+| POST | `/api/cursor/chat/cancel` | 取消当前 Cursor 对话 |
+| POST | `/api/projects/{id}/git/fetch` | Git fetch |
+| POST | `/api/projects/{id}/git/pull` | Git pull |
+| POST | `/api/projects/{id}/git/push` | Git push |
 | GET | `/api/knowledge/bases` | 知识库列表 |
 
 完整路由见 `backend/main.py`。请求需携带头 `X-DevTool-Session`（登录后由前端自动附加）。
