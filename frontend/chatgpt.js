@@ -63,11 +63,46 @@ async function saveChatGptModel(model) {
   }
 }
 
+function normalizeChatGptApiKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^Bearer\s+/i, '')
+    .replace(/^["']|["']$/g, '')
+    .replace(/\s+/g, '');
+}
+
+function setChatGptConnectLoading(loading) {
+  const btn = document.getElementById('chatgpt-api-key-save');
+  if (!btn) return;
+  if (loading) {
+    if (!btn.dataset.defaultLabel) btn.dataset.defaultLabel = btn.textContent || '';
+    btn.disabled = true;
+    btn.textContent = typeof t === 'function' ? t('status.connecting') : '连接中…';
+  } else {
+    btn.disabled = false;
+    btn.textContent = btn.dataset.defaultLabel || '连接';
+  }
+}
+
+function showChatGptApiKeyError(message) {
+  const errEl = document.getElementById('chatgpt-api-key-error');
+  if (errEl) {
+    errEl.textContent = message || '';
+    errEl.classList.toggle('hidden', !message);
+  }
+}
+
 function bindChatGptPageEvents() {
   if (chatgptPageBound) return;
   chatgptPageBound = true;
 
   document.getElementById('chatgpt-api-key-save')?.addEventListener('click', saveChatGptApiKey);
+  document.getElementById('chatgpt-api-key-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      saveChatGptApiKey();
+    }
+  });
   document.getElementById('chatgpt-disconnect')?.addEventListener('click', disconnectChatGpt);
   document.getElementById('chatgpt-new-chat')?.addEventListener('click', () => {
     chatgptMessages = [];
@@ -139,16 +174,15 @@ async function refreshChatGptAccount() {
 
 async function saveChatGptApiKey() {
   const input = document.getElementById('chatgpt-api-key-input');
-  const errEl = document.getElementById('chatgpt-api-key-error');
-  const key = input?.value.trim();
+  const key = normalizeChatGptApiKey(input?.value);
   if (!key) {
-    if (errEl) {
-      errEl.textContent = '请输入 API Key';
-      errEl.classList.remove('hidden');
-    }
+    const msg = '请输入 API Key（应以 sk- 开头）';
+    showChatGptApiKeyError(msg);
+    input?.focus();
     return;
   }
-  if (errEl) errEl.classList.add('hidden');
+  showChatGptApiKeyError('');
+  setChatGptConnectLoading(true);
   try {
     await api('/chatgpt/api-key', {
       method: 'PUT',
@@ -158,11 +192,13 @@ async function saveChatGptApiKey() {
     if (input) input.value = '';
     await refreshChatGptAccount();
     await loadChatGptModels();
+    renderChatGptMessages();
   } catch (e) {
-    if (errEl) {
-      errEl.textContent = e.message;
-      errEl.classList.remove('hidden');
-    }
+    const msg = e?.message || '连接失败';
+    showChatGptApiKeyError(msg);
+    if (typeof showAlert === 'function') await showAlert(msg);
+  } finally {
+    setChatGptConnectLoading(false);
   }
 }
 
@@ -358,3 +394,6 @@ async function initChatGptPage() {
   if (chatgptConnected) await loadChatGptModels();
   renderChatGptMessages();
 }
+
+bindChatGptPageEvents();
+window.initChatGptPage = initChatGptPage;

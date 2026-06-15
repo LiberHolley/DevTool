@@ -138,17 +138,29 @@ def _validate_api_key(api_key: str) -> None:
             )
         if res.status_code == 401:
             raise HTTPException(400, "API Key 无效或已过期")
+        if res.status_code == 403:
+            raise HTTPException(400, "API Key 无权限访问 OpenAI，请检查账号状态")
         if res.status_code >= 400:
-            raise HTTPException(400, f"API Key 验证失败: {res.text[:200]}")
+            detail = (res.text or "").strip()
+            raise HTTPException(400, f"API Key 验证失败: {detail[:200] or res.status_code}")
+    except httpx.TimeoutException:
+        raise HTTPException(400, "连接 OpenAI 超时，请检查网络或代理设置")
     except httpx.HTTPError as exc:
         raise HTTPException(400, f"无法连接 OpenAI: {exc}")
 
 
 def set_api_key(api_key: str) -> dict[str, Any]:
     user_id = get_user_id()
-    key = (api_key or "").strip()
+    key = (api_key or "").strip().strip('"').strip("'")
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
     if not key:
         raise HTTPException(400, "API Key 不能为空")
+    if not key.startswith("sk-"):
+        raise HTTPException(
+            400,
+            "这不像 OpenAI API Key（应以 sk- 开头）。请在 https://platform.openai.com/api-keys 创建密钥。",
+        )
     _validate_api_key(key)
     cfg = _load_config(user_id)
     cfg["api_key_enc"] = _encrypt_secret(user_id, key)
