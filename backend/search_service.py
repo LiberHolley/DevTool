@@ -16,10 +16,12 @@ _NAV_PAGES = [
     {"id": "page:code", "type": "page", "page": "code", "title": "Code"},
     {"id": "page:repos", "type": "page", "page": "repos", "title": "代码仓库"},
     {"id": "page:chatgpt", "type": "page", "page": "chatgpt", "title": "ChatGPT"},
+    {"id": "page:netassist", "type": "page", "page": "netassist", "title": "网络助手"},
     {"id": "page:apps", "type": "page", "page": "apps", "title": "启动软件"},
     {"id": "page:terminal", "type": "page", "page": "terminal", "title": "终端"},
     {"id": "page:knowledge", "type": "page", "page": "knowledge", "title": "知识库"},
     {"id": "page:vault", "type": "page", "page": "vault", "title": "密码库"},
+    {"id": "page:gallery", "type": "page", "page": "gallery", "title": "图库"},
 ]
 
 
