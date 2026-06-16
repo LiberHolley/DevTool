@@ -1717,3 +1717,19 @@ if (typeof registerAppContextHandler === 'function') {
     };
   }, 80);
 }
+
+window.FilesBrowser = {
+  normalizeFilesViewMode,
+  buildPathSegments,
+  getParentPath,
+  buildFileItemHtml,
+  applyFilesViewMode,
+  layoutFilesMasonry,
+  bindFilesMasonryResize,
+  loadFileThumbnails,
+  showFilesPreview,
+  revokePreviewBlob,
+  FILES_PREVIEW_WIDTH_MIN,
+  FILES_PREVIEW_WIDTH_DEFAULT_RATIO,
+  FILES_PREVIEW_WIDTH_MAX_RATIO,
+};
