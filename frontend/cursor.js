@@ -603,6 +603,7 @@ async function loadCursorFoldersInner(force = false) {
         renderCursorFolderTabs();
         updateCursorShellState();
         layoutCursorEditor();
+        if (isCursorChatOpen()) activateTabChatContext(null);
       }
     } catch (e) {
       renderCursorFolderTabs();
@@ -895,8 +896,9 @@ function layoutCursorEditor() {
   if (typeof fitAllTerminals === 'function') fitAllTerminals();
 }
 
-function normalizeChatTabPath(path) {
-  return path || CURSOR_CHAT_WORKSPACE_TAB;
+function normalizeChatTabPath(_path) {
+  // Chat history belongs to the active Code folder subtab, not editor file tabs.
+  return CURSOR_CHAT_WORKSPACE_TAB;
 }
 
 function getActiveChatTabPath() {
@@ -1009,24 +1011,66 @@ function readTabChatBlobFromDisk() {
   } catch { /* ignore */ }
 
   if (uiBlob && lsBlob) {
-    return mergeTabChatBlobs(lsBlob, uiBlob);
+    return normalizeFolderChatBlob(mergeTabChatBlobs(lsBlob, uiBlob));
   }
-  return uiBlob || lsBlob || null;
+  return normalizeFolderChatBlob(uiBlob || lsBlob || null);
 }
 
 function applyTabChatBlob(blob) {
-  if (!chatBlobHasData(blob)) return false;
-  Object.entries(blob).forEach(([path, data]) => {
-    tabChatStore.set(path, {
-      messages: Array.isArray(data?.messages) ? data.messages : [],
-      needsNewSession: Boolean(data?.needsNewSession),
-      queue: [],
-      typing: false,
-      inputDraft: typeof data?.inputDraft === 'string' ? data.inputDraft : '',
-      attachments: Array.isArray(data?.attachments) ? data.attachments.filter(isValidCursorChatAttachment) : [],
-    });
+  const normalized = normalizeFolderChatBlob(blob);
+  if (!normalized || !chatBlobHasData(normalized)) return false;
+  tabChatStore = new Map();
+  const data = normalized[CURSOR_CHAT_WORKSPACE_TAB];
+  tabChatStore.set(CURSOR_CHAT_WORKSPACE_TAB, {
+    messages: Array.isArray(data?.messages) ? data.messages : [],
+    needsNewSession: Boolean(data?.needsNewSession),
+    queue: [],
+    typing: false,
+    inputDraft: typeof data?.inputDraft === 'string' ? data.inputDraft : '',
+    attachments: Array.isArray(data?.attachments) ? data.attachments.filter(isValidCursorChatAttachment) : [],
   });
   return true;
+}
+
+function normalizeFolderChatBlob(blob) {
+  if (!blob || typeof blob !== 'object') return null;
+  const entries = Object.entries(blob).filter(([, data]) => data && typeof data === 'object');
+  if (!entries.length) return null;
+
+  let bestData = blob[CURSOR_CHAT_WORKSPACE_TAB];
+  let bestCount = Array.isArray(bestData?.messages) ? bestData.messages.length : 0;
+
+  for (const [, data] of entries) {
+    const count = Array.isArray(data.messages) ? data.messages.length : 0;
+    if (count > bestCount) {
+      bestCount = count;
+      bestData = data;
+    }
+  }
+
+  if (!bestData) {
+    for (const [, data] of entries) {
+      const draft = typeof data.inputDraft === 'string' ? data.inputDraft.trim() : '';
+      const att = Array.isArray(data.attachments) ? data.attachments.length : 0;
+      if (draft || att) {
+        bestData = data;
+        break;
+      }
+    }
+  }
+
+  if (!bestData) return null;
+
+  return {
+    [CURSOR_CHAT_WORKSPACE_TAB]: {
+      messages: Array.isArray(bestData.messages) ? bestData.messages : [],
+      needsNewSession: Boolean(bestData.needsNewSession),
+      inputDraft: typeof bestData.inputDraft === 'string' ? bestData.inputDraft : '',
+      attachments: Array.isArray(bestData.attachments)
+        ? bestData.attachments.filter(isValidCursorChatAttachment)
+        : [],
+    },
+  };
 }
 
 function ensureCursorChatPersistenceContext() {
@@ -1064,15 +1108,15 @@ function loadTabChatStoreForFolder() {
 
 function saveTabChatStoreForFolder() {
   persistCurrentTabChatToStore();
-  const blob = {};
-  tabChatStore.forEach((state, path) => {
-    blob[path] = {
+  const state = getTabChatState(CURSOR_CHAT_WORKSPACE_TAB);
+  const blob = {
+    [CURSOR_CHAT_WORKSPACE_TAB]: {
       messages: state.messages.slice(-80),
       needsNewSession: state.needsNewSession,
       inputDraft: state.inputDraft || '',
       attachments: Array.isArray(state.attachments) ? state.attachments : [],
-    };
-  });
+    },
+  };
   const pid = cursorProjectId || getActiveProjectId() || '';
   if (typeof uiSetProject === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded() && pid) {
     uiSetProject(pid, `cursor.tab_chats.${activeCursorFolderId || 'none'}`, blob);
@@ -2117,7 +2161,7 @@ async function streamCursorChat(message, newSession, tabPath) {
           } else if (payload.type === 'error') {
             throw new Error(payload.message || 'Cursor 对话失败');
           } else if (payload.type === 'done' && payload.status === 'error') {
-            throw new Error('Cursor Agent 执行失败');
+            throw new Error(payload.message || 'Cursor Agent 执行失败');
           } else if (payload.type === 'done' && payload.status === 'cancelled') {
             throw new DOMException('Cancelled', 'AbortError');
           }
@@ -3112,7 +3156,6 @@ async function openCursorFile(path, reveal = null) {
   renderCursorTabs();
   updateCursorStatusBar();
   highlightTreeFile(path);
-  activateTabChatContext(path);
   updateCursorChatContext();
 
   if (reveal && reveal.line) {
@@ -3176,7 +3219,6 @@ async function closeCursorFile(path) {
     } else {
       cursorEditor.setModel(monaco.editor.createModel('', 'plaintext'));
     }
-    activateTabChatContext(activeFilePath);
     updateCursorChatContext();
   }
   renderCursorTabs();

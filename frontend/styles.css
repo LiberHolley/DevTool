@@ -6985,6 +6985,9 @@ body.cursor-chat-resizing {
   flex-shrink: 0;
   padding: 8px 12px 10px;
   background: var(--surface-panel);
+  position: relative;
+  z-index: 4;
+  overflow: visible;
 }
 
 .cursor-chat-compose {
@@ -6993,7 +6996,7 @@ body.cursor-chat-resizing {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface-raised);
-  overflow: hidden;
+  overflow: visible;
   transition: border-color 0.15s;
 }
 
@@ -7303,6 +7306,9 @@ body.cursor-chat-resizing {
   gap: 6px;
   padding: 4px 8px 8px;
   margin-bottom: 0;
+  position: relative;
+  z-index: 2;
+  overflow: visible;
 }
 
 .cursor-chat-compose .cursor-chat-picker-btn {
@@ -7394,6 +7400,8 @@ body.cursor-chat-resizing {
   min-width: 100%;
   max-width: none;
   width: 100%;
+  max-height: min(50vh, 320px);
+  overflow-y: auto;
 }
 
 .cursor-chat-picker-divider {
@@ -7699,9 +7707,9 @@ body.cursor-chat-resizing {
   position: absolute;
   left: 0;
   bottom: calc(100% + 4px);
-  z-index: 30;
+  z-index: 200;
   min-width: 220px;
-  max-width: 280px;
+  max-width: min(280px, calc(100vw - 24px));
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
