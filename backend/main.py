@@ -1,5 +1,6 @@
 """DevTool - Local development assistant backend."""
 
+import base64
 import json
 import os
 import subprocess
@@ -31,8 +32,10 @@ import file_preview
 import icon_util
 import system_stats
 import vault_manager
+import gallery_manager
 import user_manager
 import ui_state
+import netassist_manager
 import request_scope
 import lan_access
 import backup_manager
@@ -296,6 +299,12 @@ class CursorChatBody(BaseModel):
     model: Optional[str] = None
 
 
+class CursorChatAttachmentBody(BaseModel):
+    filename: str
+    content_base64: str
+    cwd: Optional[str] = None
+
+
 class CursorContextUsageBody(BaseModel):
     cwd: Optional[str] = None
     file_path: Optional[str] = None
@@ -309,6 +318,13 @@ class CursorContextUsageBody(BaseModel):
 class CursorPreferencesBody(BaseModel):
     model: Optional[str] = None
     mode: Optional[str] = None
+
+
+class CursorProxyBody(BaseModel):
+    enabled: Optional[bool] = None
+    host: Optional[str] = None
+    port: Optional[int] = None
+    gpt_only: Optional[bool] = None
 
 
 class CursorSessionClearBody(BaseModel):
@@ -347,6 +363,18 @@ class FileCreateBody(BaseModel):
     content: str = ""
 
 
+class FileContentReplaceBody(BaseModel):
+    path: str
+    query: str
+    replacement: str = ""
+    case_sensitive: bool = False
+    whole_word: bool = False
+    regex: bool = False
+    preserve_case: bool = False
+    include: Optional[str] = None
+    exclude: Optional[str] = None
+
+
 class RepoCommit(BaseModel):
     message: str
 
@@ -370,6 +398,22 @@ class AppCreate(BaseModel):
 
 class AppLaunchPath(BaseModel):
     path: str
+
+
+class AppLaunchUrl(BaseModel):
+    url: str
+
+
+class AppLaunchScript(BaseModel):
+    path: str
+    kind: str  # ps1 | bat
+    cwd: Optional[str] = None
+    args: Optional[str] = None
+    close_previous: bool = False
+
+
+class AppsReorder(BaseModel):
+    app_ids: list[str]
 
 
 class AppPickRequest(BaseModel):
@@ -461,6 +505,38 @@ class UserExport(BaseModel):
     include_global: bool = True
 
 
+class AccountDeletionSchedule(BaseModel):
+    password: str = ""
+    vault_password: str = ""
+
+
+class VaultVerifyPassword(BaseModel):
+    master_password: str = ""
+
+
+class GallerySetup(BaseModel):
+    master_password: str
+
+
+class GalleryUnlock(BaseModel):
+    master_password: str
+
+
+class GalleryChangeMaster(BaseModel):
+    old_password: str
+    new_password: str
+
+
+class GalleryAlbumCreate(BaseModel):
+    name: str = ""
+    root_path: str
+
+
+class GalleryAlbumUpdate(BaseModel):
+    name: Optional[str] = None
+    root_path: Optional[str] = None
+
+
 class LanUnlock(BaseModel):
     pin: str = ""
 
@@ -519,7 +595,7 @@ def health(request: Request):
         "status": "ok",
         "version": app_config.get_version(),
         "app_name": app_config.get_app_name(),
-        "features": ["git_repos", "vault", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search"],
+        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist"],
         "active_user": active,
         "requires_login": not user_id,
         "lan": lan_access.get_status(),
@@ -706,6 +782,29 @@ def revoke_my_other_sessions(request: Request):
     user_id = request_scope.get_user_id()
     removed = user_manager.revoke_other_sessions(user_id, token)
     return {"ok": True, "removed": removed}
+
+
+@app.post("/api/users/me/verify-password")
+def verify_my_password(body: UserPassword):
+    session_uid = request_scope.get_user_id()
+    user_manager.verify_session_user_password(session_uid, body.password)
+    return {"ok": True}
+
+
+@app.post("/api/users/me/schedule-deletion")
+def schedule_my_account_deletion(body: AccountDeletionSchedule):
+    session_uid = request_scope.get_user_id()
+    user = user_manager.schedule_account_deletion(
+        session_uid, body.password, body.vault_password,
+    )
+    return {"ok": True, "user": user}
+
+
+@app.post("/api/users/me/cancel-deletion")
+def cancel_my_account_deletion():
+    session_uid = request_scope.get_user_id()
+    user = user_manager.cancel_account_deletion(session_uid)
+    return {"ok": True, "user": user}
 
 
 @app.put("/api/users/{user_id}")
@@ -930,6 +1029,115 @@ async def terminal_websocket(
         request_scope.clear_user()
 
 
+@app.websocket("/api/netassist/ws")
+async def netassist_websocket(
+    websocket: WebSocket,
+    session: Optional[str] = Query(None),
+    lan: Optional[str] = Query(None),
+):
+    client_host = websocket.client.host if websocket.client else ""
+    lan_token = lan or websocket.headers.get("X-DevTool-Lan-Token")
+    lan_ok, lan_reason = lan_access.check_client(
+        client_host, lan_token, "/api/netassist/ws", "GET",
+    )
+    if not lan_ok:
+        await websocket.close(code=4403, reason=lan_reason or "LAN denied")
+        return
+
+    token = session or websocket.headers.get("X-DevTool-Session") or websocket.headers.get(
+        _USER_SESSION_HEADER
+    )
+    user_id = user_manager.validate_session_token(token)
+    if not user_id:
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
+    if user_manager.user_must_set_password(user_id):
+        await websocket.close(code=4403, reason="Password required")
+        return
+
+    user_dir = user_manager.get_user_data_dir_by_id(user_id)
+    request_scope.bind_user(user_id, user_dir)
+
+    engine: Optional[netassist_manager.NetAssistSession] = None
+
+    async def send_json(payload: dict[str, Any]) -> None:
+        await websocket.send_json(payload)
+
+    try:
+        await websocket.accept()
+        loop = asyncio.get_running_loop()
+
+        def emit(payload: dict[str, Any]) -> None:
+            asyncio.run_coroutine_threadsafe(send_json(payload), loop)
+
+        engine = netassist_manager.NetAssistSession(emit)
+        await send_json({"type": "ready"})
+
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                break
+
+            raw_text = message.get("text")
+            if not raw_text:
+                continue
+
+            try:
+                msg = json.loads(raw_text)
+            except json.JSONDecodeError:
+                continue
+
+            mtype = msg.get("type")
+
+            if mtype == "ping":
+                await send_json({"type": "pong"})
+                continue
+
+            if mtype == "stop":
+                await asyncio.to_thread(engine.stop)
+                continue
+
+            if mtype == "start":
+                try:
+                    await asyncio.to_thread(engine.start, msg.get("config") or {})
+                except Exception as exc:
+                    await send_json({"type": "error", "message": str(exc)})
+                continue
+
+            if mtype == "send":
+                try:
+                    await asyncio.to_thread(
+                        engine.send,
+                        text=msg.get("text") or "",
+                        fmt=msg.get("format") or "ascii",
+                        append_newline=bool(msg.get("append_newline")),
+                        checksum=msg.get("checksum") or "none",
+                        client_id=msg.get("client_id"),
+                        recv_fmt=msg.get("recv_format") or msg.get("format") or "ascii",
+                    )
+                except Exception as exc:
+                    await send_json({"type": "error", "message": str(exc)})
+                continue
+
+            if mtype == "list_clients":
+                clients = await asyncio.to_thread(engine.list_clients)
+                await send_json({"type": "clients", "clients": clients})
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger = __import__("logging").getLogger(__name__)
+        logger.exception("NetAssist websocket error")
+        try:
+            await send_json({"type": "error", "message": str(exc)})
+        except Exception:
+            pass
+    finally:
+        if engine is not None:
+            engine.stop()
+        request_scope.clear_user()
+
+
 @app.get("/api/files")
 def list_files(path: str = ""):
     target = Path(path).resolve() if path else Path.home()
@@ -957,7 +1165,68 @@ def files_search(path: str = "", q: str = "", limit: int = 200):
     return file_manager.search_files(path, q, limit)
 
 
+@app.get("/api/files/content-search")
+def files_content_search(
+    path: str = "",
+    q: str = "",
+    case_sensitive: bool = False,
+    whole_word: bool = False,
+    regex: bool = False,
+    include: str = "",
+    exclude: str = "",
+    limit: int = 300,
+):
+    if not path:
+        raise HTTPException(400, "缺少路径")
+    return file_manager.search_file_contents(
+        path,
+        q,
+        case_sensitive=case_sensitive,
+        whole_word=whole_word,
+        regex=regex,
+        include=include,
+        exclude=exclude,
+        limit=limit,
+    )
+
+
+@app.post("/api/files/content-replace")
+def files_content_replace(body: FileContentReplaceBody):
+    if not body.path:
+        raise HTTPException(400, "缺少路径")
+    return file_manager.replace_file_contents(
+        body.path,
+        body.query,
+        body.replacement,
+        case_sensitive=body.case_sensitive,
+        whole_word=body.whole_word,
+        regex=body.regex,
+        preserve_case=body.preserve_case,
+        include=body.include or "",
+        exclude=body.exclude or "",
+    )
+
+
 TEXT_PREVIEW_MAX_BYTES = 512 * 1024
+
+
+def _read_text_file(path: Path, *, max_bytes: Optional[int] = None) -> dict:
+    if not path.is_file():
+        raise HTTPException(400, "不是文件")
+    size = path.stat().st_size
+    if max_bytes is not None and size > max_bytes:
+        raise HTTPException(400, f"文件超过 {max_bytes // 1024}KB，无法预览")
+    raw = path.read_bytes()
+    truncated = max_bytes is not None and len(raw) > max_bytes
+    if truncated:
+        raw = raw[:max_bytes]
+    if b"\x00" in raw[:8192]:
+        raise HTTPException(400, "二进制文件无法以文本预览")
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        content = raw.decode("utf-8", errors="replace")
+    return {"content": content, "truncated": truncated, "size": size}
 
 
 def _resolve_existing_path(path: str) -> Path:
@@ -981,22 +1250,7 @@ def files_raw(path: str):
 @app.get("/api/files/text-preview")
 def files_text_preview(path: str):
     target = _resolve_existing_path(path)
-    if not target.is_file():
-        raise HTTPException(400, "不是文件")
-    size = target.stat().st_size
-    if size > TEXT_PREVIEW_MAX_BYTES:
-        raise HTTPException(400, f"文件超过 {TEXT_PREVIEW_MAX_BYTES // 1024}KB，无法预览")
-    raw = target.read_bytes()
-    truncated = len(raw) > TEXT_PREVIEW_MAX_BYTES
-    if truncated:
-        raw = raw[:TEXT_PREVIEW_MAX_BYTES]
-    if b"\x00" in raw[:8192]:
-        raise HTTPException(400, "二进制文件无法以文本预览")
-    try:
-        content = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        content = raw.decode("utf-8", errors="replace")
-    return {"content": content, "truncated": truncated, "size": size}
+    return _read_text_file(target, max_bytes=TEXT_PREVIEW_MAX_BYTES)
 
 
 @app.get("/api/files/rich-preview")
@@ -1013,8 +1267,9 @@ def files_preview_formats():
 
 @app.get("/api/files/text")
 def files_text_get(path: str):
-    """读取文本文件（编辑器用）。"""
-    return files_text_preview(path)
+    """读取文本文件（编辑器用，不限制大小）。"""
+    target = _resolve_existing_path(path)
+    return _read_text_file(target, max_bytes=None)
 
 
 @app.put("/api/files/text")
@@ -1023,8 +1278,6 @@ def files_text_put(body: FileTextBody):
     if not target.is_file():
         raise HTTPException(400, "不是文件")
     encoded = body.content.encode("utf-8")
-    if len(encoded) > TEXT_PREVIEW_MAX_BYTES:
-        raise HTTPException(400, f"文件超过 {TEXT_PREVIEW_MAX_BYTES // 1024}KB，无法保存")
     target.write_bytes(encoded)
     return {"ok": True, "path": str(target), "size": len(encoded)}
 
@@ -1060,6 +1313,16 @@ def cursor_models():
 @app.put("/api/cursor/preferences")
 def cursor_set_preferences(body: CursorPreferencesBody):
     return cursor_agent.set_preferences(body.model, body.mode)
+
+
+@app.put("/api/cursor/proxy")
+def cursor_set_proxy(body: CursorProxyBody):
+    return cursor_agent.set_proxy_config(
+        body.enabled,
+        body.host,
+        body.port,
+        body.gpt_only,
+    )
 
 
 @app.post("/api/cursor/session/clear")
@@ -1104,6 +1367,15 @@ def cursor_chat(body: CursorChatBody):
 @app.post("/api/cursor/chat/cancel")
 def cursor_chat_cancel():
     return cursor_agent.cancel_active_chat()
+
+
+@app.post("/api/cursor/chat-attachment")
+def cursor_chat_attachment(body: CursorChatAttachmentBody):
+    try:
+        raw = base64.b64decode(body.content_base64, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "无效的附件数据")
+    return cursor_agent.save_chat_attachment(body.filename, raw, body.cwd)
 
 
 # --- ChatGPT (OpenAI) ---
@@ -1745,9 +2017,32 @@ def create_saved_app(body: AppCreate, project_id: Optional[str] = None):
     return app_manager.add_app(_require_project_id(project_id), body.name, body.path, body.source)
 
 
+@app.put("/api/apps/reorder")
+def reorder_saved_apps(body: AppsReorder, project_id: Optional[str] = None):
+    return app_manager.reorder_apps(_require_project_id(project_id), body.app_ids)
+
+
 @app.post("/api/apps/launch")
 def launch_by_path(body: AppLaunchPath):
     return app_manager.launch_path(body.path)
+
+
+@app.post("/api/apps/open-url")
+def open_url_in_browser(body: AppLaunchUrl):
+    return app_manager.open_url(body.url)
+
+
+@app.post("/api/apps/run-script")
+def run_app_script(body: AppLaunchScript):
+    if body.kind not in ("ps1", "bat"):
+        raise HTTPException(400, "kind 必须是 ps1 或 bat")
+    return app_manager.launch_script(
+        path=body.path,
+        script_kind=body.kind,
+        cwd=body.cwd,
+        args=body.args,
+        close_previous=body.close_previous,
+    )
 
 
 @app.get("/api/apps/installed")
@@ -1811,6 +2106,11 @@ def vault_unlock(body: VaultUnlock):
     return vault_manager.unlock(body.master_password)
 
 
+@app.post("/api/vault/verify-password")
+def vault_verify_password(body: VaultVerifyPassword):
+    return vault_manager.verify_master_password(body.master_password)
+
+
 @app.post("/api/vault/lock")
 def vault_lock(token: str = Header(alias="X-Vault-Token")):
     return vault_manager.lock(token)
@@ -1864,6 +2164,63 @@ def vault_change_master(body: VaultChangeMaster, token: str = Header(alias="X-Va
     return vault_manager.change_master_password(token, body.old_password, body.new_password)
 
 
+# --- Image gallery (global, encrypted config) ---
+
+
+@app.get("/api/gallery/status")
+def gallery_status(x_gallery_token: Optional[str] = Header(None, alias="X-Gallery-Token")):
+    return gallery_manager.get_status(x_gallery_token)
+
+
+@app.post("/api/gallery/setup")
+def gallery_setup(body: GallerySetup):
+    return gallery_manager.setup(body.master_password)
+
+
+@app.post("/api/gallery/unlock")
+def gallery_unlock(body: GalleryUnlock):
+    return gallery_manager.unlock(body.master_password)
+
+
+@app.post("/api/gallery/lock")
+def gallery_lock(token: str = Header(alias="X-Gallery-Token")):
+    return gallery_manager.lock(token)
+
+
+@app.post("/api/gallery/change-master")
+def gallery_change_master(body: GalleryChangeMaster, token: str = Header(alias="X-Gallery-Token")):
+    return gallery_manager.change_master_password(token, body.old_password, body.new_password)
+
+
+@app.get("/api/gallery/albums")
+def gallery_list_albums(token: str = Header(alias="X-Gallery-Token")):
+    return {"albums": gallery_manager.list_albums(token)}
+
+
+@app.post("/api/gallery/albums")
+def gallery_create_album(body: GalleryAlbumCreate, token: str = Header(alias="X-Gallery-Token")):
+    return gallery_manager.create_album(token, body.model_dump())
+
+
+@app.put("/api/gallery/albums/{album_id}")
+def gallery_update_album(album_id: str, body: GalleryAlbumUpdate, token: str = Header(alias="X-Gallery-Token")):
+    return gallery_manager.update_album(token, album_id, body.model_dump(exclude_unset=True))
+
+
+@app.delete("/api/gallery/albums/{album_id}")
+def gallery_delete_album(album_id: str, token: str = Header(alias="X-Gallery-Token")):
+    return gallery_manager.delete_album(token, album_id)
+
+
+@app.get("/api/gallery/browse")
+def gallery_browse(
+    album_id: str,
+    path: str = "",
+    token: str = Header(alias="X-Gallery-Token"),
+):
+    return gallery_manager.browse_album(token, album_id, path)
+
+
 # Serve frontend
 if FRONTEND_DIR.exists():
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
@@ -1897,6 +2254,7 @@ if __name__ == "__main__":
     if args.lan and args.reset_lan_pin:
         new_lan_pin = lan_access.regenerate_pin()
     backup_manager.start_scheduler(DATA_DIR)
+    user_manager.start_deletion_scheduler(DATA_DIR)
 
     stopped: list[int] = []
     for p in dict.fromkeys([PORT, *LEGACY_PORTS]):
