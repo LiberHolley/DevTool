@@ -11,6 +11,17 @@ let pendingPasswordUserId = null;
 let settingsUserId = null;
 let userExportBound = false;
 let userExportProjects = [];
+let userDeleteBound = false;
+let userDeleteStep = 1;
+let userDeleteVaultInitialized = true;
+let userDeleteAccountPassword = '';
+let userDeleteVaultPassword = '';
+
+const ACCOUNT_DELETION_GRACE_DAYS = 7;
+
+function st(key, fallback) {
+  return typeof t === 'function' ? t(key) : fallback;
+}
 
 function showUserExportError(message) {
   const el = document.getElementById('user-export-error');
@@ -642,6 +653,7 @@ async function enterUserSession(userHint) {
   if (typeof loadSidebarUser === 'function') await loadSidebarUser();
   if (typeof checkHealth === 'function') checkHealth();
   if (typeof refreshVaultStatus === 'function') refreshVaultStatus();
+  if (typeof refreshGalleryStatus === 'function') refreshGalleryStatus();
   markUserSessionReady();
 }
 
@@ -817,6 +829,7 @@ function bindUsersPageEvents() {
   document.getElementById('user-settings-name-form').addEventListener('submit', saveUserSettingsName);
   document.getElementById('user-settings-password-form').addEventListener('submit', saveUserSettingsPassword);
   document.getElementById('user-revoke-sessions-btn')?.addEventListener('click', revokeOtherUserSessions);
+  bindUserDeleteAccountModal();
 }
 
 function formatSessionTime(iso) {
@@ -933,8 +946,15 @@ async function loadUserSettingsData() {
 
     if (idEl) idEl.textContent = user.id || '—';
     if (statusEl) {
-      statusEl.textContent = user.has_password ? '已设置登录密码' : '尚未设置登录密码';
+      if (user.deletion_pending && user.deletion_at) {
+        statusEl.textContent = st('settings.accountStatusDeleting', '注销中');
+      } else {
+        statusEl.textContent = user.has_password
+          ? st('settings.accountStatusPasswordSet', '已设置登录密码')
+          : st('settings.accountStatusNoPassword', '尚未设置登录密码');
+      }
     }
+    renderUserDeletionState(user);
     if (createdEl) {
       createdEl.textContent = user.created_at && typeof formatDate === 'function'
         ? formatDate(user.created_at)
@@ -1023,6 +1043,222 @@ async function logoutCurrentUser() {
   } catch (err) {
     await showAlert(err.message);
   }
+}
+
+function formatDeletionDate(iso) {
+  if (!iso) return '—';
+  return typeof formatDate === 'function' ? formatDate(iso) : iso;
+}
+
+function renderUserDeletionState(user) {
+  const pendingEl = document.getElementById('user-deletion-pending');
+  const pendingTextEl = document.getElementById('user-deletion-pending-text');
+  const hintEl = document.getElementById('user-deletion-hint');
+  const deleteBtn = document.getElementById('user-delete-account-btn');
+  const pending = Boolean(user?.deletion_pending && user?.deletion_at);
+
+  if (pendingEl) pendingEl.classList.toggle('hidden', !pending);
+  if (deleteBtn) deleteBtn.classList.toggle('hidden', pending);
+  if (hintEl) hintEl.classList.toggle('hidden', pending);
+
+  if (pending && pendingTextEl) {
+    const when = formatDeletionDate(user.deletion_at);
+    pendingTextEl.textContent = st('settings.deletionPendingText', `账号将于 ${when} 彻底删除。在此之前您仍可正常使用，也可取消注销。`)
+      .replace('{date}', when);
+  }
+}
+
+function showUserDeleteError(message) {
+  const el = document.getElementById('user-delete-error');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function syncUserDeleteStepUi() {
+  const totalSteps = 3;
+  const metaEl = document.getElementById('user-delete-step-meta');
+  if (metaEl) {
+    metaEl.textContent = st('settings.deleteAccountStepMeta', `步骤 ${userDeleteStep} / ${totalSteps}`)
+      .replace('{step}', String(userDeleteStep))
+      .replace('{total}', String(totalSteps));
+  }
+
+  for (let i = 1; i <= totalSteps; i += 1) {
+    document.getElementById(`user-delete-step-${i}`)?.classList.toggle('hidden', i !== userDeleteStep);
+  }
+
+  document.getElementById('user-delete-prev-btn')?.classList.toggle('hidden', userDeleteStep <= 1);
+  document.getElementById('user-delete-next-btn')?.classList.toggle('hidden', userDeleteStep >= totalSteps);
+  document.getElementById('user-delete-submit-btn')?.classList.toggle('hidden', userDeleteStep !== totalSteps);
+}
+
+async function prepareUserDeleteVaultStep() {
+  const vaultField = document.getElementById('user-delete-vault-field');
+  const vaultHint = document.getElementById('user-delete-vault-hint');
+  const vaultInput = document.getElementById('user-delete-vault-password');
+  try {
+    const status = await api('/vault/status');
+    userDeleteVaultInitialized = Boolean(status?.initialized);
+  } catch {
+    userDeleteVaultInitialized = true;
+  }
+
+  if (vaultField) vaultField.classList.toggle('hidden', !userDeleteVaultInitialized);
+  if (vaultHint) {
+    vaultHint.textContent = userDeleteVaultInitialized
+      ? st('settings.deleteAccountStep2Hint', '请输入密码库独立密码以继续。')
+      : st('settings.deleteAccountStep2SkipHint', '您尚未初始化密码库，无需验证密码库密码，点击下一步继续。');
+  }
+  if (vaultInput) {
+    vaultInput.value = '';
+    vaultInput.required = userDeleteVaultInitialized;
+  }
+}
+
+function resetUserDeleteModal() {
+  userDeleteStep = 1;
+  userDeleteAccountPassword = '';
+  userDeleteVaultPassword = '';
+  userDeleteVaultInitialized = true;
+  showUserDeleteError('');
+  document.getElementById('user-delete-form')?.reset();
+  syncUserDeleteStepUi();
+}
+
+function openUserDeleteModal() {
+  const modal = document.getElementById('user-delete-modal');
+  if (!modal) return;
+  resetUserDeleteModal();
+  modal.classList.remove('hidden');
+  document.getElementById('user-delete-account-password')?.focus();
+}
+
+function closeUserDeleteModal() {
+  document.getElementById('user-delete-modal')?.classList.add('hidden');
+  resetUserDeleteModal();
+}
+
+async function userDeleteNextStep() {
+  showUserDeleteError('');
+  if (userDeleteStep === 1) {
+    const password = document.getElementById('user-delete-account-password')?.value ?? '';
+    try {
+      await api('/users/me/verify-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      userDeleteAccountPassword = password;
+      userDeleteStep = 2;
+      await prepareUserDeleteVaultStep();
+      syncUserDeleteStepUi();
+      if (userDeleteVaultInitialized) {
+        document.getElementById('user-delete-vault-password')?.focus();
+      }
+    } catch (err) {
+      showUserDeleteError(err.message);
+    }
+    return;
+  }
+
+  if (userDeleteStep === 2) {
+    const vaultPassword = document.getElementById('user-delete-vault-password')?.value ?? '';
+    if (userDeleteVaultInitialized) {
+      if (!vaultPassword) {
+        showUserDeleteError(st('settings.deleteAccountVaultRequired', '请输入密码库独立密码'));
+        return;
+      }
+      try {
+        await api('/vault/verify-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ master_password: vaultPassword }),
+        });
+        userDeleteVaultPassword = vaultPassword;
+      } catch (err) {
+        showUserDeleteError(err.message);
+        return;
+      }
+    } else {
+      userDeleteVaultPassword = '';
+    }
+    userDeleteStep = 3;
+    syncUserDeleteStepUi();
+  }
+}
+
+function userDeletePrevStep() {
+  if (userDeleteStep <= 1) return;
+  showUserDeleteError('');
+  userDeleteStep -= 1;
+  syncUserDeleteStepUi();
+  if (userDeleteStep === 1) {
+    document.getElementById('user-delete-account-password')?.focus();
+  } else if (userDeleteStep === 2) {
+    document.getElementById('user-delete-vault-password')?.focus();
+  }
+}
+
+async function submitUserDeleteAccount(e) {
+  e.preventDefault();
+  if (userDeleteStep !== 3) return;
+  showUserDeleteError('');
+  const confirmed = await showConfirm(
+    st('settings.deleteAccountFinalConfirm', `确定注销账号？${ACCOUNT_DELETION_GRACE_DAYS} 天后将永久删除所有数据。`),
+    { danger: true },
+  );
+  if (!confirmed) return;
+
+  try {
+    const result = await api('/users/me/schedule-deletion', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        password: userDeleteAccountPassword,
+        vault_password: userDeleteVaultPassword,
+      }),
+    });
+    closeUserDeleteModal();
+    const when = formatDeletionDate(result.user?.deletion_at);
+    await showAlert(
+      st('settings.deleteAccountScheduled', `注销申请已提交，账号将于 ${when} 彻底删除。在此之前您仍可取消注销。`)
+        .replace('{date}', when),
+    );
+    await loadUserSettingsData();
+  } catch (err) {
+    showUserDeleteError(err.message);
+  }
+}
+
+async function cancelAccountDeletion() {
+  if (!(await showConfirm(st('settings.cancelDeletionConfirm', '确定取消账号注销？'), { danger: false }))) return;
+  try {
+    await api('/users/me/cancel-deletion', { method: 'POST' });
+    await showAlert(st('settings.cancelDeletionDone', '已取消账号注销'));
+    await loadUserSettingsData();
+  } catch (err) {
+    await showAlert(err.message);
+  }
+}
+
+function bindUserDeleteAccountModal() {
+  if (userDeleteBound) return;
+  userDeleteBound = true;
+
+  document.getElementById('user-delete-account-btn')?.addEventListener('click', openUserDeleteModal);
+  document.getElementById('user-cancel-deletion-btn')?.addEventListener('click', cancelAccountDeletion);
+  document.getElementById('user-delete-next-btn')?.addEventListener('click', userDeleteNextStep);
+  document.getElementById('user-delete-prev-btn')?.addEventListener('click', userDeletePrevStep);
+  document.getElementById('user-delete-form')?.addEventListener('submit', submitUserDeleteAccount);
+  document.querySelectorAll('[data-close-user-delete]').forEach((el) => {
+    el.addEventListener('click', closeUserDeleteModal);
+  });
 }
 
 bindUsersPageEvents();

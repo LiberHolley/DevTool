@@ -8,7 +8,7 @@ import shutil
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -39,11 +39,13 @@ EXPORT_VERSION = 1
 MIN_PASSWORD_LEN = 6
 PBKDF2_ITERATIONS = 600000
 SESSION_TTL = 365 * 24 * 3600  # 1 year sliding — local desktop use
+ACCOUNT_DELETION_GRACE_DAYS = 7
 
 _PASSWORD_PREFIX = "pbkdf2_sha256"
 _session_lock = threading.Lock()
 _sessions: dict[str, dict[str, Any]] = {}
 SESSIONS_FILE: Optional[Path] = None
+_deletion_scheduler_started = False
 
 
 def init(data_root: Path) -> None:
@@ -119,6 +121,7 @@ def _validate_new_password(password: str) -> str:
 
 
 def _public_user(user: dict) -> dict:
+    deletion_at = user.get("deletion_at")
     return {
         "id": user["id"],
         "name": user["name"],
@@ -126,6 +129,9 @@ def _public_user(user: dict) -> dict:
         "updated_at": user.get("updated_at"),
         "has_password": bool(user.get("password_hash")),
         "locale": _resolve_user_locale(user),
+        "deletion_pending": bool(deletion_at),
+        "deletion_scheduled_at": user.get("deletion_scheduled_at"),
+        "deletion_at": deletion_at,
     }
 
 
@@ -643,15 +649,109 @@ def delete_user(user_id: str, password: str, session_user_id: str) -> dict:
         raise HTTPException(404, "账号不存在")
 
     _check_user_password(user, password or "")
+    _purge_user(user_id)
+    return {"deleted": user_id}
 
+
+def _purge_user(user_id: str) -> None:
+    registry = _load_registry()
     user_dir = _user_dir(user_id)
     if user_dir.exists():
         shutil.rmtree(user_dir)
 
-    registry["users"] = [u for u in users if u["id"] != user_id]
+    registry["users"] = [u for u in registry.get("users", []) if u["id"] != user_id]
     _save_registry(registry)
     revoke_sessions_for_user(user_id)
-    return {"deleted": user_id}
+    try:
+        import vault_manager
+
+        vault_manager.clear_sessions_for_user(user_id)
+    except Exception:
+        pass
+    try:
+        import gallery_manager
+
+        gallery_manager.clear_sessions_for_user(user_id)
+    except Exception:
+        pass
+
+
+def schedule_account_deletion(session_user_id: str, password: str, vault_password: str) -> dict:
+    registry = _load_registry()
+    user = _find_user(registry, session_user_id)
+    if not user:
+        raise HTTPException(404, "账号不存在")
+    if user.get("deletion_at"):
+        raise HTTPException(400, "账号已处于注销流程中")
+
+    _check_user_password(user, password or "")
+
+    import vault_manager
+
+    if vault_manager.is_initialized():
+        if not (vault_password or "").strip():
+            raise HTTPException(400, "请输入密码库独立密码")
+        vault_manager.verify_master_password(vault_password)
+
+    now = datetime.now()
+    deletion_at = now + timedelta(days=ACCOUNT_DELETION_GRACE_DAYS)
+    user["deletion_scheduled_at"] = now.isoformat()
+    user["deletion_at"] = deletion_at.isoformat()
+    user["updated_at"] = now.isoformat()
+    _save_registry(registry)
+    return _public_user(user)
+
+
+def cancel_account_deletion(session_user_id: str) -> dict:
+    registry = _load_registry()
+    user = _find_user(registry, session_user_id)
+    if not user:
+        raise HTTPException(404, "账号不存在")
+    if not user.get("deletion_at"):
+        raise HTTPException(400, "当前账号未处于注销流程")
+
+    user.pop("deletion_at", None)
+    user.pop("deletion_scheduled_at", None)
+    user["updated_at"] = datetime.now().isoformat()
+    _save_registry(registry)
+    return _public_user(user)
+
+
+def process_pending_deletions() -> int:
+    registry = _load_registry()
+    now = datetime.now()
+    to_purge: list[str] = []
+    for user in registry.get("users", []):
+        deletion_at = user.get("deletion_at")
+        if not deletion_at:
+            continue
+        try:
+            at = datetime.fromisoformat(deletion_at)
+        except ValueError:
+            continue
+        if at <= now:
+            to_purge.append(user["id"])
+    for user_id in to_purge:
+        _purge_user(user_id)
+    return len(to_purge)
+
+
+def start_deletion_scheduler(data_root: Path) -> None:
+    global _deletion_scheduler_started
+    if _deletion_scheduler_started:
+        return
+    _deletion_scheduler_started = True
+    process_pending_deletions()
+
+    def loop() -> None:
+        while True:
+            try:
+                process_pending_deletions()
+            except Exception:
+                pass
+            time.sleep(300)
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 def _read_json_file(path: Path) -> Any:
