@@ -336,6 +336,27 @@ _MODEL_TIER_RANK: tuple[tuple[str, int], ...] = (
 )
 
 
+def _model_family(model_id: str, label: str = "") -> str:
+    text = f"{model_id} {label}".lower()
+    if "gpt" in text:
+        return "gpt"
+    if "composer" in text:
+        return "composer"
+    if "flash" in text:
+        return "flash"
+    if "gemini" in text:
+        return "gemini"
+    if any(token in text for token in ("opus", "sonnet", "haiku")):
+        return "claude"
+    if "grok" in text:
+        return "grok"
+    if "codex" in text:
+        return "codex"
+    if "kimi" in text:
+        return "kimi"
+    return "other"
+
+
 def _model_tier_rank(model_id: str, label: str = "") -> int:
     text = f"{model_id} {label}".lower()
     for pattern, score in _MODEL_TIER_RANK:
@@ -812,9 +833,10 @@ def _write_cursor_user_settings(data: dict[str, Any]) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding="utf-8")
 
 
-def _sync_cursor_proxy_to_user_settings(proxy_cfg: Mapping[str, Any]) -> None:
-    """Mirror DevTool proxy into %APPDATA%/Cursor/User/settings.json for the local SDK bridge."""
+def _sync_cursor_user_settings_for_agent(proxy_cfg: Mapping[str, Any]) -> None:
+    """Sync HTTP/1.1 + optional proxy into Cursor User settings.json for the SDK bridge."""
     settings = _read_cursor_user_settings()
+    settings["cursor.general.disableHttp2"] = True
     proxy_url = _proxy_url(proxy_cfg)
     if _proxy_enabled(proxy_cfg):
         settings.update(_proxy_user_settings_payload(proxy_cfg))
@@ -827,6 +849,11 @@ def _sync_cursor_proxy_to_user_settings(proxy_cfg: Mapping[str, Any]) -> None:
         if isinstance(existing, dict):
             existing["enabled"] = False
     _write_cursor_user_settings(settings)
+
+
+def _sync_cursor_proxy_to_user_settings(proxy_cfg: Mapping[str, Any]) -> None:
+    """Mirror DevTool proxy into %APPDATA%/Cursor/User/settings.json for the local SDK bridge."""
+    _sync_cursor_user_settings_for_agent(proxy_cfg)
 
 
 @contextlib.contextmanager
@@ -850,7 +877,10 @@ def _proxy_environment(proxy_url: Optional[str]):
 
 
 def _cursor_http_client(api_key: str, proxy_url: Optional[str] = None) -> httpx.Client:
-    kwargs: dict[str, Any] = {"timeout": CURSOR_HTTP_TIMEOUT}
+    kwargs: dict[str, Any] = {
+        "timeout": CURSOR_HTTP_TIMEOUT,
+        "http2": False,
+    }
     if proxy_url:
         kwargs["proxy"] = proxy_url
     return httpx.Client(**kwargs)
@@ -875,18 +905,17 @@ def _build_local_agent_options(
     work_path: Path,
     cfg: dict[str, Any],
     model: Optional[str],
-) -> Any:
-    from cursor_sdk import LocalAgentOptions
-
+) -> dict[str, Any]:
     proxy_cfg = _get_proxy_config(cfg)
-    setting_sources: list[str] = []
-    if _proxy_enabled(proxy_cfg):
-        _sync_cursor_proxy_to_user_settings(proxy_cfg)
-        setting_sources = ["user"]
-    return LocalAgentOptions(
-        cwd=str(work_path.resolve()),
-        setting_sources=setting_sources,
-    )
+    try:
+        _sync_cursor_user_settings_for_agent(proxy_cfg)
+    except OSError as exc:
+        logger.warning("Failed to sync Cursor user settings: %s", exc)
+    return {
+        "cwd": str(work_path.resolve()),
+        "settingSources": ["user"],
+        "network": {"useHttp1ForAgent": True},
+    }
 
 
 def _stored_model_display(cfg: dict[str, Any]) -> str:
@@ -1130,6 +1159,8 @@ def list_models() -> dict[str, Any]:
             "badge": choice["badge"],
             "description": choice["description"],
             "params": choice["params"],
+            "rank": choice.get("rank", 0),
+            "family": _model_family(choice["id"], choice["label"]),
         }
         for choice in choices
     ]
@@ -1399,11 +1430,16 @@ def _stream_agent_run(agent: Any, prompt: str, send_options: Any = None) -> Gene
         if result.status == "cancelled":
             yield _sse({"type": "cancelled"})
             return
-        yield _sse({
+        done_payload: dict[str, Any] = {
             "type": "done",
             "status": result.status,
             "agent_id": agent.agent_id,
-        })
+        }
+        if result.status == "error":
+            detail = (result.result or "").strip()
+            if detail:
+                done_payload["message"] = detail
+        yield _sse(done_payload)
     except GeneratorExit:
         try:
             run.cancel()
