@@ -2,13 +2,17 @@
 
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import threading
 import uuid
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 from fastapi import HTTPException
 
@@ -57,6 +61,24 @@ def add_app(project_id: str, name: str, path: str, source: str = "manual") -> di
     return entry
 
 
+def reorder_apps(project_id: str, app_ids: list[str]) -> dict:
+    apps = _load_apps(project_id)
+    by_id = {a["id"]: a for a in apps}
+    ordered: list[dict] = []
+    seen: set[str] = set()
+    for app_id in app_ids:
+        app = by_id.get(app_id)
+        if not app or app_id in seen:
+            continue
+        ordered.append(app)
+        seen.add(app_id)
+    for app in apps:
+        if app["id"] not in seen:
+            ordered.append(app)
+    _save_apps(project_id, ordered)
+    return {"ok": True, "count": len(ordered)}
+
+
 def remove_app(project_id: str, app_id: str) -> dict:
     apps = _load_apps(project_id)
     filtered = [a for a in apps if a["id"] != app_id]
@@ -80,6 +102,175 @@ def launch_path(path: str) -> dict:
         raise HTTPException(400, f"路径不存在: {path}")
     _launch_path(path)
     return {"ok": True, "path": path}
+
+
+def launch_script(
+    path: str,
+    script_kind: str,
+    cwd: Optional[str] = None,
+    args: Optional[str] = None,
+    close_previous: bool = False,
+) -> dict:
+    script = Path(path).expanduser()
+    if not script.is_file():
+        raise HTTPException(400, f"脚本不存在: {path}")
+    script = script.resolve()
+    ext = script.suffix.lower()
+    if script_kind == "ps1":
+        if ext != ".ps1":
+            raise HTTPException(400, "请选择 PowerShell 脚本 (.ps1)")
+    elif script_kind == "bat":
+        if ext not in (".bat", ".cmd"):
+            raise HTTPException(400, "请选择批处理脚本 (.bat / .cmd)")
+    else:
+        raise HTTPException(400, "不支持的脚本类型")
+
+    work_cwd = script.parent.resolve()
+    if cwd and str(cwd).strip():
+        candidate = Path(cwd).expanduser()
+        if candidate.is_dir():
+            work_cwd = candidate.resolve()
+
+    closed_previous = False
+    if close_previous:
+        closed_previous = _close_previous_script_run(script)
+
+    proc, argv = _run_script_in_console(script, script_kind, str(work_cwd), args)
+    _remember_script_run(script, proc)
+    return {
+        "ok": True,
+        "path": str(script),
+        "args": (args or "").strip() or None,
+        "argv": argv,
+        "closed_previous": closed_previous,
+    }
+
+
+_script_runs: dict[str, subprocess.Popen] = {}
+_script_runs_lock = threading.Lock()
+
+
+def _script_run_key(script: Path) -> str:
+    return str(script.resolve()).casefold()
+
+
+def _terminate_script_run(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+        else:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _close_previous_script_run(script: Path) -> bool:
+    key = _script_run_key(script)
+    with _script_runs_lock:
+        proc = _script_runs.get(key)
+        if not proc:
+            return False
+        if proc.poll() is not None:
+            _script_runs.pop(key, None)
+            return False
+        _terminate_script_run(proc)
+        _script_runs.pop(key, None)
+        return True
+
+
+def _remember_script_run(script: Path, proc: subprocess.Popen) -> None:
+    key = _script_run_key(script)
+    with _script_runs_lock:
+        _script_runs[key] = proc
+
+
+def _split_script_args(args: Optional[str]) -> list[str]:
+    raw = (args or "").strip()
+    if not raw:
+        return []
+    if sys.platform == "win32":
+        return shlex.split(raw, posix=False)
+    return shlex.split(raw, posix=True)
+
+
+def _detached_popen(cmd: list[str], *, cwd: str) -> subprocess.Popen:
+    """Launch a console app detached from DevTool so backend exit does not kill it."""
+    try:
+        if sys.platform == "win32":
+            create_new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+            breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+            return subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                creationflags=create_new_console | breakaway,
+            )
+        return subprocess.Popen(cmd, cwd=cwd, start_new_session=True)
+    except OSError as e:
+        raise HTTPException(400, f"无法启动脚本: {e}")
+
+
+def _run_script_in_console(script: Path, script_kind: str, cwd: str, args: Optional[str] = None) -> tuple[subprocess.Popen, list[str]]:
+    script_str = str(script)
+    extra = _split_script_args(args)
+    if script_kind == "ps1":
+        if sys.platform == "win32":
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script_str,
+                *extra,
+            ]
+        else:
+            cmd = ["pwsh", "-NoProfile", "-File", script_str, *extra]
+    else:
+        if sys.platform == "win32":
+            cmd = ["cmd.exe", "/c", script_str, *extra]
+        else:
+            cmd = ["/bin/sh", script_str, *extra]
+    proc = _detached_popen(cmd, cwd=cwd)
+    return proc, extra
+
+
+def normalize_url(url: str) -> str:
+    u = (url or "").strip()
+    if not u:
+        raise HTTPException(400, "缺少网址")
+    if not re.match(r"^https?://", u, re.I):
+        u = f"https://{u}"
+    parsed = urlparse(u)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(400, "无效的网址")
+    return u
+
+
+def open_url(url: str) -> dict:
+    u = normalize_url(url)
+    try:
+        if sys.platform == "win32":
+            os.startfile(u)  # type: ignore[attr-defined]
+        elif not webbrowser.open(u, new=2):
+            raise HTTPException(400, "无法打开浏览器")
+    except HTTPException:
+        raise
+    except OSError as e:
+        raise HTTPException(400, f"无法打开网址: {e}")
+    return {"ok": True, "url": u}
 
 
 def _launch_path(path: str) -> None:

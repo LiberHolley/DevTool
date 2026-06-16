@@ -4,6 +4,7 @@ let savedApps = [];
 let installedApps = [];
 let manualPickPath = null;
 let customShortcuts = [];
+let editingShortcutId = null;
 let searchDebounce = null;
 const appIconBlobCache = new Map();
 
@@ -76,19 +77,27 @@ function getActiveProjectCwd() {
   return '';
 }
 
+function getScriptDirectory(scriptPath) {
+  const p = (scriptPath || '').trim();
+  if (!p) return '';
+  const idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+  return idx > 0 ? p.slice(0, idx) : '';
+}
+
 function initApps() {
   bindAppsEvents();
   bindLaunchpadEvents();
 }
 
 function bindLaunchpadEvents() {
-  document.getElementById('launchpad-add-shortcut-btn')?.addEventListener('click', openLaunchpadShortcutModal);
   document.querySelectorAll('[data-close-launchpad-shortcut]').forEach((el) => {
     el.addEventListener('click', closeLaunchpadShortcutModal);
   });
   document.getElementById('launchpad-shortcut-kind')?.addEventListener('change', syncLaunchpadShortcutForm);
-  document.getElementById('launchpad-shortcut-pick')?.addEventListener('click', pickLaunchpadShortcutTarget);
   document.getElementById('launchpad-shortcut-form')?.addEventListener('submit', submitLaunchpadShortcut);
+  document.getElementById('launchpad-custom-grid')?.addEventListener('click', (e) => {
+    if (e.target.closest('#launchpad-add-shortcut-btn')) openLaunchpadShortcutModal();
+  });
 }
 
 function bindAppsEvents() {
@@ -103,9 +112,102 @@ function bindAppsEvents() {
     searchDebounce = setTimeout(() => loadInstalledApps(), 250);
   });
   document.getElementById('apps-rescan')?.addEventListener('click', rescanInstalled);
-  document.getElementById('apps-pick-exe')?.addEventListener('click', () => pickPath('exe'));
-  document.getElementById('apps-pick-folder')?.addEventListener('click', () => pickPath('folder'));
   document.getElementById('apps-manual-add')?.addEventListener('click', addManualApp);
+}
+
+function getOrderedBuiltins() {
+  if (typeof sortByStoredTabOrder === 'function') {
+    return sortByStoredTabOrder(LAUNCHPAD_BUILTIN, 'launchpad.builtin_order', (b) => b.id);
+  }
+  return LAUNCHPAD_BUILTIN;
+}
+
+function initLaunchpadGridDragReorder(container, options = {}) {
+  if (!container || container.dataset.launchpadDragBound === '1') return;
+  container.dataset.launchpadDragBound = '1';
+  if (!container.style.position) container.style.position = 'relative';
+
+  const {
+    itemSelector = '.launchpad-tile:not(.launchpad-tile-add)',
+    getItemId = (el) => el.dataset.launchId || el.dataset.id,
+    onReorder,
+  } = options;
+  if (typeof onReorder !== 'function') return;
+
+  let dragId = null;
+  let dropBeforeId = null;
+
+  const clearIndicator = () => {
+    container.querySelectorAll('.tab-list-drop-indicator').forEach((el) => el.remove());
+    dropBeforeId = null;
+  };
+
+  const showIndicator = (beforeId) => {
+    if (!beforeId || beforeId === dragId) {
+      clearIndicator();
+      return;
+    }
+    if (dropBeforeId === beforeId && container.querySelector('.tab-list-drop-indicator')) return;
+    container.querySelectorAll('.tab-list-drop-indicator').forEach((el) => el.remove());
+    dropBeforeId = beforeId;
+    const line = document.createElement('div');
+    line.className = 'tab-list-drop-indicator';
+    line.setAttribute('aria-hidden', 'true');
+    if (typeof positionTabDropIndicator === 'function') {
+      positionTabDropIndicator(line, container, beforeId, itemSelector, getItemId);
+    }
+    container.appendChild(line);
+  };
+
+  container.addEventListener('dragstart', (e) => {
+    const tile = e.target.closest(itemSelector);
+    if (!tile || !container.contains(tile)) return;
+    if (e.target.closest('.launchpad-tile-edit')) {
+      e.preventDefault();
+      return;
+    }
+    dragId = getItemId(tile);
+    dropBeforeId = null;
+    tile.classList.add('launchpad-tile-dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', `launchpad:${dragId}`);
+  });
+
+  container.addEventListener('dragend', () => {
+    dragId = null;
+    container.querySelectorAll(`${itemSelector}.launchpad-tile-dragging`).forEach((el) => {
+      el.classList.remove('launchpad-tile-dragging');
+    });
+    clearIndicator();
+  });
+
+  container.addEventListener('dragover', (e) => {
+    if (!dragId || !e.dataTransfer.types.includes('text/plain')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const beforeId = typeof getTabDropTarget === 'function'
+      ? getTabDropTarget(container, e.clientX, dragId, itemSelector, getItemId)
+      : null;
+    showIndicator(beforeId);
+  });
+
+  container.addEventListener('dragleave', (e) => {
+    if (!container.contains(e.relatedTarget)) clearIndicator();
+  });
+
+  container.addEventListener('drop', (e) => {
+    const raw = e.dataTransfer.getData('text/plain') || '';
+    if (!raw.startsWith('launchpad:')) return;
+    e.preventDefault();
+    const fromId = raw.slice('launchpad:'.length);
+    const toId = dropBeforeId
+      || (typeof getTabDropTarget === 'function'
+        ? getTabDropTarget(container, e.clientX, fromId, itemSelector, getItemId)
+        : null);
+    clearIndicator();
+    dragId = null;
+    if (fromId && toId && fromId !== toId) onReorder(fromId, toId);
+  });
 }
 
 function appsProjectQuery() {
@@ -124,6 +226,12 @@ function loadCustomShortcuts() {
   customShortcuts = [];
 }
 
+function resolveShortcutForLaunch(item) {
+  if (!item?.id) return item;
+  loadCustomShortcuts();
+  return customShortcuts.find((x) => x.id === item.id) || item;
+}
+
 function saveCustomShortcuts() {
   if (typeof uiSetProjectScoped === 'function') {
     uiSetProjectScoped('launchpad.shortcuts', customShortcuts);
@@ -133,9 +241,11 @@ function saveCustomShortcuts() {
 function isValidShortcut(item) {
   return item
     && typeof item.id === 'string'
-    && ['terminal', 'path', 'page'].includes(item.kind)
+    && ['terminal', 'command', 'ps1', 'bat', 'path', 'page', 'url'].includes(item.kind)
     && typeof item.title === 'string'
-    && item.title.trim();
+    && item.title.trim()
+    && (item.kind !== 'command' || (typeof item.target === 'string' && item.target.trim()))
+    && (!['ps1', 'bat'].includes(item.kind) || (typeof item.target === 'string' && item.target.trim()));
 }
 
 function newShortcutId() {
@@ -182,6 +292,10 @@ function launchpadIconGlyph(icon) {
     folder: '▣',
     page: '→',
     path: '↗',
+    url: '🌐',
+    command: '$>',
+    ps1: 'PS',
+    bat: 'BAT',
     custom: '★',
   };
   return map[icon] || map.custom;
@@ -190,10 +304,10 @@ function launchpadIconGlyph(icon) {
 function launchpadTileHtml(item, { removable = false } = {}) {
   const title = item.titleKey ? lp(item.titleKey, item.title) : item.title;
   const subtitle = item.subtitleKey ? lp(item.subtitleKey, item.subtitle || '') : (item.subtitle || '');
-  const icon = item.icon || (item.kind === 'terminal' ? 'terminal' : item.kind === 'page' ? 'page' : item.kind === 'path' ? 'path' : 'custom');
+  const icon = item.icon || (item.kind === 'terminal' ? 'terminal' : item.kind === 'page' ? 'page' : item.kind === 'url' ? 'url' : item.kind === 'path' ? 'path' : item.kind === 'command' ? 'command' : item.kind === 'ps1' ? 'ps1' : item.kind === 'bat' ? 'bat' : 'custom');
   const pathHint = item.kind === 'path' && item.target && item.target !== '__project__'
     ? item.target
-    : (item.kind === 'terminal' && item.target ? item.target : '');
+    : (item.kind === 'url' && item.target ? item.target : (item.kind === 'terminal' && item.target ? item.target : (['ps1', 'bat'].includes(item.kind) && item.target ? item.target : '')));
   const useAppIcon = item.kind === 'path' && pathHint && /\.(exe|lnk|app)$/i.test(pathHint);
 
   let iconInner = launchpadIconHtml(icon, title);
@@ -205,17 +319,18 @@ function launchpadTileHtml(item, { removable = false } = {}) {
     <div class="launchpad-tile${removable ? ' launchpad-tile-custom' : ''}"
          data-launch-id="${escapeAttr(item.id)}"
          data-launch-builtin="${item.builtin ? '1' : '0'}"
+         draggable="true"
          title="${escapeAttr(pathHint || subtitle || title)}">
       <button type="button" class="launchpad-tile-btn">
         ${iconInner}
         <span class="launchpad-tile-title">${escapeHtml(title)}</span>
         ${subtitle ? `<span class="launchpad-tile-sub">${escapeHtml(subtitle)}</span>` : ''}
       </button>
-      ${removable ? `<button type="button" class="launchpad-tile-remove" aria-label="移除">×</button>` : ''}
+      ${removable ? `<button type="button" class="launchpad-tile-edit" aria-label="${escapeAttr(lp('launchpad.editShortcut', '编辑'))}" title="${escapeAttr(lp('launchpad.editShortcut', '编辑'))}">✎</button>` : ''}
     </div>`;
 }
 
-function bindLaunchpadTileGrid(grid, onLaunch, onRemove) {
+function bindLaunchpadTileGrid(grid, onLaunch, onEdit) {
   if (!grid) return;
   grid.querySelectorAll('.launchpad-tile-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -224,12 +339,12 @@ function bindLaunchpadTileGrid(grid, onLaunch, onRemove) {
       onLaunch(tile.dataset.launchId, tile.dataset.launchBuiltin === '1');
     });
   });
-  if (onRemove) {
-    grid.querySelectorAll('.launchpad-tile-remove').forEach((btn) => {
+  if (onEdit) {
+    grid.querySelectorAll('.launchpad-tile-edit').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const tile = btn.closest('.launchpad-tile');
-        if (tile) onRemove(tile.dataset.launchId);
+        if (tile) onEdit(tile.dataset.launchId);
       });
     });
   }
@@ -239,42 +354,117 @@ function bindLaunchpadTileGrid(grid, onLaunch, onRemove) {
 function renderLaunchpadQuickGrid() {
   const grid = document.getElementById('launchpad-quick-grid');
   if (!grid) return;
-  grid.innerHTML = LAUNCHPAD_BUILTIN.map((item) => launchpadTileHtml(item)).join('');
+  delete grid.dataset.launchpadDragBound;
+  const items = getOrderedBuiltins();
+  grid.innerHTML = items.map((item) => launchpadTileHtml(item)).join('');
   bindLaunchpadTileGrid(grid, (id) => {
     const item = LAUNCHPAD_BUILTIN.find((x) => x.id === id);
     if (item) executeLaunchAction(item);
+  });
+  initLaunchpadGridDragReorder(grid, {
+    getItemId: (el) => el.dataset.launchId,
+    onReorder: (fromId, toId) => {
+      const ordered = getOrderedBuiltins();
+      const next = typeof reorderById === 'function'
+        ? reorderById(ordered, fromId, toId, (b) => b.id)
+        : ordered;
+      if (typeof saveTabOrder === 'function') {
+        saveTabOrder('launchpad.builtin_order', next, (b) => b.id);
+      }
+      renderLaunchpadQuickGrid();
+    },
   });
 }
 
 function renderCustomShortcutsGrid(gridEl) {
   const grid = gridEl || document.getElementById('launchpad-custom-grid');
   if (!grid) return;
+  delete grid.dataset.launchpadDragBound;
 
-  if (!customShortcuts.length) {
-    grid.innerHTML = `<p class="launchpad-empty-hint">${escapeHtml(lp('launchpad.customEmpty', '暂无自定义按钮，点击「添加按钮」创建'))}</p>`;
-    return;
-  }
-
-  grid.innerHTML = customShortcuts.map((item) => launchpadTileHtml({
+  const tilesHtml = customShortcuts.map((item) => launchpadTileHtml({
     ...item,
-    icon: item.kind === 'terminal' ? 'terminal' : item.kind === 'page' ? 'page' : 'path',
     subtitle: shortcutSubtitle(item),
   }, { removable: true })).join('');
+
+  grid.innerHTML = tilesHtml + launchpadAddTileHtml(
+    'launchpad-add-shortcut-btn',
+    'launchpad.addShortcut',
+    '添加按钮',
+  );
 
   bindLaunchpadTileGrid(grid, (id) => {
     const item = customShortcuts.find((x) => x.id === id);
     if (item) executeLaunchAction(item);
-  }, removeCustomShortcut);
+  }, editCustomShortcut);
+
+  initLaunchpadGridDragReorder(grid, {
+    getItemId: (el) => el.dataset.launchId,
+    onReorder: (fromId, toId) => {
+      if (typeof reorderById !== 'function') return;
+      customShortcuts = reorderById(customShortcuts, fromId, toId, (x) => x.id);
+      saveCustomShortcuts();
+      renderCustomShortcutsGrid(grid);
+    },
+  });
 }
 
 function shortcutSubtitle(item) {
   if (item.kind === 'page') return lp(`nav.${item.target}`, item.target);
+  if (item.kind === 'url') return formatUrlSubtitle(item.target);
   if (item.kind === 'terminal') return item.target || lp('launchpad.projectCwd', '项目目录');
+  if (item.kind === 'command') {
+    const cmd = (item.target || '').trim();
+    return cmd.length > 48 ? `${cmd.slice(0, 45)}...` : cmd;
+  }
+  if (item.kind === 'ps1' || item.kind === 'bat') {
+    const parts = (item.target || '').split(/[/\\]/);
+    const name = parts[parts.length - 1] || item.target || '';
+    const args = (item.args || '').trim();
+    if (args) {
+      const line = `${name} ${args}`;
+      return line.length > 48 ? `${line.slice(0, 45)}...` : line;
+    }
+    if (item.kind === 'ps1') {
+      const dir = (item.cwd || '').trim() || getScriptDirectory(item.target);
+      if (dir) {
+        const dirParts = dir.split(/[/\\]/);
+        const dirName = dirParts[dirParts.length - 1] || dir;
+        return dirName ? `${name} · ${dirName}` : name;
+      }
+    }
+    return name;
+  }
   if (item.target) {
     const parts = item.target.split(/[/\\]/);
     return parts[parts.length - 1] || item.target;
   }
   return '';
+}
+
+function formatUrlSubtitle(url) {
+  const raw = (url || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    return parsed.hostname + (parsed.pathname !== '/' ? parsed.pathname : '');
+  } catch {
+    return raw;
+  }
+}
+
+function normalizeLaunchUrl(url) {
+  const raw = (url || '').trim();
+  if (!raw) return '';
+  return raw.includes('://') ? raw : `https://${raw}`;
+}
+
+function isValidLaunchUrl(url) {
+  try {
+    const parsed = new URL(normalizeLaunchUrl(url));
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function resolveLaunchTarget(item) {
@@ -298,6 +488,51 @@ async function executeLaunchAction(item) {
           return;
         }
         await launchPath(path);
+        break;
+      }
+      case 'url': {
+        const url = (item.target || '').trim();
+        if (!url) {
+          await showAlert(lp('launchpad.urlRequired', '请输入网址'));
+          return;
+        }
+        if (!isValidLaunchUrl(url)) {
+          await showAlert(lp('launchpad.urlInvalid', '请输入有效的 http 或 https 网址'));
+          return;
+        }
+        await launchUrl(normalizeLaunchUrl(url));
+        break;
+      }
+      case 'command': {
+        const cmd = (item.target || '').trim();
+        if (!cmd) {
+          await showAlert(lp('launchpad.commandRequired', '请输入命令'));
+          return;
+        }
+        const cwd = item.cwd || getActiveProjectCwd();
+        if (typeof runTerminalCommand === 'function') {
+          runTerminalCommand(cmd, cwd);
+        } else {
+          openTerminalAt(cwd);
+        }
+        break;
+      }
+      case 'ps1':
+      case 'bat': {
+        const shortcut = resolveShortcutForLaunch(item);
+        const scriptPath = (shortcut.target || '').trim();
+        if (!scriptPath) {
+          await showAlert(lp('launchpad.scriptRequired', '请选择或输入脚本路径'));
+          return;
+        }
+        const scriptArgs = (shortcut.args || '').trim();
+        await launchScript(
+          scriptPath,
+          shortcut.kind,
+          (shortcut.cwd || '').trim() || null,
+          scriptArgs || null,
+          !!shortcut.closePrevious,
+        );
         break;
       }
       default:
@@ -324,51 +559,151 @@ async function launchPath(path) {
   });
 }
 
+async function launchUrl(url) {
+  await api('/apps/open-url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+}
+
+async function launchScript(path, kind, cwd, args, closePrevious = false) {
+  const scriptArgs = (args || '').trim();
+  await api('/apps/run-script', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      path,
+      kind,
+      cwd: cwd || null,
+      args: scriptArgs || null,
+      close_previous: !!closePrevious,
+    }),
+  });
+}
+
 function openLaunchpadShortcutModal() {
+  editingShortcutId = null;
   const modal = document.getElementById('launchpad-shortcut-modal');
   if (!modal) return;
   modal.classList.remove('hidden');
   document.getElementById('launchpad-shortcut-form')?.reset();
+  if (typeof window.setPathField === 'function') {
+    window.setPathField('launchpad-shortcut-target', '');
+    window.setPathField('launchpad-shortcut-cwd', '');
+  }
   syncLaunchpadShortcutForm();
+  updateLaunchpadShortcutModalMode();
+}
+
+function editCustomShortcut(id) {
+  const item = customShortcuts.find((x) => x.id === id);
+  if (!item) return;
+  editingShortcutId = id;
+  const modal = document.getElementById('launchpad-shortcut-modal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  document.getElementById('launchpad-shortcut-form')?.reset();
+
+  const kindEl = document.getElementById('launchpad-shortcut-kind');
+  const titleEl = document.getElementById('launchpad-shortcut-title');
+  const targetUrlEl = document.getElementById('launchpad-shortcut-target-url');
+  const commandEl = document.getElementById('launchpad-shortcut-command');
+  const argsEl = document.getElementById('launchpad-shortcut-args');
+  const closePrevEl = document.getElementById('launchpad-shortcut-close-previous');
+  const pageEl = document.getElementById('launchpad-shortcut-page');
+
+  if (kindEl) kindEl.value = item.kind;
+  if (titleEl) titleEl.value = item.title;
+  if (pageEl && item.kind === 'page') pageEl.value = item.target || 'terminal';
+  if (commandEl && item.kind === 'command') commandEl.value = item.target || '';
+  if (item.kind === 'url' && targetUrlEl) {
+    targetUrlEl.value = item.target || '';
+  } else if (item.kind !== 'page' && item.kind !== 'command' && typeof window.setPathField === 'function') {
+    window.setPathField('launchpad-shortcut-target', item.target || '');
+  }
+  if (typeof window.setPathField === 'function') {
+    window.setPathField('launchpad-shortcut-cwd', item.cwd || '');
+  }
+  if (argsEl) argsEl.value = item.args || '';
+  if (closePrevEl) closePrevEl.checked = !!item.closePrevious;
+
+  syncLaunchpadShortcutForm();
+  updateLaunchpadShortcutModalMode();
+}
+
+function updateLaunchpadShortcutModalMode() {
+  const isEdit = !!editingShortcutId;
+  const titleEl = document.getElementById('launchpad-shortcut-modal-title');
+  const submitBtn = document.getElementById('launchpad-shortcut-submit');
+  if (titleEl) {
+    titleEl.textContent = lp(
+      isEdit ? 'launchpad.editShortcutTitle' : 'launchpad.shortcutModalTitle',
+      isEdit ? '编辑启动按钮' : '添加启动按钮',
+    );
+  }
+  if (submitBtn) {
+    submitBtn.textContent = lp(
+      isEdit ? 'launchpad.confirmSave' : 'launchpad.confirmAdd',
+      isEdit ? '保存' : '添加',
+    );
+  }
 }
 
 function closeLaunchpadShortcutModal() {
+  editingShortcutId = null;
   document.getElementById('launchpad-shortcut-modal')?.classList.add('hidden');
 }
 
 function syncLaunchpadShortcutForm() {
   const kind = document.getElementById('launchpad-shortcut-kind')?.value || 'terminal';
   const targetRow = document.getElementById('launchpad-shortcut-target-row');
+  const commandRow = document.getElementById('launchpad-shortcut-command-row');
+  const cwdRow = document.getElementById('launchpad-shortcut-cwd-row');
+  const argsRow = document.getElementById('launchpad-shortcut-args-row');
+  const closePrevRow = document.getElementById('launchpad-shortcut-close-prev-row');
   const pageRow = document.getElementById('launchpad-shortcut-page-row');
   const targetLabel = document.getElementById('launchpad-shortcut-target-label');
-  const targetInput = document.getElementById('launchpad-shortcut-target');
+  const urlWrap = document.getElementById('launchpad-shortcut-target-url-wrap');
+  const pathPickerWrap = document.getElementById('launchpad-shortcut-target-picker-wrap');
+  const pathPickerBtn = pathPickerWrap?.querySelector('.path-picker-btn');
+  const placeholderEl = pathPickerBtn?.querySelector('.path-picker-placeholder');
+  const showTarget = !['page', 'command'].includes(kind);
+  const showCommand = kind === 'command';
+  const showCwd = ['command', 'ps1', 'bat'].includes(kind);
+  const showArgs = kind === 'ps1' || kind === 'bat';
+  const showScriptOptions = showArgs;
+  const isUrl = kind === 'url';
 
-  if (targetRow) targetRow.classList.toggle('hidden', kind === 'page');
+  if (targetRow) targetRow.classList.toggle('hidden', !showTarget);
+  if (commandRow) commandRow.classList.toggle('hidden', !showCommand);
+  if (cwdRow) cwdRow.classList.toggle('hidden', !showCwd);
+  if (argsRow) argsRow.classList.toggle('hidden', !showArgs);
+  if (closePrevRow) closePrevRow.classList.toggle('hidden', !showScriptOptions);
   if (pageRow) pageRow.classList.toggle('hidden', kind !== 'page');
+  if (urlWrap) urlWrap.classList.toggle('hidden', !isUrl);
+  if (pathPickerWrap) pathPickerWrap.classList.toggle('hidden', isUrl || !showTarget);
+
+  if (pathPickerBtn && showTarget && !isUrl) {
+    const pickKind = (kind === 'path' || kind === 'ps1' || kind === 'bat') ? 'file' : 'folder';
+    pathPickerBtn.dataset.pickKind = pickKind;
+    pathPickerBtn.dataset.pickApi = '/apps/pick';
+  }
 
   if (kind === 'terminal' && targetLabel) {
     targetLabel.textContent = lp('launchpad.shortcutTarget', '工作目录');
-    if (targetInput) targetInput.placeholder = lp('launchpad.terminalCwdPlaceholder', '留空则使用项目默认目录');
+    if (placeholderEl) placeholderEl.textContent = lp('pathPicker.folderOptionalTerminal', '点击选择文件夹（留空则用项目默认）');
   } else if (kind === 'path' && targetLabel) {
     targetLabel.textContent = lp('launchpad.pathTarget', '程序或文件夹路径');
-    if (targetInput) targetInput.placeholder = lp('launchpad.pathTargetPlaceholder', '选择或输入路径');
-  }
-}
-
-async function pickLaunchpadShortcutTarget() {
-  const kind = document.getElementById('launchpad-shortcut-kind')?.value;
-  try {
-    const pickKind = kind === 'path' ? 'file' : 'folder';
-    const result = await pickSystemPath(pickKind, '/apps/pick');
-    if (result.cancelled || !result.path) return;
-    const input = document.getElementById('launchpad-shortcut-target');
-    if (input) input.value = result.path;
-    const titleInput = document.getElementById('launchpad-shortcut-title');
-    if (titleInput && !titleInput.value.trim()) {
-      titleInput.value = result.path.split(/[/\\]/).pop().replace(/\.(exe|lnk)$/i, '') || result.path;
-    }
-  } catch (e) {
-    await showAlert(`${lp('launchpad.pickFailed', '选择失败')}: ${e.message}`);
+    if (placeholderEl) placeholderEl.textContent = lp('pathPicker.fileProgram', '点击选择程序或文件夹');
+  } else if (kind === 'url' && targetLabel) {
+    targetLabel.textContent = lp('launchpad.urlTarget', '网址');
+  } else if (kind === 'ps1' && targetLabel) {
+    targetLabel.textContent = lp('launchpad.ps1Target', 'PowerShell 脚本 (.ps1)');
+    if (placeholderEl) placeholderEl.textContent = lp('pathPicker.script', '点击选择 .ps1 脚本');
+  } else if (kind === 'bat' && targetLabel) {
+    targetLabel.textContent = lp('launchpad.batTarget', '批处理脚本 (.bat)');
+    if (placeholderEl) placeholderEl.textContent = lp('pathPicker.scriptBat', '点击选择 .bat 脚本');
   }
 }
 
@@ -381,8 +716,20 @@ function submitLaunchpadShortcut(e) {
   let target = '';
   if (kind === 'page') {
     target = document.getElementById('launchpad-shortcut-page')?.value || 'terminal';
+  } else if (kind === 'command') {
+    target = document.getElementById('launchpad-shortcut-command')?.value.trim() || '';
+  } else if (kind === 'url') {
+    target = document.getElementById('launchpad-shortcut-target-url')?.value.trim() || '';
   } else {
     target = document.getElementById('launchpad-shortcut-target')?.value.trim() || '';
+  }
+
+  const cwd = document.getElementById('launchpad-shortcut-cwd')?.value.trim() || '';
+  const args = document.getElementById('launchpad-shortcut-args')?.value.trim() || '';
+  const closePrevious = document.getElementById('launchpad-shortcut-close-previous')?.checked || false;
+  let savedCwd = cwd;
+  if (kind === 'ps1' && (!savedCwd || savedCwd === getScriptDirectory(target))) {
+    savedCwd = '';
   }
 
   if (kind === 'path' && !target) {
@@ -390,7 +737,44 @@ function submitLaunchpadShortcut(e) {
     return;
   }
 
-  customShortcuts.push({ id: newShortcutId(), kind, title, target });
+  if (kind === 'command' && !target) {
+    showAlert(lp('launchpad.commandRequired', '请输入命令'));
+    return;
+  }
+
+  if ((kind === 'ps1' || kind === 'bat') && !target) {
+    showAlert(lp('launchpad.scriptRequired', '请选择或输入脚本路径'));
+    return;
+  }
+
+  if (kind === 'url') {
+    if (!target) {
+      showAlert(lp('launchpad.urlRequired', '请输入网址'));
+      return;
+    }
+    if (!isValidLaunchUrl(target)) {
+      showAlert(lp('launchpad.urlInvalid', '请输入有效的 http 或 https 网址'));
+      return;
+    }
+    target = normalizeLaunchUrl(target);
+  }
+
+  const shortcut = {
+    id: editingShortcutId || newShortcutId(),
+    kind,
+    title,
+    target,
+    ...(savedCwd ? { cwd: savedCwd } : {}),
+    ...((kind === 'ps1' || kind === 'bat') && args ? { args } : {}),
+    ...((kind === 'ps1' || kind === 'bat') && closePrevious ? { closePrevious: true } : {}),
+  };
+
+  if (editingShortcutId) {
+    const idx = customShortcuts.findIndex((x) => x.id === editingShortcutId);
+    if (idx >= 0) customShortcuts[idx] = shortcut;
+  } else {
+    customShortcuts.push(shortcut);
+  }
   saveCustomShortcuts();
   closeLaunchpadShortcutModal();
   renderCustomShortcutsGrid();
@@ -399,6 +783,24 @@ function submitLaunchpadShortcut(e) {
 async function removeCustomShortcut(id) {
   if (!(await showConfirm(lp('launchpad.removeShortcutConfirm', '移除此启动按钮？'), { danger: true }))) return;
   customShortcuts = customShortcuts.filter((x) => x.id !== id);
+  saveCustomShortcuts();
+  renderCustomShortcutsGrid();
+}
+
+function cloneCustomShortcut(id) {
+  const idx = customShortcuts.findIndex((x) => x.id === id);
+  if (idx < 0) return;
+  const source = customShortcuts[idx];
+  const clone = {
+    kind: source.kind,
+    title: source.title,
+    target: source.target,
+    id: newShortcutId(),
+    ...(source.cwd ? { cwd: source.cwd } : {}),
+    ...(source.args ? { args: source.args } : {}),
+    ...(source.closePrevious ? { closePrevious: true } : {}),
+  };
+  customShortcuts.splice(idx + 1, 0, clone);
   saveCustomShortcuts();
   renderCustomShortcutsGrid();
 }
@@ -458,22 +860,28 @@ function appIconHtml(path, name, sizeClass = 'app-icon-lg') {
     </span>`;
 }
 
-function appsAddButtonHtml() {
+function launchpadAddTileHtml(btnId, labelKey, fallback) {
+  const label = lp(labelKey, fallback);
   return `
-    <button type="button" id="apps-add-btn" class="launchpad-tile launchpad-tile-add" aria-label="${escapeAttr(lp('launchpad.addApp', '添加软件'))}" title="${escapeAttr(lp('launchpad.addApp', '添加软件'))}">
+    <button type="button" id="${escapeAttr(btnId)}" class="launchpad-tile launchpad-tile-add" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">
       <span class="launchpad-tile-btn launchpad-tile-btn-add">
         <span class="launchpad-icon launchpad-icon-lg launchpad-icon-add" aria-hidden="true">+</span>
-        <span class="launchpad-tile-title">${escapeHtml(lp('launchpad.addApp', '添加软件'))}</span>
+        <span class="launchpad-tile-title">${escapeHtml(label)}</span>
       </span>
     </button>`;
+}
+
+function appsAddButtonHtml() {
+  return launchpadAddTileHtml('apps-add-btn', 'launchpad.addApp', '添加软件');
 }
 
 function renderAppsGrid() {
   const grid = document.getElementById('apps-grid');
   if (!grid) return;
+  delete grid.dataset.launchpadDragBound;
 
   const cardsHtml = savedApps.map((app) => `
-    <div class="launchpad-tile app-card" data-id="${app.id}" title="${escapeAttr(app.path)}">
+    <div class="launchpad-tile app-card" data-id="${app.id}" data-launch-id="${escapeAttr(app.id)}" draggable="true" title="${escapeAttr(app.path)}">
       <button type="button" class="launchpad-tile-btn app-launch-btn" title="${escapeAttr(app.name)}">
         ${appIconHtml(app.path, app.name, 'app-icon-lg')}
         <span class="launchpad-tile-title app-name">${escapeHtml(app.name)}</span>
@@ -490,6 +898,25 @@ function renderAppsGrid() {
       launchApp(card.dataset.id);
     });
   });
+
+  initLaunchpadGridDragReorder(grid, {
+    getItemId: (el) => el.dataset.id || el.dataset.launchId,
+    onReorder: async (fromId, toId) => {
+      if (typeof reorderById !== 'function') return;
+      savedApps = reorderById(savedApps, fromId, toId, (a) => a.id);
+      renderAppsGrid();
+      try {
+        await api(`/apps/reorder${appsProjectQuery()}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ app_ids: savedApps.map((a) => a.id) }),
+        });
+      } catch (e) {
+        await showAlert(`${lp('launchpad.launchFailed', '启动失败')}: ${e.message}`);
+        await loadApps();
+      }
+    },
+  });
 }
 
 async function launchApp(appId) {
@@ -505,6 +932,10 @@ function openAppsModal() {
   document.getElementById('apps-search').value = '';
   manualPickPath = null;
   hideManualPreview();
+  if (typeof window.setPathField === 'function') {
+    window.setPathField('apps-manual-exe', '');
+    window.setPathField('apps-manual-folder', '');
+  }
   loadInstalledApps();
 }
 
@@ -586,18 +1017,8 @@ async function rescanInstalled() {
   }
 }
 
-async function pickPath(kind) {
-  try {
-    const result = await pickSystemPath(kind, '/apps/pick');
-    if (result.cancelled) return;
-    manualPickPath = result.path;
-    showManualPreview(result.path);
-  } catch (e) {
-    await showAlert(`${lp('launchpad.pickFailed', '选择失败')}: ${e.message}`);
-  }
-}
-
 function showManualPreview(path) {
+  manualPickPath = path;
   document.getElementById('apps-manual-preview').classList.remove('hidden');
   document.getElementById('apps-manual-path').textContent = path;
   document.getElementById('apps-manual-name').value = path.split(/[/\\]/).pop().replace(/\.(exe|lnk)$/i, '');
@@ -608,7 +1029,10 @@ function showManualPreview(path) {
   }
 }
 
+window.showAppsManualPreview = showManualPreview;
+
 function hideManualPreview() {
+  manualPickPath = null;
   document.getElementById('apps-manual-preview').classList.add('hidden');
   document.getElementById('apps-manual-path').textContent = '';
   document.getElementById('apps-manual-name').value = '';
@@ -639,6 +1063,8 @@ if (typeof registerAppContextHandler === 'function') {
       return {
         items: [
           { id: 'launch', label: t('ctx.launch') },
+          { id: 'edit', label: t('ctx.edit') },
+          { id: 'clone', label: t('ctx.clone') },
           { id: '_sep' },
           { id: 'remove', label: t('ctx.removeFromList'), danger: true },
         ],
@@ -648,6 +1074,8 @@ if (typeof registerAppContextHandler === 'function') {
             const item = customShortcuts.find((x) => x.id === ctx.id);
             if (item) executeLaunchAction(item);
           }
+          if (action === 'edit') editCustomShortcut(ctx.id);
+          if (action === 'clone') cloneCustomShortcut(ctx.id);
           if (action === 'remove') removeCustomShortcut(ctx.id);
         },
       };
