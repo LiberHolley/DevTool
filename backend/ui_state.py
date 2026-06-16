@@ -10,6 +10,17 @@ from request_scope import get_user_data_dir
 _STATE_VERSION = 1
 _STATE_NAME = "ui_state.json"
 
+# Default main-nav order for new users (liber account layout).
+DEFAULT_SIDEBAR_NAV_ORDER = [
+    "apps",
+    "boards",
+    "notes",
+    "files",
+    "code",
+    "repos",
+    "terminal",
+]
+
 
 def _state_path() -> Path:
     return get_user_data_dir() / _STATE_NAME
@@ -18,7 +29,9 @@ def _state_path() -> Path:
 def _default_state() -> dict[str, Any]:
     return {
         "version": _STATE_VERSION,
-        "global": {},
+        "global": {
+            "sidebar_nav_order": list(DEFAULT_SIDEBAR_NAV_ORDER),
+        },
         "projects": {},
     }
 

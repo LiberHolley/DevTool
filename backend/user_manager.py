@@ -17,6 +17,7 @@ from fastapi import HTTPException
 import data_layout
 from locale_utils import normalize_locale
 from request_scope import require_same_user
+from ui_state import DEFAULT_SIDEBAR_NAV_ORDER
 
 DATA_ROOT: Optional[Path] = None
 USERS_ROOT: Optional[Path] = None
@@ -159,13 +160,21 @@ def _sync_user_locale_to_ui_state(user_id: str, locale: str) -> None:
         except (json.JSONDecodeError, OSError, TypeError):
             data = {"version": 1, "global": {}, "projects": {}}
     else:
-        data = {"version": 1, "global": {}, "projects": {}}
+        data = {
+            "version": 1,
+            "global": {
+                "sidebar_nav_order": list(DEFAULT_SIDEBAR_NAV_ORDER),
+            },
+            "projects": {},
+        }
     data.setdefault("version", 1)
     data.setdefault("global", {})
     data.setdefault("projects", {})
     if not isinstance(data["global"], dict):
         data["global"] = {}
     data["global"]["locale"] = locale
+    if "sidebar_nav_order" not in data["global"]:
+        data["global"]["sidebar_nav_order"] = list(DEFAULT_SIDEBAR_NAV_ORDER)
     ui_path.parent.mkdir(parents=True, exist_ok=True)
     with open(ui_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)

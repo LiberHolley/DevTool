@@ -61,7 +61,7 @@ function initMobileLayout() {
   document.body.classList.toggle('layout-compact', isMobileLayout());
   updateSidebarBackdrop();
 }
-const DEFAULT_NAV_ORDER = ['boards', 'notes', 'files', 'code', 'repos', 'apps', 'terminal'];
+const DEFAULT_NAV_ORDER = ['apps', 'boards', 'notes', 'files', 'code', 'repos', 'terminal'];
 const DEFAULT_GLOBAL_NAV_ORDER = ['chatgpt', 'knowledge', 'vault'];
 const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
 
