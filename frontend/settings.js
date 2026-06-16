@@ -225,8 +225,6 @@ function renderThemeGrid() {
       applyPreferences();
       grid.querySelectorAll('.settings-theme-card').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      const themeEl = document.getElementById('settings-current-theme');
-      if (themeEl) themeEl.textContent = getThemeName(id);
     });
   });
 }
@@ -235,32 +233,22 @@ function syncAppearanceControls() {
   const sizeEl = document.getElementById('settings-font-size');
   const uiEl = document.getElementById('settings-font-ui');
   const monoEl = document.getElementById('settings-font-mono');
+  const motionEl = document.getElementById('settings-reduce-motion');
   populateFontSizeSelect();
   if (sizeEl) sizeEl.value = getStoredFontSize();
   if (uiEl) uiEl.value = readUiString(FONT_UI_KEY, 'font_ui', 'system');
   if (monoEl) monoEl.value = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
+  if (motionEl) motionEl.checked = readUiBool(REDUCE_MOTION_KEY, 'reduce_motion', false);
 }
 
 function refreshGlobalSettingsPanel() {
   const restoreEl = document.getElementById('settings-restore-page');
   const confirmEl = document.getElementById('settings-confirm-exit');
-  const sidebarEl = document.getElementById('settings-sidebar-collapsed');
-  const motionEl = document.getElementById('settings-reduce-motion');
 
   if (restoreEl) restoreEl.checked = shouldRestoreActivePage();
   if (confirmEl) confirmEl.checked = shouldConfirmExit();
-  if (sidebarEl) {
-    sidebarEl.checked = readUiBool('devtools_sidebar_collapsed', 'sidebar_collapsed', false);
-  }
-  if (motionEl) {
-    motionEl.checked = readUiBool(REDUCE_MOTION_KEY, 'reduce_motion', false);
-  }
   loadBackupSettings();
   loadLanSettings();
-  const promptsEl = document.getElementById('settings-cursor-prompts');
-  if (promptsEl && typeof window.getCursorPromptsSettingsText === 'function') {
-    promptsEl.value = window.getCursorPromptsSettingsText();
-  }
 }
 
 async function loadBackupSettings() {
@@ -272,7 +260,11 @@ async function loadBackupSettings() {
     const intervalEl = document.getElementById('settings-backup-interval');
     const keepEl = document.getElementById('settings-backup-keep');
     if (enabledEl) enabledEl.checked = Boolean(cfg.enabled);
-    if (destEl) destEl.value = cfg.destination || '';
+    if (typeof window.setPathField === 'function') {
+      window.setPathField('settings-backup-dest', cfg.destination || '');
+    } else if (destEl) {
+      destEl.value = cfg.destination || '';
+    }
     if (intervalEl) intervalEl.value = cfg.interval_hours || 24;
     if (keepEl) keepEl.value = cfg.keep_count || 7;
     if (statusEl) {
@@ -317,13 +309,6 @@ async function runBackupNow() {
     loadBackupSettings();
   } catch (e) {
     if (statusEl) statusEl.textContent = `备份失败: ${e.message}`;
-  }
-}
-
-function saveCursorPromptsSettings() {
-  const text = document.getElementById('settings-cursor-prompts')?.value ?? '';
-  if (typeof window.saveCursorPromptsFromSettingsText === 'function') {
-    window.saveCursorPromptsFromSettingsText(text);
   }
 }
 
@@ -409,10 +394,6 @@ function renderAboutList(items, sourceFile) {
       <dt>后端地址</dt>
       <dd id="settings-api-url" class="settings-mono">—</dd>
     </div>
-    <div class="settings-info-row">
-      <dt>当前主题</dt>
-      <dd id="settings-current-theme">—</dd>
-    </div>
   `;
 
   dl.innerHTML = configRows + runtimeRows;
@@ -434,9 +415,7 @@ async function refreshAboutPanel() {
   }
 
   const urlEl = document.getElementById('settings-api-url');
-  const themeEl = document.getElementById('settings-current-theme');
   if (urlEl) urlEl.textContent = `${window.location.origin}${typeof API === 'string' ? API : '/api'}`;
-  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', DEFAULT_THEME));
 }
 
 async function clearUiCache() {
@@ -504,12 +483,6 @@ function bindSettingsEvents() {
     writeUiBool(CONFIRM_EXIT_KEY, 'confirm_exit', e.target.checked);
   });
 
-  document.getElementById('settings-sidebar-collapsed')?.addEventListener('change', (e) => {
-    if (typeof setSidebarCollapsed === 'function') {
-      setSidebarCollapsed(e.target.checked);
-    }
-  });
-
   document.getElementById('settings-reduce-motion')?.addEventListener('change', (e) => {
     writeUiBool(REDUCE_MOTION_KEY, 'reduce_motion', e.target.checked);
     applyPreferences();
@@ -518,7 +491,6 @@ function bindSettingsEvents() {
   document.getElementById('settings-clear-cache-btn')?.addEventListener('click', clearUiCache);
   document.getElementById('settings-backup-save-btn')?.addEventListener('click', saveBackupSettings);
   document.getElementById('settings-backup-run-btn')?.addEventListener('click', runBackupNow);
-  document.getElementById('settings-cursor-prompts-save-btn')?.addEventListener('click', saveCursorPromptsSettings);
   document.getElementById('settings-lan-save-btn')?.addEventListener('click', saveLanSettings);
   document.getElementById('settings-lan-regenerate-btn')?.addEventListener('click', regenerateLanPin);
 
@@ -535,8 +507,6 @@ function bindSettingsEvents() {
 document.addEventListener('localechange', () => {
   populateFontSizeSelect();
   renderThemeGrid();
-  const themeEl = document.getElementById('settings-current-theme');
-  if (themeEl) themeEl.textContent = getThemeName(readUiString(THEME_KEY, 'theme', DEFAULT_THEME));
 });
 
 applyPreferences();

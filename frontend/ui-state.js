@@ -108,6 +108,15 @@ async function persistUiStateNow() {
   }
 }
 
+function uiTabChatBlobHasData(blob) {
+  if (!blob || typeof blob !== 'object') return false;
+  return Object.values(blob).some((data) => {
+    if (!data || typeof data !== 'object') return false;
+    if (Array.isArray(data.messages) && data.messages.length > 0) return true;
+    return typeof data.inputDraft === 'string' && data.inputDraft.length > 0;
+  });
+}
+
 function migrateCursorToCodeUiState() {
   const page = uiGetGlobal('active_page');
   if (page === 'cursor') uiSetGlobal('active_page', 'code');
@@ -245,11 +254,23 @@ function migrateLegacyLocalStorageToUiState() {
     if (tabChatMatch) {
       const [, projectId, folderId] = tabChatMatch;
       const path = `cursor.tab_chats.${folderId}`;
-      if (uiGetProject(projectId, path)) continue;
+      const existing = uiGetProject(projectId, path);
+      if (existing && uiTabChatBlobHasData(existing)) continue;
       try {
         const blob = JSON.parse(localStorage.getItem(key));
-        if (blob && typeof blob === 'object') uiSetProject(projectId, path, blob);
+        if (blob && typeof blob === 'object' && uiTabChatBlobHasData(blob)) {
+          uiSetProject(projectId, path, blob);
+        }
       } catch { /* ignore */ }
+      continue;
+    }
+
+    const knowledgeFileMatch = key.match(/^devtools_knowledge_active_file:(.+)$/);
+    if (knowledgeFileMatch) {
+      const baseId = knowledgeFileMatch[1];
+      if (uiGetGlobal(`knowledge.active_file_path.${baseId}`) !== undefined) continue;
+      const v = localStorage.getItem(key);
+      if (v) uiSetGlobal(`knowledge.active_file_path.${baseId}`, v);
     }
   }
 
@@ -345,3 +366,4 @@ window.uiSetProjectScoped = uiSetProjectScoped;
 window.uiGetSubtabState = uiGetSubtabState;
 window.uiSetSubtabState = uiSetSubtabState;
 window.scheduleUiSave = scheduleUiSave;
+window.persistUiStateNow = persistUiStateNow;

@@ -251,6 +251,10 @@ function closeTopModalHotkey() {
     closeSettingsModal();
     return true;
   }
+  if (top.id === 'cursor-settings-modal' && typeof closeCursorSettingsModal === 'function') {
+    closeCursorSettingsModal();
+    return true;
+  }
   if (closeBtn) {
     closeBtn.click();
     return true;

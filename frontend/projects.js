@@ -23,7 +23,6 @@ async function initProjects() {
 const projectsReady = initProjects();
 
 function bindProjectEvents() {
-  document.getElementById('project-new-btn').addEventListener('click', () => openProjectCreate());
   document.getElementById('project-empty-create-btn')?.addEventListener('click', () => openProjectCreate());
   document.getElementById('project-current').addEventListener('click', () => openProjectModal('list'));
   document.getElementById('project-list-new-btn').addEventListener('click', () => openProjectCreate());
@@ -54,31 +53,6 @@ function loadProjectForm(project) {
   document.getElementById('pd-tags').value = (project.tags || []).join(', ');
   selectedColor = project.color || PRESET_COLORS[0];
   renderProjectColorPicker();
-}
-
-function setPathField(id, value) {
-  const input = document.getElementById(id);
-  const display = document.getElementById(`${id}-display`);
-  const btn = input?.closest('.path-picker')?.querySelector('.path-picker-btn');
-  if (!input) return;
-  input.value = value || '';
-  if (display) {
-    display.textContent = value || '';
-    display.style.display = value ? 'block' : 'none';
-  }
-  if (btn) {
-    btn.classList.toggle('has-value', Boolean(value));
-  }
-}
-
-async function pickFolder(fieldId) {
-  try {
-    const result = await pickSystemPath('folder');
-    if (result.cancelled) return;
-    setPathField(fieldId, result.path);
-  } catch (e) {
-    await showAlert(`选择文件夹失败: ${e.message}`);
-  }
 }
 
 function renderProjectColorPicker() {

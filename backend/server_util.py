@@ -93,10 +93,11 @@ def _is_devtool_process(pid: int) -> bool:
 
 
 def _kill_pid(pid: int) -> bool:
+    """Stop a single process only — do not use /T so user-launched apps stay open."""
     try:
         if sys.platform == "win32":
             subprocess.run(
-                ["taskkill", "/PID", str(pid), "/F", "/T"],
+                ["taskkill", "/PID", str(pid), "/F"],
                 capture_output=True,
                 check=False,
             )
