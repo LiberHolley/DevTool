@@ -1285,12 +1285,12 @@ function fileActionButtonsHtml(file) {
   if (selectedHash !== 'WORKING') return '';
   if (file.staged) {
     return `
-      <button type="button" class="btn btn-sm" data-action="unstage">取消暂存</button>
-      <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">丢弃</button>`;
+      <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">丢弃</button>
+      <button type="button" class="btn btn-sm" data-action="unstage">取消暂存</button>`;
   }
   return `
-    <button type="button" class="btn btn-sm" data-action="stage">暂存</button>
-    <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">丢弃</button>`;
+    <button type="button" class="btn btn-sm btn-danger-outline" data-action="discard">丢弃</button>
+    <button type="button" class="btn btn-sm" data-action="stage">暂存</button>`;
 }
 
 function renderDiffFileBlock(file, diffText) {
@@ -1786,8 +1786,8 @@ if (typeof registerAppContextHandler === 'function') {
           { id: 'open', label: '查看 Diff' },
           { id: '_sep' },
           { id: 'copy-path', label: t('ctx.copyPath') },
-          { id: staged ? 'unstage' : 'stage', label: staged ? '取消暂存' : '暂存', disabled: selectedHash !== 'WORKING' },
           { id: 'discard', label: '丢弃', danger: true, disabled: selectedHash !== 'WORKING' },
+          { id: staged ? 'unstage' : 'stage', label: staged ? '取消暂存' : '暂存', disabled: selectedHash !== 'WORKING' },
         ],
         state: { path, staged, fileTab },
         onAction: async (action, ctx) => {
@@ -1809,8 +1809,8 @@ if (typeof registerAppContextHandler === 'function') {
       return {
         items: [
           { id: 'copy-path', label: t('ctx.copyPath') },
-          { id: staged ? 'unstage' : 'stage', label: staged ? '取消暂存' : '暂存', disabled: selectedHash !== 'WORKING' },
           { id: 'discard', label: '丢弃', danger: true, disabled: selectedHash !== 'WORKING' },
+          { id: staged ? 'unstage' : 'stage', label: staged ? '取消暂存' : '暂存', disabled: selectedHash !== 'WORKING' },
         ],
         state: { path, staged },
         onAction: async (action, ctx) => {
