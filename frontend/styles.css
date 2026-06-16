@@ -7768,6 +7768,119 @@ body.cursor-chat-resizing {
   line-height: 1.35;
 }
 
+.cursor-chat-model-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.cursor-chat-model-menu-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 4px;
+}
+
+.cursor-chat-model-menu.is-scrollable .cursor-chat-model-menu-scroll {
+  max-height: min(360px, 52vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cursor-chat-model-config-btn {
+  flex-shrink: 0;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 7px 7px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 0.8em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cursor-chat-model-config-btn:hover {
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+}
+
+.cursor-models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+}
+
+.cursor-models-family {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cursor-models-family-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.cursor-models-family-title {
+  font-size: 0.88em;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cursor-models-family-hint {
+  font-size: 0.76em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.cursor-models-family-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cursor-models-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+
+.cursor-models-option:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: var(--surface-overlay);
+}
+
+.cursor-models-option input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.cursor-models-option-label {
+  font-size: 0.86em;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.cursor-models-modal-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .cursor-chat-context {
   display: flex;
   align-items: center;

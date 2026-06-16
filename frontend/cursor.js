@@ -85,8 +85,212 @@ function normalizeCursorAvailableModels(raw) {
       description: String(item.description || ''),
       params,
       key,
+      rank: Number(item.rank) || 0,
+      family: String(item.family || 'other'),
     };
   }).filter(Boolean);
+}
+
+const CURSOR_MODEL_VISIBILITY_KEY = 'cursor.model_visibility';
+const CURSOR_MODEL_MENU_SCROLL_THRESHOLD = 10;
+const CURSOR_MODEL_FAMILY_DEFAULT_LIMIT = 3;
+const CURSOR_MODEL_FAMILY_LIMITS = {
+  gpt: 2,
+  flash: 3,
+  composer: 3,
+  claude: 3,
+  gemini: 3,
+  grok: 3,
+  codex: 3,
+  kimi: 3,
+};
+const CURSOR_MODEL_FAMILY_ORDER = ['gpt', 'composer', 'claude', 'gemini', 'flash', 'grok', 'codex', 'kimi', 'other'];
+const CURSOR_MODEL_FAMILY_LABELS = {
+  gpt: 'GPT',
+  composer: 'Composer',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  flash: 'Flash',
+  grok: 'Grok',
+  codex: 'Codex',
+  kimi: 'Kimi',
+  other: 'Other',
+};
+
+let cursorModelVisibility = { mode: 'default', visibleKeys: [] };
+let cursorModelsDraftKeys = new Set();
+
+function getCursorModelFamilyLabel(family) {
+  const key = `cursorChat.model.family.${family}`;
+  if (typeof t === 'function') {
+    const translated = t(key);
+    if (translated && translated !== key) return translated;
+  }
+  return CURSOR_MODEL_FAMILY_LABELS[family] || family;
+}
+
+function getCursorModelFamilyLimit(family) {
+  return CURSOR_MODEL_FAMILY_LIMITS[family] ?? CURSOR_MODEL_FAMILY_DEFAULT_LIMIT;
+}
+
+function computeDefaultVisibleModelKeys(models = cursorAvailableModels) {
+  const byFamily = new Map();
+  models.forEach((entry) => {
+    const family = entry.family || 'other';
+    if (!byFamily.has(family)) byFamily.set(family, []);
+    byFamily.get(family).push(entry);
+  });
+  const keys = [];
+  byFamily.forEach((items, family) => {
+    const sorted = [...items].sort((a, b) => (b.rank || 0) - (a.rank || 0));
+    const limit = getCursorModelFamilyLimit(family);
+    sorted.slice(0, limit).forEach((item) => keys.push(item.key));
+  });
+  return keys;
+}
+
+function loadCursorModelVisibility() {
+  try {
+    if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      const stored = uiGetGlobal(CURSOR_MODEL_VISIBILITY_KEY);
+      if (stored && typeof stored === 'object') {
+        const mode = stored.mode === 'custom' ? 'custom' : 'default';
+        const visibleKeys = Array.isArray(stored.visibleKeys)
+          ? stored.visibleKeys.map((k) => String(k)).filter(Boolean)
+          : [];
+        cursorModelVisibility = { mode, visibleKeys };
+        return;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  cursorModelVisibility = { mode: 'default', visibleKeys: [] };
+}
+
+function saveCursorModelVisibility() {
+  const payload = {
+    mode: cursorModelVisibility.mode,
+    visibleKeys: [...cursorModelVisibility.visibleKeys],
+  };
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal(CURSOR_MODEL_VISIBILITY_KEY, payload);
+  }
+}
+
+function getEffectiveVisibleModelKeys() {
+  if (!cursorAvailableModels.length) return [];
+  if (cursorModelVisibility.mode === 'custom' && cursorModelVisibility.visibleKeys.length) {
+    const allowed = new Set(cursorAvailableModels.map((m) => m.key));
+    return cursorModelVisibility.visibleKeys.filter((key) => allowed.has(key));
+  }
+  return computeDefaultVisibleModelKeys();
+}
+
+function getVisibleCursorModels() {
+  const keys = new Set(getEffectiveVisibleModelKeys());
+  return cursorAvailableModels.filter((m) => keys.has(m.key));
+}
+
+function openCursorModelsModal() {
+  closeCursorChatPickers();
+  loadCursorModelVisibility();
+  cursorModelsDraftKeys = new Set(getEffectiveVisibleModelKeys());
+  renderCursorModelsEditor();
+  document.getElementById('cursor-models-modal')?.classList.remove('hidden');
+}
+
+function closeCursorModelsModal() {
+  document.getElementById('cursor-models-modal')?.classList.add('hidden');
+}
+
+function renderCursorModelsEditor() {
+  const list = document.getElementById('cursor-models-list');
+  if (!list) return;
+  const byFamily = new Map();
+  cursorAvailableModels.forEach((entry) => {
+    const family = entry.family || 'other';
+    if (!byFamily.has(family)) byFamily.set(family, []);
+    byFamily.get(family).push(entry);
+  });
+  const families = [...byFamily.keys()].sort((a, b) => {
+    const ai = CURSOR_MODEL_FAMILY_ORDER.indexOf(a);
+    const bi = CURSOR_MODEL_FAMILY_ORDER.indexOf(b);
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  });
+  list.innerHTML = families.map((family) => {
+    const items = [...byFamily.get(family)].sort((a, b) => (b.rank || 0) - (a.rank || 0));
+    const limit = getCursorModelFamilyLimit(family);
+    const rows = items.map((entry) => {
+      const checked = cursorModelsDraftKeys.has(entry.key);
+      const title = [entry.label || entry.id, entry.badge || ''].filter(Boolean).join(' ');
+      return `<label class="cursor-models-option">
+        <input type="checkbox" class="cursor-models-checkbox" data-model-key="${escapeAttr(entry.key)}" ${checked ? 'checked' : ''}>
+        <span class="cursor-models-option-label">${escapeHtml(title)}</span>
+      </label>`;
+    }).join('');
+    return `<section class="cursor-models-family">
+      <div class="cursor-models-family-header">
+        <span class="cursor-models-family-title">${escapeHtml(getCursorModelFamilyLabel(family))}</span>
+        <span class="cursor-models-family-hint">${escapeHtml(typeof t === 'function' ? t('cursorChat.model.familyDefaultHint', { count: limit }) : `默认 ${limit}`)}</span>
+      </div>
+      <div class="cursor-models-family-options">${rows}</div>
+    </section>`;
+  }).join('');
+  list.querySelectorAll('.cursor-models-checkbox').forEach((input) => {
+    input.addEventListener('change', () => {
+      const key = input.dataset.modelKey;
+      if (!key) return;
+      if (input.checked) cursorModelsDraftKeys.add(key);
+      else cursorModelsDraftKeys.delete(key);
+    });
+  });
+}
+
+function saveCursorModelsModal() {
+  let keys = [...cursorModelsDraftKeys];
+  if (!keys.length) {
+    cursorModelVisibility = { mode: 'default', visibleKeys: [] };
+    saveCursorModelVisibility();
+    sanitizeCursorChatModelSelection();
+    renderCursorChatModelMenu(cursorAvailableModels);
+    syncCursorChatPickerLabels();
+    closeCursorModelsModal();
+    return;
+  }
+  const defaultKeys = computeDefaultVisibleModelKeys();
+  const defaultSet = new Set(defaultKeys);
+  const isDefault = keys.length === defaultKeys.length && keys.every((k) => defaultSet.has(k));
+  cursorModelVisibility = isDefault
+    ? { mode: 'default', visibleKeys: [] }
+    : { mode: 'custom', visibleKeys: keys };
+  saveCursorModelVisibility();
+  sanitizeCursorChatModelSelection();
+  renderCursorChatModelMenu(cursorAvailableModels);
+  syncCursorChatPickerLabels();
+  closeCursorModelsModal();
+}
+
+function resetCursorModelsModal() {
+  cursorModelsDraftKeys = new Set(computeDefaultVisibleModelKeys());
+  renderCursorModelsEditor();
+}
+
+function bindCursorModelsModalEvents() {
+  document.getElementById('cursor-chat-model-config-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!cursorAvailableModels.length) {
+      void loadCursorChatModels().then(() => openCursorModelsModal());
+      return;
+    }
+    openCursorModelsModal();
+  });
+  document.getElementById('cursor-models-save')?.addEventListener('click', saveCursorModelsModal);
+  document.getElementById('cursor-models-reset')?.addEventListener('click', resetCursorModelsModal);
+  document.getElementById('cursor-models-cancel')?.addEventListener('click', closeCursorModelsModal);
+  document.querySelectorAll('[data-close-cursor-models-modal]').forEach((el) => {
+    el.addEventListener('click', closeCursorModelsModal);
+  });
 }
 
 function getCursorChatModelLabel() {
@@ -1441,6 +1645,7 @@ function setCursorChatOpen(open, persist = true) {
 
 function initCursorChatPanel() {
   loadCursorPrompts();
+  loadCursorModelVisibility();
   renderCursorPromptMenu();
   syncCursorPromptPickerLabel();
   cursorChatMode = getStoredCursorChatMode();
@@ -1616,18 +1821,20 @@ function toggleCursorChatChangesPanel() {
 function sanitizeCursorChatModelSelection() {
   if (cursorChatModel === 'auto') return;
   if (!cursorAvailableModels.length) return;
-  const keys = cursorAvailableModels.map((item) => item.key);
-  if (!keys.includes(cursorChatModel)) {
+  const visibleKeys = getEffectiveVisibleModelKeys();
+  if (!visibleKeys.includes(cursorChatModel)) {
     setCursorChatModel('auto', { persist: true });
   }
 }
 
 function renderCursorChatModelMenu(models = []) {
   const menu = document.getElementById('cursor-chat-model-menu');
-  if (!menu) return;
+  const scroll = document.getElementById('cursor-chat-model-menu-scroll');
+  if (!menu || !scroll) return;
 
   const autoTitle = typeof t === 'function' ? t('cursorChat.model.auto') : 'Auto';
   const autoDesc = typeof t === 'function' ? t('cursorChat.model.autoDesc') : 'Pick model automatically';
+  const visibleModels = getVisibleCursorModels();
   const items = [
     `<button type="button" class="cursor-chat-picker-option${cursorChatModel === 'auto' ? ' active' : ''}" data-model="auto" role="option">
       <span class="cursor-chat-picker-option-title">${escapeHtml(autoTitle)}</span>
@@ -1635,7 +1842,7 @@ function renderCursorChatModelMenu(models = []) {
     </button>`,
   ];
 
-  models.forEach((entry) => {
+  visibleModels.forEach((entry) => {
     const modelKey = entry.key || cursorModelEntryKey(entry);
     if (!modelKey || modelKey === 'auto') return;
     const active = cursorChatModel === modelKey;
@@ -1652,8 +1859,9 @@ function renderCursorChatModelMenu(models = []) {
       </button>`);
   });
 
-  menu.innerHTML = items.join('');
-  menu.querySelectorAll('.cursor-chat-picker-option').forEach((btn) => {
+  scroll.innerHTML = items.join('');
+  menu.classList.toggle('is-scrollable', visibleModels.length > CURSOR_MODEL_MENU_SCROLL_THRESHOLD);
+  scroll.querySelectorAll('.cursor-chat-picker-option').forEach((btn) => {
     btn.addEventListener('click', () => {
       setCursorChatModel(btn.dataset.model || 'auto');
       closeCursorChatPickers();
@@ -1666,6 +1874,7 @@ async function loadCursorChatModels() {
   try {
     const data = await api('/cursor/models');
     cursorAvailableModels = normalizeCursorAvailableModels(data.models);
+    loadCursorModelVisibility();
     sanitizeCursorChatModelSelection();
     renderCursorChatModelMenu(cursorAvailableModels);
     syncCursorChatPickerLabels();
@@ -1687,6 +1896,7 @@ function bindCursorChatPickerEvents() {
   });
 
   bindCursorPromptPickerEvents();
+  bindCursorModelsModalEvents();
 
   document.querySelectorAll('#cursor-chat-mode-menu .cursor-chat-picker-option').forEach((btn) => {
     btn.addEventListener('click', () => {

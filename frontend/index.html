@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=123">
+  <link rel="stylesheet" href="styles.css?v=126">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -577,11 +577,9 @@
                             <path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
                           </svg>
                         </button>
-                        <div id="cursor-chat-model-menu" class="cursor-chat-picker-menu hidden" role="listbox" aria-label="Model">
-                          <button type="button" class="cursor-chat-picker-option active" data-model="auto" role="option">
-                            <span class="cursor-chat-picker-option-title" data-i18n="cursorChat.model.auto">Auto</span>
-                            <span class="cursor-chat-picker-option-desc" data-i18n="cursorChat.model.autoDesc">自动选择模型</span>
-                          </button>
+                        <div id="cursor-chat-model-menu" class="cursor-chat-picker-menu cursor-chat-model-menu hidden" role="listbox" aria-label="Model">
+                          <div id="cursor-chat-model-menu-scroll" class="cursor-chat-model-menu-scroll"></div>
+                          <button type="button" id="cursor-chat-model-config-btn" class="cursor-chat-model-config-btn" data-i18n="cursorChat.model.configure">配置显示模型</button>
                         </div>
                       </div>
                       <div class="cursor-chat-picker cursor-chat-prompt-picker" id="cursor-chat-prompt-picker">
@@ -1324,6 +1322,26 @@
         <div class="form-actions">
           <button type="button" id="cursor-prompts-save" class="btn btn-primary" data-i18n="cursorChat.promptsSave">保存</button>
           <button type="button" id="cursor-prompts-cancel" class="btn" data-i18n="cursorChat.promptsCancel">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cursor 模型显示配置 -->
+  <div id="cursor-models-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-cursor-models-modal></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 data-i18n="cursorChat.model.modalTitle">显示模型</h2>
+        <button type="button" class="modal-close" data-close-cursor-models-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint settings-section-hint" data-i18n="cursorChat.model.modalHint">勾选要在下拉框中显示的模型。默认按系列保留最新型号（GPT 2 个，Flash 等 3 个）。</p>
+        <div id="cursor-models-list" class="cursor-models-list"></div>
+        <div class="form-actions cursor-models-modal-actions">
+          <button type="button" id="cursor-models-reset" class="btn btn-sm" data-i18n="cursorChat.model.resetDefault">恢复默认</button>
+          <button type="button" id="cursor-models-save" class="btn btn-primary btn-sm" data-i18n="cursorChat.model.save">保存</button>
+          <button type="button" id="cursor-models-cancel" class="btn btn-sm" data-i18n="cursorChat.model.cancel">取消</button>
         </div>
       </div>
     </div>
@@ -2238,7 +2256,7 @@
   <script src="subtabs.js?v=23"></script>
   <script src="projects.js?v=26"></script>
   <script src="files.js?v=37"></script>
-  <script src="cursor.js?v=32"></script>
+  <script src="cursor.js?v=35"></script>
   <script src="code-search.js?v=1"></script>
   <script src="chatgpt.js?v=5"></script>
   <script src="netassist.js?v=1"></script>
