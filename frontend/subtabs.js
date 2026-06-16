@@ -433,3 +433,5 @@ window.reorderById = reorderById;
 window.sortByStoredTabOrder = sortByStoredTabOrder;
 window.saveTabOrder = saveTabOrder;
 window.initTabListDragReorder = initTabListDragReorder;
+window.getTabDropTarget = getTabDropTarget;
+window.positionTabDropIndicator = positionTabDropIndicator;

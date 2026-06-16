@@ -195,6 +195,7 @@ class TerminalPtyClient {
     this._pendingResize = null;
     this._lastResizeCols = 0;
     this._lastResizeRows = 0;
+    this.pendingCommand = null;
   }
 
   mount() {
@@ -398,6 +399,11 @@ class TerminalPtyClient {
       }
       if (this.shellLabel && msg.shell) {
         this.shellLabel.textContent = msg.shell;
+      }
+      if (this.pendingCommand) {
+        const cmd = this.pendingCommand;
+        this.pendingCommand = null;
+        requestAnimationFrame(() => this.sendInput(`${cmd}\r`));
       }
       return;
     }
@@ -695,6 +701,43 @@ function setTerminalCwd(path) {
   }
 }
 
+function runTerminalCommand(command, cwd) {
+  const cmd = (command || '').trim();
+  if (!cmd) return;
+  ensureTerminalTabManager();
+  if (typeof switchPage === 'function') switchPage('terminal');
+
+  const workCwd = (cwd || '').trim() || getProjectCwd() || '';
+  let attempts = 0;
+
+  const tryRun = () => {
+    attempts += 1;
+    const tab = terminalTabManager?.getActiveTab();
+    if (!tab) return;
+    const panel = terminalTabManager.panelsEl?.querySelector(`[data-id="${tab.id}"]`);
+    if (!panel) {
+      if (attempts < 30) requestAnimationFrame(tryRun);
+      return;
+    }
+
+    tab.cwd = workCwd;
+    tab.title = workCwd ? pathBasename(workCwd) : '终端';
+    persistTerminalTab(tab, { cwd: workCwd, title: tab.title });
+    setTerminalCwdField(panel, workCwd);
+
+    const client = getTerminalClient(tab);
+    if (!client) {
+      if (attempts < 30) requestAnimationFrame(tryRun);
+      return;
+    }
+
+    client.pendingCommand = cmd;
+    client.restart(workCwd);
+  };
+
+  requestAnimationFrame(tryRun);
+}
+
 function resetTerminalForProjectImpl() {
   if (!terminalTabManager) return;
   const cwd = getProjectCwd();
@@ -875,3 +918,4 @@ function refreshCodeTerminalForProject() {
 window.initCodeTerminalPanel = initCodeTerminalPanel;
 window.syncCodeTerminalCwd = syncCodeTerminalCwd;
 window.refreshCodeTerminalForProject = refreshCodeTerminalForProject;
+window.runTerminalCommand = runTerminalCommand;
