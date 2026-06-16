@@ -1,7 +1,9 @@
 """File shell operations: open, clipboard, recycle bin, properties."""
 
 import os
+import re
 import stat
+import fnmatch
 import subprocess
 import sys
 from datetime import datetime
@@ -291,3 +293,278 @@ def search_files(root: str, query: str, limit: int = 200) -> dict[str, Any]:
 
     walk(root_path)
     return {"root": str(root_path), "query": query.strip(), "results": results}
+
+
+CONTENT_SEARCH_SKIP_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".tif", ".tiff", ".avif",
+    ".mp3", ".mp4", ".mkv", ".avi", ".mov", ".wav", ".flac", ".zip", ".7z", ".rar",
+    ".gz", ".bz2", ".xz", ".tar", ".pdf", ".exe", ".dll", ".so", ".dylib", ".woff",
+    ".woff2", ".ttf", ".otf", ".eot", ".pyc", ".class", ".jar", ".wasm", ".bin",
+}
+
+CONTENT_SEARCH_MAX_FILE_BYTES = 2 * 1024 * 1024
+CONTENT_SEARCH_MAX_FILES = 8000
+CONTENT_SEARCH_DEFAULT_LIMIT = 300
+
+
+def _parse_glob_patterns(raw: str) -> list[str]:
+    return [part.strip() for part in (raw or "").split(",") if part.strip()]
+
+
+def _matches_glob(rel_path: str, pattern: str) -> bool:
+    norm = rel_path.replace("\\", "/")
+    name = norm.rsplit("/", 1)[-1]
+    pat = pattern.strip().replace("\\", "/")
+    if not pat:
+        return False
+    if pat.startswith("**/"):
+        pat = pat[3:]
+        return fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(norm, pat)
+    return fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(norm, pat)
+
+
+def _file_matches_filters(rel_path: str, include: list[str], exclude: list[str]) -> bool:
+    if exclude and any(_matches_glob(rel_path, pat) for pat in exclude):
+        return False
+    if not include:
+        return True
+    return any(_matches_glob(rel_path, pat) for pat in include)
+
+
+def _build_content_pattern(
+    query: str,
+    *,
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
+) -> re.Pattern[str]:
+    flags = 0 if case_sensitive else re.IGNORECASE
+    if regex:
+        try:
+            return re.compile(query, flags)
+        except re.error as exc:
+            raise HTTPException(400, f"无效的正则表达式: {exc}")
+    escaped = re.escape(query)
+    if whole_word:
+        escaped = rf"\b{escaped}\b"
+    return re.compile(escaped, flags)
+
+
+def _preserve_case_replace(source: str, replacement: str) -> str:
+    if not source:
+        return replacement
+    if source.isupper():
+        return replacement.upper()
+    if source.islower():
+        return replacement.lower()
+    if source[0].isupper() and source[1:].islower():
+        return replacement.capitalize()
+    return replacement
+
+
+def _is_probably_binary(raw: bytes) -> bool:
+    return b"\x00" in raw[:8192]
+
+
+def _iter_searchable_files(root_path: Path) -> list[Path]:
+    files: list[Path] = []
+    stack = [root_path]
+    while stack and len(files) < CONTENT_SEARCH_MAX_FILES:
+        current = stack.pop()
+        try:
+            items = sorted(current.iterdir(), key=lambda p: p.name.lower())
+        except (OSError, PermissionError):
+            continue
+        for item in items:
+            if should_skip_file_listing(item):
+                continue
+            name = item.name
+            if item.is_dir():
+                if name in SEARCH_SKIP_DIR_NAMES or name.startswith("."):
+                    continue
+                stack.append(item)
+                continue
+            if not item.is_file():
+                continue
+            ext = item.suffix.lower()
+            if ext in CONTENT_SEARCH_SKIP_EXTENSIONS:
+                continue
+            try:
+                if item.stat().st_size > CONTENT_SEARCH_MAX_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            files.append(item)
+            if len(files) >= CONTENT_SEARCH_MAX_FILES:
+                break
+    return files
+
+
+def search_file_contents(
+    root: str,
+    query: str,
+    *,
+    case_sensitive: bool = False,
+    whole_word: bool = False,
+    regex: bool = False,
+    include: str = "",
+    exclude: str = "",
+    limit: int = CONTENT_SEARCH_DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    root_path = Path(root).resolve()
+    if not root_path.exists():
+        raise HTTPException(404, f"路径不存在: {root_path}")
+    if not root_path.is_dir():
+        raise HTTPException(400, "路径不是目录")
+
+    q = (query or "").strip()
+    if not q:
+        return {"root": str(root_path), "query": "", "total_matches": 0, "files": []}
+
+    limit = max(1, min(limit, 1000))
+    include_patterns = _parse_glob_patterns(include)
+    exclude_patterns = _parse_glob_patterns(exclude)
+    pattern = _build_content_pattern(
+        q,
+        case_sensitive=case_sensitive,
+        whole_word=whole_word,
+        regex=regex,
+    )
+
+    files_out: list[dict[str, Any]] = []
+    total_matches = 0
+
+    for file_path in _iter_searchable_files(root_path):
+        try:
+            rel = file_path.relative_to(root_path).as_posix()
+        except ValueError:
+            rel = file_path.name
+        if not _file_matches_filters(rel, include_patterns, exclude_patterns):
+            continue
+        try:
+            raw = file_path.read_bytes()
+        except OSError:
+            continue
+        if _is_probably_binary(raw):
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", errors="replace")
+
+        file_matches: list[dict[str, Any]] = []
+        for line_no, line_text in enumerate(text.splitlines(), start=1):
+            for match in pattern.finditer(line_text):
+                if total_matches >= limit:
+                    break
+                preview = line_text.strip()
+                if len(preview) > 240:
+                    preview = preview[:240] + "…"
+                file_matches.append({
+                    "line": line_no,
+                    "column": match.start() + 1,
+                    "preview": preview,
+                    "match": match.group(0),
+                })
+                total_matches += 1
+            if total_matches >= limit:
+                break
+
+        if file_matches:
+            files_out.append({
+                "path": str(file_path),
+                "relative": rel,
+                "name": file_path.name,
+                "matches": file_matches,
+            })
+        if total_matches >= limit:
+            break
+
+    return {
+        "root": str(root_path),
+        "query": q,
+        "total_matches": total_matches,
+        "files": files_out,
+    }
+
+
+def replace_file_contents(
+    root: str,
+    query: str,
+    replacement: str,
+    *,
+    case_sensitive: bool = False,
+    whole_word: bool = False,
+    regex: bool = False,
+    preserve_case: bool = False,
+    include: str = "",
+    exclude: str = "",
+) -> dict[str, Any]:
+    root_path = Path(root).resolve()
+    if not root_path.exists():
+        raise HTTPException(404, f"路径不存在: {root_path}")
+    if not root_path.is_dir():
+        raise HTTPException(400, "路径不是目录")
+
+    q = (query or "").strip()
+    if not q:
+        raise HTTPException(400, "搜索内容不能为空")
+
+    include_patterns = _parse_glob_patterns(include)
+    exclude_patterns = _parse_glob_patterns(exclude)
+    pattern = _build_content_pattern(
+        q,
+        case_sensitive=case_sensitive,
+        whole_word=whole_word,
+        regex=regex,
+    )
+
+    changed_files = 0
+    total_replacements = 0
+    changed_paths: list[str] = []
+
+    for file_path in _iter_searchable_files(root_path):
+        try:
+            rel = file_path.relative_to(root_path).as_posix()
+        except ValueError:
+            rel = file_path.name
+        if not _file_matches_filters(rel, include_patterns, exclude_patterns):
+            continue
+        try:
+            raw = file_path.read_bytes()
+        except OSError:
+            continue
+        if _is_probably_binary(raw):
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", errors="replace")
+
+        if not pattern.search(text):
+            continue
+
+        if preserve_case:
+            def _repl(match: re.Match[str]) -> str:
+                return _preserve_case_replace(match.group(0), replacement)
+
+            new_text, count = pattern.subn(_repl, text)
+        else:
+            new_text, count = pattern.subn(replacement, text)
+
+        if count <= 0:
+            continue
+        try:
+            file_path.write_text(new_text, encoding="utf-8")
+        except OSError as exc:
+            raise HTTPException(400, f"写入失败 {file_path}: {exc}")
+        changed_files += 1
+        total_replacements += count
+        changed_paths.append(str(file_path))
+
+    return {
+        "ok": True,
+        "changed_files": changed_files,
+        "total_replacements": total_replacements,
+        "paths": changed_paths,
+    }
