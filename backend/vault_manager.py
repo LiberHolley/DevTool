@@ -219,6 +219,18 @@ def is_initialized() -> bool:
     return _vault_file().exists()
 
 
+def verify_master_password(master_password: str) -> dict:
+    if not is_initialized():
+        return {"verified": True, "initialized": False}
+    if not (master_password or "").strip():
+        raise HTTPException(400, "请输入密码库独立密码")
+    blob = _load_blob()
+    if not blob:
+        return {"verified": True, "initialized": False}
+    _decrypt_blob(blob, master_password)
+    return {"verified": True, "initialized": True}
+
+
 def get_status(token: Optional[str] = None) -> dict:
     unlocked = False
     entry_count = 0

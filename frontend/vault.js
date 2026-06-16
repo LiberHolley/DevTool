@@ -71,40 +71,66 @@ function vaultApi(path, options = {}) {
   return api(path, { ...options, headers });
 }
 
-function updateVaultSidebarStatusUnlocked(count) {
-  const el = document.getElementById('vault-sidebar-status');
-  if (!el) return;
-  el.dataset.i18nStatus = 'vault.status.unlocked';
-  el.dataset.i18nCount = String(count);
-  el.textContent = typeof t === 'function' ? t('vault.status.unlocked', { count }) : `（${count}）`;
-  el.className = 'nav-vault-status vault-unlocked';
+const VAULT_NAV_STATE_CLASSES = [
+  'vault-state-checking',
+  'vault-state-locked',
+  'vault-state-unlocked',
+];
+
+function setVaultNavState(state) {
+  const btn = document.getElementById('vault-sidebar-btn');
+  if (!btn) return;
+  VAULT_NAV_STATE_CLASSES.forEach((cls) => btn.classList.remove(cls));
+  let visual = 'checking';
+  if (state === 'unlocked') visual = 'unlocked';
+  else if (state === 'locked' || state === 'setup') visual = 'locked';
+  btn.classList.add(`vault-state-${visual}`);
+
+  const ariaStatusKeys = {
+    checking: 'vault.aria.checking',
+    locked: 'vault.aria.locked',
+    unlocked: 'vault.aria.unlocked',
+    setup: 'vault.aria.notSetup',
+    error: 'vault.aria.error',
+    notLoggedIn: 'vault.aria.notLoggedIn',
+  };
+  const label = typeof t === 'function' ? t('nav.vault') : '密码库';
+  const statusKey = ariaStatusKeys[state] || ariaStatusKeys.checking;
+  const status = typeof t === 'function' ? t(statusKey) : '';
+  btn.setAttribute('aria-label', status ? `${label}，${status}` : label);
 }
 
-function updateVaultSidebarStatus(i18nKey, state = '') {
-  const el = document.getElementById('vault-sidebar-status');
-  if (!el) return;
-  el.dataset.i18nStatus = i18nKey;
-  delete el.dataset.i18nCount;
-  el.textContent = typeof t === 'function' ? t(i18nKey) : i18nKey;
-  el.className = 'nav-vault-status' + (state ? ` ${state}` : '');
+function updateVaultSidebarStatusUnlocked() {
+  setVaultNavState('unlocked');
+}
+
+function updateVaultSidebarStatus(i18nKey) {
+  const map = {
+    'vault.status.notLoggedIn': 'notLoggedIn',
+    'vault.status.locked': 'locked',
+    'vault.status.notSetup': 'setup',
+    'vault.status.error': 'error',
+    'vault.status.checking': 'checking',
+  };
+  setVaultNavState(map[i18nKey] || 'checking');
 }
 
 async function refreshVaultStatus() {
   if (!getSessionToken()) {
-    updateVaultSidebarStatus('vault.status.notLoggedIn', 'vault-error');
+    updateVaultSidebarStatus('vault.status.notLoggedIn');
     return null;
   }
   try {
     const status = await api('/vault/status');
     vaultInitialized = status.initialized;
     if (status.initialized) {
-      updateVaultSidebarStatus('vault.status.locked', 'vault-locked');
+      updateVaultSidebarStatus('vault.status.locked');
     } else {
-      updateVaultSidebarStatus('vault.status.notSetup', 'vault-setup');
+      updateVaultSidebarStatus('vault.status.notSetup');
     }
     return status;
   } catch {
-    updateVaultSidebarStatus('vault.status.error', 'vault-error');
+    updateVaultSidebarStatus('vault.status.error');
     return null;
   }
 }
@@ -274,7 +300,7 @@ async function saveVaultEntry(entryId) {
     const idx = vaultEntries.findIndex((e) => e.id === entryId);
     if (idx >= 0) vaultEntries[idx] = updated;
     if (vaultToken) {
-      updateVaultSidebarStatusUnlocked(vaultEntries.length);
+      updateVaultSidebarStatusUnlocked();
     }
   } catch (err) {
     console.error('保存密码条目失败:', err);
@@ -748,7 +774,7 @@ async function loadVaultEntries() {
   vaultEntries = await vaultApi('/vault/entries');
   renderVaultTable();
   if (vaultToken) {
-    updateVaultSidebarStatusUnlocked(vaultEntries.length);
+    updateVaultSidebarStatusUnlocked();
   }
 }
 
@@ -947,11 +973,8 @@ whenUserSessionReady().then(() => {
 });
 
 document.addEventListener('localechange', () => {
-  const el = document.getElementById('vault-sidebar-status');
-  if (el?.dataset.i18nStatus === 'vault.status.unlocked' && el.dataset.i18nCount) {
-    updateVaultSidebarStatusUnlocked(Number(el.dataset.i18nCount) || vaultEntries.length);
-  } else if (vaultToken) {
-    updateVaultSidebarStatusUnlocked(vaultEntries.length);
+  if (vaultToken) {
+    updateVaultSidebarStatusUnlocked();
   } else {
     refreshVaultStatus();
   }
