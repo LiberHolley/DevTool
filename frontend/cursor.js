@@ -883,26 +883,32 @@ function getMonacoTheme() {
   return 'devtools-vs-dark';
 }
 
+function isWallpaperActive() {
+  return document.querySelector('.app-root')?.classList.contains('has-wallpaper');
+}
+
 function syncMonacoEditorThemes() {
   if (!window.monaco) return;
   const theme = document.documentElement.getAttribute('data-theme') || 'light';
   const isLight = LIGHT_EDITOR_THEMES.has(theme);
   const legibility = isWallpaperTextLegibilityActive();
+  const wallpaper = isWallpaperActive();
   const editorBgRaw = readWallpaperSurfaceColor('--surface-base', '#1e1e1e', 'background');
-  const editorBg = cssColorToMonacoHash(editorBgRaw, { property: 'background', backdrop: '#181a1f' });
+  const editorBgSolid = cssColorToMonacoHash(editorBgRaw, { property: 'background', backdrop: '#181a1f' });
+  const editorBg = wallpaper ? '#00000000' : editorBgSolid;
   const lineHl = cssColorToMonacoHash(
     readWallpaperSurfaceColor('--bg-hover', '#2a2d2e', 'background'),
-    { property: 'background', backdrop: editorBg },
+    { property: 'background', backdrop: wallpaper ? editorBgRaw : editorBgSolid },
   );
   const fg = cssColorToMonacoHash(
     readWallpaperSurfaceColor('--text-primary', '#d4d4d4', 'color'),
-    { property: 'color', backdrop: editorBg },
+    { property: 'color', backdrop: editorBgSolid },
   );
   const fgMuted = cssColorToMonacoHash(
     readWallpaperSurfaceColor('--text-muted', '#858585', 'color'),
-    { property: 'color', backdrop: editorBg },
+    { property: 'color', backdrop: editorBgSolid },
   );
-  const tokenRules = legibility ? getWallpaperMonacoTokenRules(isLight, editorBg) : [];
+  const tokenRules = legibility ? getWallpaperMonacoTokenRules(isLight, editorBgSolid) : [];
   const sharedColors = {
     'editor.background': editorBg,
     'editorGutter.background': editorBg,

@@ -398,6 +398,29 @@ body.app-wallpaper-active .command-palette-backdrop {
   background-color: transparent !important;
 }
 
+.app-root.has-wallpaper .cursor-editor-host,
+.app-root.has-wallpaper .knowledge-monaco-host {
+  background: var(--surface-base);
+}
+
+.app-root.has-wallpaper .cursor-editor-host :is(
+  .monaco-editor,
+  .monaco-editor .monaco-editor-background,
+  .monaco-editor .margin
+),
+.app-root.has-wallpaper .knowledge-monaco-host :is(
+  .monaco-editor,
+  .monaco-editor .monaco-editor-background,
+  .monaco-editor .margin
+) {
+  background-color: transparent !important;
+}
+
+.app-root.has-wallpaper .cursor-editor-host .minimap,
+.app-root.has-wallpaper .knowledge-monaco-host .minimap {
+  background-color: transparent !important;
+}
+
 .app-root.has-wallpaper .app :is(
   .nav-icon,
   .logo-icon,
