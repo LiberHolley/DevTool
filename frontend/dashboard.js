@@ -509,10 +509,14 @@ function stopSystemStatsPolling() {
   }
 }
 
-async function loadDashboardHelp() {
-  const loadingEl = document.getElementById('dashboard-help-loading');
-  const errorEl = document.getElementById('dashboard-help-error');
-  const contentEl = document.getElementById('dashboard-help-content');
+async function loadUserGuideInto(ids) {
+  const loadingEl = document.getElementById(ids.loading);
+  const errorEl = document.getElementById(ids.error);
+  const contentEl = document.getElementById(ids.content);
+
+  if (loadingEl) loadingEl.classList.remove('hidden');
+  if (errorEl) errorEl.classList.add('hidden');
+  if (contentEl) contentEl.classList.add('hidden');
 
   try {
     const data = await api('/help/user-guide');
@@ -549,10 +553,17 @@ async function loadDashboardHelp() {
   }
 }
 
+function initGuidePage() {
+  loadUserGuideInto({
+    loading: 'guide-loading',
+    error: 'guide-error',
+    content: 'guide-content',
+  });
+}
+
 function updateDashboard() {
   loadDashboardUser();
   loadDashboardApp();
-  loadDashboardHelp();
   if (document.getElementById('page-dashboard')?.classList.contains('active')) {
     loadSystemStats();
   }
@@ -561,3 +572,4 @@ function updateDashboard() {
 window.setDashboardHealthBadge = setDashboardHealthBadge;
 window.startPresencePolling = startPresencePolling;
 window.stopPresencePolling = stopPresencePolling;
+window.initGuidePage = initGuidePage;

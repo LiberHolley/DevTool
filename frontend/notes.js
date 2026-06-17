@@ -297,7 +297,7 @@ function bindNotesPageEvents() {
   setNotePreviewOpen(getNotePreviewOpenStored());
 
   initTabListDragReorder(document.getElementById('note-tabs'), {
-    itemSelector: '.note-tab',
+    itemSelector: '.entity-tab',
     getItemId: (el) => el.dataset.id,
     onReorder: (fromId, beforeId) => {
       notes = reorderById(notes, fromId, beforeId, (n) => n.id);
@@ -386,26 +386,18 @@ function renderNoteTabs() {
   const container = document.getElementById('note-tabs');
   if (!container) return;
 
-  if (!notes.length) {
-    container.innerHTML = '<span class="note-tabs-empty">点击 + 新建笔记</span>';
-    updateNotesEditorState();
-    return;
-  }
-
-  container.innerHTML = notes.map(n => `
-    <div class="note-tab ${n.id === activeNoteId ? 'active' : ''}" data-id="${n.id}" draggable="true">
-      <span class="note-tab-name">${escapeHtml(getNoteTabTitle(n))}</span>
-    </div>
-  `).join('');
-
-  container.querySelectorAll('.note-tab').forEach(tab => {
-    tab.addEventListener('click', () => switchNote(tab.dataset.id));
-    tab.addEventListener('dblclick', () => {
-      if (tab.dataset.id === activeNoteId) focusNoteTitle(true);
-      else switchNote(tab.dataset.id).then(() => focusNoteTitle(true));
-    });
+  renderEntityTabs(container, notes, {
+    activeId: activeNoteId,
+    getLabel: (n) => getNoteTabTitle(n),
+    emptyLabel: '点击 + 新建笔记',
   });
-
+  bindEntityTabClicks(container, {
+    onSwitch: (id) => switchNote(id),
+    onDblClick: (id) => {
+      if (id === activeNoteId) focusNoteTitle(true);
+      else switchNote(id).then(() => focusNoteTitle(true));
+    },
+  });
   updateNotesEditorState();
 }
 
@@ -572,7 +564,7 @@ async function closeNote(id) {
 
 if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
-    const tab = e.target.closest('.note-tab');
+    const tab = e.target.closest('.entity-tab');
     if (!tab || !tab.closest('#page-notes')) return null;
     const noteId = tab.dataset.id;
     return {

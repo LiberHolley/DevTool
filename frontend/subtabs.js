@@ -301,6 +301,81 @@ function saveTabOrder(orderKey, list, getId = (item) => item?.id) {
   uiSetProjectScoped(orderKey, list.map((item) => getId(item)));
 }
 
+function sortByStoredGlobalTabOrder(list, orderKey, getId = (item) => item?.id) {
+  if (!Array.isArray(list) || !orderKey || typeof uiGetGlobal !== 'function') return list;
+  const order = uiGetGlobal(orderKey);
+  if (!Array.isArray(order) || !order.length) return list;
+  const rank = new Map(order.map((id, idx) => [String(id), idx]));
+  return [...list].sort((a, b) => {
+    const ra = rank.has(String(getId(a))) ? rank.get(String(getId(a))) : 99999;
+    const rb = rank.has(String(getId(b))) ? rank.get(String(getId(b))) : 99999;
+    return ra - rb;
+  });
+}
+
+function saveGlobalTabOrder(orderKey, list, getId = (item) => item?.id) {
+  if (!orderKey || !Array.isArray(list) || typeof uiSetGlobal !== 'function') return;
+  uiSetGlobal(orderKey, list.map((item) => getId(item)));
+}
+
+/**
+ * Render entity tab strip items (boards, notes, gallery albums).
+ * Tab bar shell uses .entity-tabs-bar / .entity-tabs-list / .entity-tab-add in HTML.
+ */
+function renderEntityTabs(container, items, options = {}) {
+  if (!container) return;
+  const {
+    activeId,
+    getId = (item) => item?.id,
+    getLabel = (item) => item?.title || item?.name || '未命名',
+    getTooltip,
+    emptyLabel = '暂无项目',
+    tabClass = 'entity-tab',
+    nameClass = 'entity-tab-name',
+    emptyClass = 'entity-tabs-empty',
+    draggable = true,
+  } = options;
+
+  if (!items?.length) {
+    container.innerHTML = `<span class="${emptyClass}">${escapeHtml(emptyLabel)}</span>`;
+    return;
+  }
+
+  container.innerHTML = items.map((item) => {
+    const id = getId(item);
+    const idStr = String(id ?? '');
+    const active = idStr && String(activeId) === idStr;
+    const tooltip = getTooltip ? getTooltip(item) : '';
+    const tipAttr = tooltip ? ` title="${escapeAttr(tooltip)}"` : '';
+    return `
+    <div class="${tabClass}${active ? ' active' : ''}" data-id="${escapeAttr(idStr)}"${draggable ? ' draggable="true"' : ''}${tipAttr}>
+      <span class="${nameClass}">${escapeHtml(getLabel(item))}</span>
+    </div>
+  `;
+  }).join('');
+}
+
+function bindEntityTabClicks(container, options = {}) {
+  const {
+    tabSelector = '.entity-tab',
+    onSwitch,
+    onDblClick,
+  } = options;
+  if (!container || typeof onSwitch !== 'function') return;
+  container.querySelectorAll(tabSelector).forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const id = tab.dataset.id;
+      if (id) onSwitch(id);
+    });
+    if (onDblClick) {
+      tab.addEventListener('dblclick', () => {
+        const id = tab.dataset.id;
+        if (id) onDblClick(id);
+      });
+    }
+  });
+}
+
 function getTabDropTarget(container, clientX, dragId, itemSelector, getItemId) {
   const items = [...container.querySelectorAll(itemSelector)].filter((el) => getItemId(el) !== dragId);
   if (!items.length) return null;
@@ -432,6 +507,10 @@ function initTabListDragReorder(container, options = {}) {
 window.reorderById = reorderById;
 window.sortByStoredTabOrder = sortByStoredTabOrder;
 window.saveTabOrder = saveTabOrder;
+window.sortByStoredGlobalTabOrder = sortByStoredGlobalTabOrder;
+window.saveGlobalTabOrder = saveGlobalTabOrder;
+window.renderEntityTabs = renderEntityTabs;
+window.bindEntityTabClicks = bindEntityTabClicks;
 window.initTabListDragReorder = initTabListDragReorder;
 window.getTabDropTarget = getTabDropTarget;
 window.positionTabDropIndicator = positionTabDropIndicator;

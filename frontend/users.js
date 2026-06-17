@@ -19,6 +19,19 @@ let userDeleteVaultPassword = '';
 
 const ACCOUNT_DELETION_GRACE_DAYS = 7;
 
+const AVATAR_CROP_SIZE = 280;
+const AVATAR_OUTPUT_SIZE = 256;
+const AVATAR_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const SIDEBAR_USER_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 1.5c-2.67 0-8 1.34-8 4v1.5h16V13.5c0-2.66-5.33-4-8-4z"/></svg>';
+
+let avatarBlobCache = new Map();
+let avatarCropBound = false;
+let avatarCropState = null;
+let avatarCropDragging = false;
+let avatarCropDragLastX = 0;
+let avatarCropDragLastY = 0;
+let avatarCropFileUrl = null;
+
 function st(key, fallback) {
   return typeof t === 'function' ? t(key) : fallback;
 }
@@ -343,6 +356,364 @@ function setSidebarUserName(name) {
   if (typeof setActiveUserName === 'function') setActiveUserName(name);
   if (typeof renderChatGptMessages === 'function') renderChatGptMessages();
   if (typeof renderCursorChatMessages === 'function') renderCursorChatMessages();
+}
+
+function getAvatarAuthHeaders() {
+  const headers = {};
+  const token = getSessionToken();
+  if (token) headers['X-DevTool-Session'] = token;
+  const lanToken = typeof getLanToken === 'function' ? getLanToken() : '';
+  if (lanToken) headers['X-DevTool-Lan-Token'] = lanToken;
+  return headers;
+}
+
+function revokeAvatarBlob(userId) {
+  if (!userId) return;
+  const cached = avatarBlobCache.get(userId);
+  if (cached) URL.revokeObjectURL(cached);
+  avatarBlobCache.delete(userId);
+}
+
+function showAvatarImgFallback(imgEl, fallbackEl) {
+  if (imgEl) {
+    imgEl.removeAttribute('src');
+    imgEl.classList.add('hidden');
+  }
+  if (fallbackEl) fallbackEl.classList.remove('hidden');
+}
+
+async function loadAvatarIntoImg(imgEl, userId, force = false) {
+  if (!imgEl || !userId) return false;
+  const fallbackEl = imgEl.closest('.user-avatar-preview-wrap')
+    ? document.getElementById('user-settings-avatar-fallback')
+    : null;
+
+  if (!force && avatarBlobCache.has(userId)) {
+    const cached = avatarBlobCache.get(userId);
+    if (cached) {
+      imgEl.src = cached;
+      imgEl.classList.remove('hidden');
+      if (fallbackEl) fallbackEl.classList.add('hidden');
+      return true;
+    }
+    showAvatarImgFallback(imgEl, fallbackEl);
+    return false;
+  }
+
+  try {
+    const res = await fetch(`${API}/users/${encodeURIComponent(userId)}/avatar?t=${Date.now()}`, {
+      headers: getAvatarAuthHeaders(),
+    });
+    if (!res.ok) throw new Error('avatar load failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    if (avatarBlobCache.has(userId)) {
+      URL.revokeObjectURL(avatarBlobCache.get(userId));
+    }
+    avatarBlobCache.set(userId, url);
+    imgEl.src = url;
+    imgEl.classList.remove('hidden');
+    if (fallbackEl) fallbackEl.classList.add('hidden');
+    return true;
+  } catch {
+    avatarBlobCache.set(userId, null);
+    const isSettings = imgEl.closest('.user-avatar-preview-wrap');
+    if (isSettings) {
+      showAvatarImgFallback(imgEl, fallbackEl);
+    } else {
+      const iconWrap = imgEl.closest('.sidebar-user-icon');
+      if (iconWrap) iconWrap.innerHTML = SIDEBAR_USER_ICON_SVG;
+    }
+    return false;
+  }
+}
+
+function updateSidebarUserIcon(userId, hasAvatar) {
+  const iconWrap = document.querySelector('.sidebar-user-icon');
+  if (!iconWrap) return;
+  if (hasAvatar && userId) {
+    iconWrap.innerHTML = `<img alt="" class="sidebar-user-avatar-img" data-user-avatar-id="${escapeAttr(userId)}">`;
+    const img = iconWrap.querySelector('img');
+    if (img) loadAvatarIntoImg(img, userId, true);
+  } else {
+    iconWrap.innerHTML = SIDEBAR_USER_ICON_SVG;
+  }
+}
+
+function updateSettingsAvatarPreview(userId, hasAvatar) {
+  const imgEl = document.getElementById('user-settings-avatar-img');
+  const fallbackEl = document.getElementById('user-settings-avatar-fallback');
+  const removeBtn = document.getElementById('user-avatar-remove-btn');
+  if (!hasAvatar || !userId) {
+    showAvatarImgFallback(imgEl, fallbackEl);
+    if (removeBtn) removeBtn.classList.add('hidden');
+    return;
+  }
+  if (removeBtn) removeBtn.classList.remove('hidden');
+  if (imgEl) loadAvatarIntoImg(imgEl, userId, true);
+}
+
+function showAvatarCropError(message) {
+  const el = document.getElementById('avatar-crop-error');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    el.classList.remove('error');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+  el.classList.add('error');
+}
+
+function constrainAvatarCropOffset() {
+  if (!avatarCropState?.img) return;
+  const img = avatarCropState.img;
+  const s = avatarCropState.baseScale * avatarCropState.scale;
+  const dw = img.naturalWidth * s;
+  const dh = img.naturalHeight * s;
+  const minOx = (AVATAR_CROP_SIZE - dw) / 2;
+  const maxOx = -minOx;
+  const minOy = (AVATAR_CROP_SIZE - dh) / 2;
+  const maxOy = -minOy;
+  avatarCropState.offsetX = Math.min(maxOx, Math.max(minOx, avatarCropState.offsetX));
+  avatarCropState.offsetY = Math.min(maxOy, Math.max(minOy, avatarCropState.offsetY));
+}
+
+function renderAvatarCropCanvas() {
+  const canvas = document.getElementById('avatar-crop-canvas');
+  if (!canvas || !avatarCropState?.img) return;
+  const ctx = canvas.getContext('2d');
+  const img = avatarCropState.img;
+  const s = avatarCropState.baseScale * avatarCropState.scale;
+  const dw = img.naturalWidth * s;
+  const dh = img.naturalHeight * s;
+  const cx = (AVATAR_CROP_SIZE - dw) / 2 + avatarCropState.offsetX;
+  const cy = (AVATAR_CROP_SIZE - dh) / 2 + avatarCropState.offsetY;
+  ctx.clearRect(0, 0, AVATAR_CROP_SIZE, AVATAR_CROP_SIZE);
+  ctx.drawImage(img, cx, cy, dw, dh);
+}
+
+function exportCroppedAvatarBlob() {
+  if (!avatarCropState?.img) return null;
+  const img = avatarCropState.img;
+  const s = avatarCropState.baseScale * avatarCropState.scale;
+  const dw = img.naturalWidth * s;
+  const dh = img.naturalHeight * s;
+  const cx = (AVATAR_CROP_SIZE - dw) / 2 + avatarCropState.offsetX;
+  const cy = (AVATAR_CROP_SIZE - dh) / 2 + avatarCropState.offsetY;
+  const srcX = -cx / s;
+  const srcY = -cy / s;
+  const srcW = AVATAR_CROP_SIZE / s;
+  const srcH = AVATAR_CROP_SIZE / s;
+
+  const out = document.createElement('canvas');
+  out.width = AVATAR_OUTPUT_SIZE;
+  out.height = AVATAR_OUTPUT_SIZE;
+  const ctx = out.getContext('2d');
+  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, AVATAR_OUTPUT_SIZE, AVATAR_OUTPUT_SIZE);
+
+  return new Promise((resolve) => {
+    out.toBlob((blob) => resolve(blob), 'image/png');
+  });
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const comma = dataUrl.indexOf(',');
+      resolve(comma >= 0 ? dataUrl.slice(comma + 1) : '');
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function closeAvatarCropModal() {
+  const modal = document.getElementById('avatar-crop-modal');
+  if (modal) modal.classList.add('hidden');
+  showAvatarCropError('');
+  avatarCropDragging = false;
+  if (avatarCropFileUrl) {
+    URL.revokeObjectURL(avatarCropFileUrl);
+    avatarCropFileUrl = null;
+  }
+  avatarCropState = null;
+  const canvas = document.getElementById('avatar-crop-canvas');
+  if (canvas) {
+    canvas.classList.remove('is-dragging');
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, AVATAR_CROP_SIZE, AVATAR_CROP_SIZE);
+  }
+  const zoom = document.getElementById('avatar-crop-zoom');
+  if (zoom) zoom.value = '1';
+}
+
+function openAvatarCropModal(file) {
+  const modal = document.getElementById('avatar-crop-modal');
+  if (!modal || !file) return;
+  showAvatarCropError('');
+  if (avatarCropFileUrl) {
+    URL.revokeObjectURL(avatarCropFileUrl);
+    avatarCropFileUrl = null;
+  }
+
+  const img = new Image();
+  avatarCropFileUrl = URL.createObjectURL(file);
+  img.onload = () => {
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    if (!iw || !ih) {
+      showFieldMsg('user-settings-avatar-msg', st('settings.avatarInvalidFile', '请选择图片文件'));
+      URL.revokeObjectURL(avatarCropFileUrl);
+      avatarCropFileUrl = null;
+      return;
+    }
+    avatarCropState = {
+      img,
+      baseScale: Math.max(AVATAR_CROP_SIZE / iw, AVATAR_CROP_SIZE / ih),
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+    };
+    const zoom = document.getElementById('avatar-crop-zoom');
+    if (zoom) zoom.value = '1';
+    renderAvatarCropCanvas();
+    modal.classList.remove('hidden');
+  };
+  img.onerror = () => {
+    showFieldMsg('user-settings-avatar-msg', st('settings.avatarInvalidFile', '请选择图片文件'));
+    if (avatarCropFileUrl) {
+      URL.revokeObjectURL(avatarCropFileUrl);
+      avatarCropFileUrl = null;
+    }
+  };
+  img.src = avatarCropFileUrl;
+}
+
+async function applyAvatarCrop() {
+  const applyBtn = document.getElementById('avatar-crop-apply-btn');
+  if (!avatarCropState?.img) return;
+  if (applyBtn) applyBtn.disabled = true;
+  showAvatarCropError('');
+  try {
+    const blob = await exportCroppedAvatarBlob();
+    if (!blob) throw new Error(st('settings.avatarInvalidFile', '请选择图片文件'));
+    const base64 = await blobToBase64(blob);
+    const user = await api('/users/me/avatar', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image_base64: base64 }),
+    });
+    closeAvatarCropModal();
+    revokeAvatarBlob(user.id);
+    updateSidebarUserIcon(user.id, true);
+    updateSettingsAvatarPreview(user.id, true);
+    showFieldMsg('user-settings-avatar-msg', st('settings.avatarSaved', '头像已更新'), 'success');
+  } catch (err) {
+    showAvatarCropError(err.message);
+  } finally {
+    if (applyBtn) applyBtn.disabled = false;
+  }
+}
+
+async function removeUserAvatar() {
+  const confirmed = await showConfirm(st('settings.avatarRemoveConfirm', '确定移除当前头像？'));
+  if (!confirmed) return;
+  try {
+    const user = await api('/users/me/avatar', { method: 'DELETE' });
+    revokeAvatarBlob(user.id);
+    updateSidebarUserIcon(user.id, false);
+    updateSettingsAvatarPreview(user.id, false);
+    showFieldMsg('user-settings-avatar-msg', st('settings.avatarRemoved', '头像已移除'), 'success');
+  } catch (err) {
+    showFieldMsg('user-settings-avatar-msg', err.message);
+  }
+}
+
+function bindAvatarCropModal() {
+  if (avatarCropBound) return;
+  avatarCropBound = true;
+
+  document.querySelectorAll('[data-close-avatar-crop]').forEach((el) => {
+    el.addEventListener('click', closeAvatarCropModal);
+  });
+
+  document.getElementById('avatar-crop-apply-btn')?.addEventListener('click', applyAvatarCrop);
+
+  const zoom = document.getElementById('avatar-crop-zoom');
+  if (zoom) {
+    zoom.addEventListener('input', () => {
+      if (!avatarCropState) return;
+      avatarCropState.scale = Number(zoom.value) || 1;
+      constrainAvatarCropOffset();
+      renderAvatarCropCanvas();
+    });
+  }
+
+  const canvas = document.getElementById('avatar-crop-canvas');
+  if (canvas) {
+    const onPointerDown = (e) => {
+      if (!avatarCropState?.img) return;
+      avatarCropDragging = true;
+      avatarCropDragLastX = e.clientX;
+      avatarCropDragLastY = e.clientY;
+      canvas.classList.add('is-dragging');
+      if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    };
+    const onPointerMove = (e) => {
+      if (!avatarCropDragging || !avatarCropState) return;
+      avatarCropState.offsetX += e.clientX - avatarCropDragLastX;
+      avatarCropState.offsetY += e.clientY - avatarCropDragLastY;
+      avatarCropDragLastX = e.clientX;
+      avatarCropDragLastY = e.clientY;
+      constrainAvatarCropOffset();
+      renderAvatarCropCanvas();
+    };
+    const onPointerUp = (e) => {
+      if (!avatarCropDragging) return;
+      avatarCropDragging = false;
+      canvas.classList.remove('is-dragging');
+      if (canvas.releasePointerCapture) {
+        try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      }
+    };
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+  }
+}
+
+function bindAvatarUpload() {
+  const fileInput = document.getElementById('user-avatar-file-input');
+  const uploadBtn = document.getElementById('user-avatar-upload-btn');
+  const removeBtn = document.getElementById('user-avatar-remove-btn');
+
+  if (uploadBtn && fileInput) {
+    uploadBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        showFieldMsg('user-settings-avatar-msg', st('settings.avatarInvalidFile', '请选择图片文件'));
+        return;
+      }
+      if (file.size > AVATAR_MAX_UPLOAD_BYTES) {
+        showFieldMsg('user-settings-avatar-msg', st('settings.avatarFileTooLarge', '图片过大，请选择较小的文件'));
+        return;
+      }
+      showFieldMsg('user-settings-avatar-msg', '');
+      openAvatarCropModal(file);
+    });
+  }
+
+  removeBtn?.addEventListener('click', removeUserAvatar);
+  bindAvatarCropModal();
 }
 
 function showUserGate(defaultTab = 'create') {
@@ -796,9 +1167,11 @@ async function loadSidebarUser() {
   try {
     const user = await api('/users/me');
     setSidebarUserName(user.name);
+    updateSidebarUserIcon(user.id, user.has_avatar);
     if (user?.id && typeof setActiveUserId === 'function') setActiveUserId(user.id);
   } catch {
     setSidebarUserName('—');
+    updateSidebarUserIcon(null, false);
   }
 }
 
@@ -830,6 +1203,7 @@ function bindUsersPageEvents() {
   document.getElementById('user-settings-password-form').addEventListener('submit', saveUserSettingsPassword);
   document.getElementById('user-revoke-sessions-btn')?.addEventListener('click', revokeOtherUserSessions);
   bindUserDeleteAccountModal();
+  bindAvatarUpload();
 }
 
 function formatSessionTime(iso) {
@@ -933,6 +1307,7 @@ async function loadUserSettingsData() {
 
   showFieldMsg('user-settings-name-msg', '');
   showFieldMsg('user-settings-pwd-msg', '');
+  showFieldMsg('user-settings-avatar-msg', '');
   if (pwdForm) pwdForm.reset();
 
   if (idEl) idEl.textContent = '加载中…';
@@ -955,6 +1330,7 @@ async function loadUserSettingsData() {
       }
     }
     renderUserDeletionState(user);
+    updateSettingsAvatarPreview(user.id, user.has_avatar);
     if (createdEl) {
       createdEl.textContent = user.created_at && typeof formatDate === 'function'
         ? formatDate(user.created_at)

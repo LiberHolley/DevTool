@@ -38,6 +38,24 @@ def get_user_data_dir() -> Path:
     return data_dir
 
 
+def assert_user_scoped_path(path: str) -> Path:
+    """If path is under data/users/, it must belong to the current user."""
+    if not path or not str(path).strip():
+        raise HTTPException(400, "缺少路径")
+    target = Path(path).resolve()
+    try:
+        from user_manager import USERS_ROOT
+        if USERS_ROOT is not None:
+            users_root = USERS_ROOT.resolve()
+            if target.is_relative_to(users_root):
+                user_dir = get_user_data_dir().resolve()
+                if not target.is_relative_to(user_dir):
+                    raise HTTPException(403, "无权访问其他账号的数据")
+    except ValueError:
+        pass
+    return target
+
+
 def require_same_user(session_user_id: str, target_user_id: str) -> None:
     if session_user_id != target_user_id:
         raise HTTPException(403, "无权访问其他账号的数据")

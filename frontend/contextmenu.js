@@ -7,6 +7,7 @@ let appContextAction = null;
 const MIRROR_CLICK_SELECTOR = [
   'button:not([disabled])',
   '.nav-item',
+  '.entity-tab',
   '.note-tab',
   '.board-tab',
   '.subtab-item',

@@ -13,6 +13,7 @@ let knowledgePageBound = false;
 let knowledgePreviewOpen = false;
 let knowledgeEditor = null;
 let knowledgeEditorReady = false;
+let knowledgeExplorer = null;
 
 const KNOWLEDGE_PREVIEW_KEY = 'devtools_knowledge_preview_open';
 const KNOWLEDGE_ACTIVE_BASE_KEY = 'devtools_active_knowledge_base';
@@ -142,8 +143,8 @@ async function restoreKnowledgeActiveFile() {
     return;
   }
   ensureKnowledgeExpandedForFile(path);
-  const tree = document.getElementById('knowledge-file-tree');
-  if (tree) await restoreKnowledgeTreeExpandedState(tree);
+  initKnowledgeExplorer();
+  await knowledgeExplorer?.refresh();
   const opened = await openKnowledgeFile(path, { silent: true });
   if (!opened) clearStoredKnowledgeActiveFilePath();
 }
@@ -158,26 +159,7 @@ function bindKnowledgePageEvents() {
   });
   document.getElementById('knowledge-create-form')?.addEventListener('submit', submitKnowledgeCreate);
   document.getElementById('knowledge-import-form')?.addEventListener('submit', submitKnowledgeImport);
-  document.getElementById('knowledge-new-file')?.addEventListener('click', createKnowledgeFile);
-  document.getElementById('knowledge-new-folder')?.addEventListener('click', createKnowledgeFolder);
-  document.getElementById('knowledge-refresh-tree')?.addEventListener('click', () => refreshKnowledgeFileTree());
   document.getElementById('knowledge-save-btn')?.addEventListener('click', () => flushKnowledgeSave());
-
-  const searchInput = document.getElementById('knowledge-search-input');
-  searchInput?.addEventListener('input', () => {
-    if (!searchInput.value.trim()) clearKnowledgeSearchResults();
-  });
-  searchInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      runKnowledgeSearch(searchInput.value.trim());
-      return;
-    }
-    if (e.key === 'Escape') {
-      searchInput.value = '';
-      clearKnowledgeSearchResults();
-    }
-  });
 
   document.getElementById('knowledge-preview-toggle')?.addEventListener('click', () => {
     setKnowledgePreviewOpen(!knowledgePreviewOpen);
@@ -207,58 +189,36 @@ function bindKnowledgePageEvents() {
   });
 }
 
-function clearKnowledgeSearchResults() {
-  const tree = document.getElementById('knowledge-file-tree');
-  const results = document.getElementById('knowledge-search-results');
-  if (results) {
-    results.classList.add('hidden');
-    results.innerHTML = '';
-  }
-  if (tree) tree.classList.remove('hidden');
-}
-
-async function runKnowledgeSearch(q) {
-  const tree = document.getElementById('knowledge-file-tree');
-  const results = document.getElementById('knowledge-search-results');
-  if (!results) return;
-  if (!q) {
-    clearKnowledgeSearchResults();
-    return;
-  }
-  if (tree) tree.classList.add('hidden');
-  results.classList.remove('hidden');
-  results.innerHTML = '<div class="cursor-tree-loading">…</div>';
-  try {
-    const data = await api(`/knowledge/search?q=${encodeURIComponent(q)}&limit=30`);
-    const items = (data.results || []).filter((r) => r.type === 'knowledge_file' || r.type === 'knowledge_base');
-    if (!items.length) {
-      results.innerHTML = '<div class="cursor-tree-empty">无匹配文档</div>';
-      return;
-    }
-    results.innerHTML = items.map((item) => `
-      <button type="button" class="cursor-search-result-row knowledge-search-item" data-base="${escapeAttr(item.base_id || '')}" data-path="${escapeAttr(item.path || '')}" data-type="${escapeAttr(item.type)}">
-        <span class="cursor-tree-icon" aria-hidden="true">${item.type === 'knowledge_base' ? '📚' : '📄'}</span>
-        <span class="cursor-search-result-main">
-          <span class="cursor-search-result-name">${escapeHtml(item.title || '')}</span>
-          <span class="cursor-search-result-path">${escapeHtml(item.subtitle || '')}</span>
-        </span>
-      </button>
-    `).join('');
-    results.querySelectorAll('.knowledge-search-item').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const baseId = btn.dataset.base;
-        const path = btn.dataset.path;
-        const type = btn.dataset.type;
-        if (baseId) await selectKnowledgeBase(baseId);
-        if (type === 'knowledge_file' && path) await openKnowledgeFile(path);
-        const input = document.getElementById('knowledge-search-input');
-        if (input) input.value = '';
-        clearKnowledgeSearchResults();
-      });
-    });
-  } catch (e) {
-    results.innerHTML = `<div class="cursor-tree-error">${escapeHtml(e.message)}</div>`;
-  }
+function initKnowledgeExplorer() {
+  if (knowledgeExplorer) return knowledgeExplorer;
+  const mount = document.querySelector('#page-knowledge .code-explorer-sidebar');
+  if (!mount || typeof createWorkspaceExplorer !== 'function') return null;
+  knowledgeExplorer = createWorkspaceExplorer(mount, {
+    showRootEntry: true,
+    getRootLabel: () => getActiveKnowledgeBase()?.name || '根目录',
+    enableFileDrag: false,
+    getWorkspaceRoot: () => knowledgeWorkspaceRoot,
+    expandedDirs: knowledgeExpandedDirs,
+    saveExpandedDirs: saveKnowledgeExpandedDirs,
+    getFocusedDir: () => knowledgeFocusedDir,
+    setFocusedDir: (p) => {
+      knowledgeFocusedDir = p;
+      updateKnowledgeStatusBar();
+    },
+    onOpenFile: (path) => openKnowledgeFile(path),
+    onRefreshEditorFile: async (path) => {
+      if (!path || !knowledgeOpenFiles.has(path)) return;
+      try {
+        const data = await api(`/files/text?path=${encodeURIComponent(path)}`);
+        const entry = knowledgeOpenFiles.get(path);
+        if (!entry?.model) return;
+        entry.model.setValue(data.content || '');
+        entry.dirty = false;
+        renderKnowledgeEditorTabs();
+      } catch { /* stale buffer */ }
+    },
+  });
+  return knowledgeExplorer;
 }
 
 function switchKnowledgeModalTab(tab) {
@@ -309,6 +269,12 @@ async function submitKnowledgeImport(e) {
     await showAlert('请填写名称并选择文件夹');
     return;
   }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  const prevLabel = submitBtn?.textContent;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = typeof t === 'function' ? t('knowledge.importing') : '正在复制文件夹到服务器…';
+  }
   try {
     const base = await api('/knowledge/import', {
       method: 'POST',
@@ -318,8 +284,24 @@ async function submitKnowledgeImport(e) {
     closeKnowledgeModal();
     await loadKnowledgeBases();
     selectKnowledgeBase(base.id);
+    const stats = base.import_stats;
+    if (stats && (stats.failed_count > 0 || stats.skipped_dirs > 0 || stats.skipped_files > 0)) {
+      const skipped = (stats.skipped_dirs || 0) + (stats.skipped_files || 0);
+      const msg = typeof t === 'function'
+        ? t('knowledge.importPartial')
+            .replace('{copied}', String(stats.copied_files || 0))
+            .replace('{skipped}', String(skipped))
+            .replace('{failed}', String(stats.failed_count || 0))
+        : `已复制 ${stats.copied_files || 0} 个文件，跳过 ${skipped} 项，${stats.failed_count || 0} 个文件无法读取。`;
+      await showAlert(msg);
+    }
   } catch (err) {
     await showAlert(`导入失败: ${err.message}`);
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      if (prevLabel) submitBtn.textContent = prevLabel;
+    }
   }
 }
 
@@ -538,6 +520,8 @@ async function loadKnowledgeBases() {
       clearAllKnowledgeOpenFiles();
       updateKnowledgeEmptyState();
       updateKnowledgeShellState();
+      knowledgeExplorer?.clearFileSearch();
+      if (knowledgeExplorer?.els?.fileTree) knowledgeExplorer.els.fileTree.innerHTML = '';
       return;
     }
     const stored = loadStoredActiveKnowledgeId();
@@ -549,8 +533,8 @@ async function loadKnowledgeBases() {
       selectKnowledgeBase(first?.id);
     }
   } catch (e) {
-    const tree = document.getElementById('knowledge-file-tree');
-    if (tree) tree.innerHTML = `<div class="cursor-tree-error">${escapeHtml(e.message)}</div>`;
+    initKnowledgeExplorer();
+    knowledgeExplorer?.showError(e.message);
   }
 }
 
@@ -585,8 +569,11 @@ async function selectKnowledgeBase(id) {
   updateKnowledgeEmptyState();
   updateKnowledgeShellState();
   if (base.missing) {
-    const tree = document.getElementById('knowledge-file-tree');
-    if (tree) tree.innerHTML = `<div class="cursor-tree-error">文件夹不存在</div>`;
+    initKnowledgeExplorer();
+    const msg = base.managed === false
+      ? (typeof t === 'function' ? t('knowledge.missingLegacy') : '此知识库曾关联本地文件夹，已不再支持。请删除后重新从文件夹导入。')
+      : (typeof t === 'function' ? t('knowledge.missingManaged') : '知识库数据不存在');
+    knowledgeExplorer?.showError(msg);
     return;
   }
   try {
@@ -605,166 +592,19 @@ function updateKnowledgeEmptyState() {
   if (!knowledgeBases.length) {
     overlay.classList.remove('hidden');
     overlay.querySelector('.knowledge-empty-message').textContent =
-      '点击顶部 + 创建知识库，或导入本地文件夹';
+      '点击顶部 + 创建知识库，或从本地文件夹复制导入';
     return;
   }
   overlay.classList.add('hidden');
 }
 
 async function refreshKnowledgeFileTree() {
-  const tree = document.getElementById('knowledge-file-tree');
-  const base = getActiveKnowledgeBase();
-  if (!tree || !base || base.missing || !knowledgeWorkspaceRoot) return;
-
-  tree.innerHTML = '<div class="cursor-tree-loading">加载中…</div>';
-  try {
-    const data = await api(`/files?path=${encodeURIComponent(knowledgeWorkspaceRoot)}`);
-    tree.innerHTML = '';
-    const rootNode = createKnowledgeTreeNode({
-      name: base.name || '根目录',
-      path: knowledgeWorkspaceRoot,
-      is_dir: true,
-    }, 0, true);
-    tree.appendChild(rootNode);
-    const children = rootNode.querySelector('.cursor-tree-children');
-    if (children) {
-      appendKnowledgeTreeEntries(children, data.entries || [], 1);
-      children.classList.remove('hidden');
-      children.dataset.loaded = '1';
-      const row = rootNode.querySelector('.cursor-tree-row');
-      if (row) row.querySelector('.cursor-tree-chevron').textContent = '▼';
-    }
-    bindKnowledgeTreeEvents(tree);
-    await restoreKnowledgeTreeExpandedState(tree);
-    knowledgeExpandedDirs.add(knowledgeWorkspaceRoot);
-  } catch (err) {
-    tree.innerHTML = `<div class="cursor-tree-error">${escapeHtml(err.message)}</div>`;
-  }
-}
-
-function createKnowledgeTreeNode(entry, depth, isRoot = false) {
-  const pad = 8 + depth * 14;
-  if (entry.is_dir) {
-    const node = document.createElement('div');
-    node.className = 'cursor-tree-node cursor-tree-dir';
-    node.dataset.path = entry.path;
-    node.dataset.depth = String(depth);
-    const label = isRoot ? entry.name : entry.name;
-    node.innerHTML = `
-      <button type="button" class="cursor-tree-row" style="padding-left:${pad}px">
-        <span class="cursor-tree-chevron" aria-hidden="true">${isRoot ? '▼' : '▶'}</span>
-        <span class="cursor-tree-icon" aria-hidden="true">📁</span>
-        <span class="cursor-tree-label">${escapeHtml(label)}</span>
-      </button>
-      <div class="cursor-tree-children ${isRoot ? '' : 'hidden'}"></div>
-    `;
-    return node;
-  }
-
-  const fileNode = document.createElement('div');
-  fileNode.className = 'cursor-tree-node cursor-tree-file';
-  fileNode.dataset.path = entry.path;
-  fileNode.innerHTML = `
-    <button type="button" class="cursor-tree-row" style="padding-left:${pad}px">
-      <span class="cursor-tree-chevron placeholder" aria-hidden="true"></span>
-      <span class="cursor-tree-icon" aria-hidden="true">📄</span>
-      <span class="cursor-tree-label">${escapeHtml(entry.name)}</span>
-    </button>
-  `;
-  return fileNode;
-}
-
-function appendKnowledgeTreeEntries(parentEl, entries, depth) {
-  entries.forEach((entry) => {
-    parentEl.appendChild(createKnowledgeTreeNode(entry, depth));
-  });
-}
-
-async function restoreKnowledgeTreeExpandedState(tree) {
-  const paths = [...knowledgeExpandedDirs]
-    .filter((p) => p && p !== knowledgeWorkspaceRoot)
-    .sort((a, b) => a.length - b.length);
-  for (const path of paths) {
-    const node = [...tree.querySelectorAll('.cursor-tree-dir')].find((n) => n.dataset.path === path);
-    if (!node) continue;
-    const children = node.querySelector('.cursor-tree-children');
-    if (children?.classList.contains('hidden')) {
-      await expandKnowledgeTreeNode(node);
-    }
-  }
-}
-
-function bindKnowledgeTreeEvents(container) {
-  container.querySelectorAll('.cursor-tree-row').forEach((row) => {
-    row.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const node = row.parentElement;
-      if (!node) return;
-      const path = node.dataset.path;
-      if (node.classList.contains('cursor-tree-file')) {
-        await openKnowledgeFile(path);
-        highlightKnowledgeTreeFile(path);
-        return;
-      }
-      knowledgeFocusedDir = path;
-      updateKnowledgeStatusBar();
-      const children = node.querySelector('.cursor-tree-children');
-      const expanded = children && !children.classList.contains('hidden');
-      if (expanded) {
-        children.classList.add('hidden');
-        row.querySelector('.cursor-tree-chevron').textContent = '▶';
-        knowledgeExpandedDirs.delete(path);
-        saveKnowledgeExpandedDirs();
-      } else {
-        await expandKnowledgeTreeNode(node);
-      }
-    });
-  });
-}
-
-async function expandKnowledgeTreeNode(node) {
-  if (!node) return;
-  const path = node.dataset.path;
-  const children = node.querySelector('.cursor-tree-children');
-  const row = node.querySelector('.cursor-tree-row');
-  if (!children || !row) return;
-
-  if (children.dataset.loaded === '1' && children.children.length) {
-    children.classList.remove('hidden');
-    row.querySelector('.cursor-tree-chevron').textContent = '▼';
-    knowledgeExpandedDirs.add(path);
-    saveKnowledgeExpandedDirs();
-    return;
-  }
-
-  children.innerHTML = '<div class="cursor-tree-loading">…</div>';
-  children.classList.remove('hidden');
-  row.querySelector('.cursor-tree-chevron').textContent = '▼';
-
-  try {
-    const data = await api(`/files?path=${encodeURIComponent(path)}`);
-    const depth = parseInt(node.dataset.depth || '0', 10) + 1;
-    children.innerHTML = '';
-    appendKnowledgeTreeEntries(children, data.entries || [], depth);
-    children.dataset.loaded = '1';
-    bindKnowledgeTreeEvents(children);
-    knowledgeExpandedDirs.add(path);
-    saveKnowledgeExpandedDirs();
-  } catch (err) {
-    children.innerHTML = `<div class="cursor-tree-error">${escapeHtml(err.message)}</div>`;
-  }
+  initKnowledgeExplorer();
+  await knowledgeExplorer?.refresh();
 }
 
 function highlightKnowledgeTreeFile(path) {
-  const tree = document.getElementById('knowledge-file-tree');
-  if (!tree) return;
-  tree.querySelectorAll('.cursor-tree-row.active').forEach((r) => r.classList.remove('active'));
-  tree.querySelectorAll('.cursor-tree-file').forEach((node) => {
-    if (node.dataset.path === path) {
-      const row = node.querySelector('.cursor-tree-row');
-      if (row) row.classList.add('active');
-    }
-  });
+  knowledgeExplorer?.highlightFile(path);
 }
 
 function renderKnowledgeEditorTabs() {
@@ -910,60 +750,9 @@ async function flushKnowledgeSave() {
   }
 }
 
-function knowledgeCreateParentPath() {
-  return knowledgeFocusedDir || knowledgeWorkspaceRoot;
-}
-
-async function createKnowledgeFile() {
-  const base = getActiveKnowledgeBase();
-  if (!base || base.missing) return;
-  const name = await showPrompt('', '', {
-    title: '新文件',
-    message: '新文件名（例如 notes.md）',
-  });
-  if (!name?.trim()) return;
-  const parent = knowledgeCreateParentPath();
-  const sep = parent.includes('/') ? '/' : '\\';
-  const path = parent.endsWith(sep) ? parent + name.trim() : parent + sep + name.trim();
-  try {
-    await api('/files/new', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, content: '' }),
-    });
-    await refreshKnowledgeFileTree();
-    await openKnowledgeFile(path);
-  } catch (e) {
-    await showAlert(`创建失败: ${e.message}`);
-  }
-}
-
-async function createKnowledgeFolder() {
-  const base = getActiveKnowledgeBase();
-  if (!base || base.missing) return;
-  const name = await showPrompt('', '', {
-    title: '新文件夹',
-    message: '新文件夹名称',
-  });
-  if (!name?.trim()) return;
-  const parent = knowledgeCreateParentPath();
-  const sep = parent.includes('/') ? '/' : '\\';
-  const path = parent.endsWith(sep) ? parent + name.trim() : parent + sep + name.trim();
-  try {
-    await api('/files/mkdir', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
-    });
-    knowledgeFocusedDir = path;
-    await refreshKnowledgeFileTree();
-  } catch (e) {
-    await showAlert(`创建失败: ${e.message}`);
-  }
-}
-
 async function initKnowledgePage() {
   bindKnowledgePageEvents();
+  initKnowledgeExplorer();
   knowledgePreviewOpen = getKnowledgePreviewOpenStored();
   setKnowledgePreviewOpen(knowledgePreviewOpen);
   await loadKnowledgeBases();
@@ -1015,7 +804,7 @@ if (typeof registerAppContextHandler === 'function') {
       };
     }
 
-    const row = e.target.closest('#knowledge-file-tree .cursor-tree-row');
+    const row = e.target.closest('#page-knowledge .workspace-explorer .cursor-tree-row');
     if (!row) return null;
     const node = row.parentElement;
     if (!node?.dataset.path) return null;

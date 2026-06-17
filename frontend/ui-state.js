@@ -306,6 +306,14 @@ function migrateLegacyLocalStorageToUiState() {
     if (Number.isFinite(n)) uiSetGlobal('cursor_chat_width_legacy', n);
   }
 
+  const legacyBg = localStorage.getItem('devtools_background');
+  if (legacyBg && uiGetGlobal('background') === undefined) {
+    try {
+      const parsed = JSON.parse(legacyBg);
+      if (parsed && typeof parsed === 'object') uiSetGlobal('background', parsed);
+    } catch { /* ignore */ }
+  }
+
   uiSetGlobal('_legacy_migrated', true);
 }
 
@@ -319,6 +327,10 @@ function syncGlobalPrefsToLocalStorage() {
   for (const [lsKey, uiPath] of stringKeys) {
     const v = uiGetGlobal(uiPath);
     if (v !== undefined && v !== null && v !== '') localStorage.setItem(lsKey, String(v));
+  }
+  const bg = uiGetGlobal('background');
+  if (bg !== undefined && bg !== null) {
+    localStorage.setItem('devtools_background', JSON.stringify(bg));
   }
 }
 

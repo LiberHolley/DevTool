@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 import shutil
 import threading
@@ -123,12 +124,14 @@ def _validate_new_password(password: str) -> str:
 
 def _public_user(user: dict) -> dict:
     deletion_at = user.get("deletion_at")
+    uid = user["id"]
     return {
-        "id": user["id"],
+        "id": uid,
         "name": user["name"],
         "created_at": user.get("created_at"),
         "updated_at": user.get("updated_at"),
         "has_password": bool(user.get("password_hash")),
+        "has_avatar": user_has_avatar(uid),
         "locale": _resolve_user_locale(user),
         "deletion_pending": bool(deletion_at),
         "deletion_scheduled_at": user.get("deletion_scheduled_at"),
@@ -193,6 +196,11 @@ def _resolve_user_locale(user: dict) -> str:
 
 
 SUPPORTED_LOCALES = ("zh", "en")
+AVATAR_FILENAME = "avatar.png"
+MAX_AVATAR_BYTES = 2 * 1024 * 1024
+BACKGROUNDS_DIR_NAME = "backgrounds"
+MAX_BACKGROUND_BYTES = 8 * 1024 * 1024
+_BACKGROUND_SAFE_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}\.(png|jpg|jpeg|webp|gif)$", re.I)
 
 
 def _user_dir(user_id: str) -> Path:
@@ -203,6 +211,149 @@ def get_user_data_dir_by_id(user_id: str) -> Path:
     path = _user_dir(user_id)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _avatar_path(user_id: str) -> Path:
+    return _user_dir(user_id) / AVATAR_FILENAME
+
+
+def user_has_avatar(user_id: str) -> bool:
+    return _avatar_path(user_id).is_file()
+
+
+def get_user_avatar_path(user_id: str) -> Optional[Path]:
+    path = _avatar_path(user_id)
+    return path if path.is_file() else None
+
+
+def _is_valid_avatar_image(raw: bytes) -> bool:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    if len(raw) >= 3 and raw[:3] == b"\xff\xd8\xff":
+        return True
+    return False
+
+
+def set_user_avatar(session_user_id: str, raw: bytes) -> dict:
+    if not raw:
+        raise HTTPException(400, "图片数据为空")
+    if len(raw) > MAX_AVATAR_BYTES:
+        raise HTTPException(400, "图片过大")
+    if not _is_valid_avatar_image(raw):
+        raise HTTPException(400, "无效的图片格式，请使用 PNG 或 JPEG")
+    user_dir = _user_dir(session_user_id)
+    user_dir.mkdir(parents=True, exist_ok=True)
+    _avatar_path(session_user_id).write_bytes(raw)
+    user = get_public_user_by_id(session_user_id)
+    if not user:
+        raise HTTPException(404, "账号不存在")
+    return _public_user(user)
+
+
+def delete_user_avatar(session_user_id: str) -> dict:
+    path = _avatar_path(session_user_id)
+    if path.is_file():
+        path.unlink()
+    user = get_public_user_by_id(session_user_id)
+    if not user:
+        raise HTTPException(404, "账号不存在")
+    return _public_user(user)
+
+
+def _pack_avatar_b64(user_dir: Path) -> Optional[str]:
+    avatar_path = user_dir / AVATAR_FILENAME
+    if avatar_path.is_file():
+        return base64.b64encode(avatar_path.read_bytes()).decode("ascii")
+    return None
+
+
+def _restore_avatar_from_bundle(user_dir: Path, bundle: dict) -> None:
+    avatar_b64 = bundle.get("avatar")
+    if not avatar_b64:
+        return
+    try:
+        raw = base64.b64decode(avatar_b64, validate=True)
+    except (ValueError, TypeError):
+        return
+    if raw and _is_valid_avatar_image(raw):
+        user_dir.mkdir(parents=True, exist_ok=True)
+        (user_dir / AVATAR_FILENAME).write_bytes(raw)
+
+
+def _backgrounds_dir(user_id: str) -> Path:
+    return _user_dir(user_id) / BACKGROUNDS_DIR_NAME
+
+
+def _is_valid_background_image(raw: bytes) -> bool:
+    if _is_valid_avatar_image(raw):
+        return True
+    if len(raw) >= 12 and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return True
+    if raw.startswith(b"GIF87a") or raw.startswith(b"GIF89a"):
+        return True
+    return False
+
+
+def _background_extension(raw: bytes) -> str:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if len(raw) >= 3 and raw[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if len(raw) >= 12 and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return ".webp"
+    if raw.startswith(b"GIF87a") or raw.startswith(b"GIF89a"):
+        return ".gif"
+    return ".png"
+
+
+def _safe_background_filename(name: str) -> Optional[str]:
+    name = (name or "").strip().replace("\\", "/").split("/")[-1]
+    if not name or not _BACKGROUND_SAFE_NAME.match(name):
+        return None
+    return name
+
+
+def list_user_backgrounds(user_id: str) -> dict:
+    bg_dir = _backgrounds_dir(user_id)
+    files: list[dict[str, str]] = []
+    if bg_dir.is_dir():
+        for path in sorted(bg_dir.iterdir()):
+            if path.is_file() and _safe_background_filename(path.name):
+                files.append({"id": path.name, "name": path.name})
+    return {"files": files}
+
+
+def get_user_background_path(user_id: str, filename: str) -> Optional[Path]:
+    safe = _safe_background_filename(filename)
+    if not safe:
+        return None
+    path = _backgrounds_dir(user_id) / safe
+    return path if path.is_file() else None
+
+
+def upload_user_background(session_user_id: str, raw: bytes) -> dict:
+    if not raw:
+        raise HTTPException(400, "图片数据为空")
+    if len(raw) > MAX_BACKGROUND_BYTES:
+        raise HTTPException(400, "图片过大")
+    if not _is_valid_background_image(raw):
+        raise HTTPException(400, "无效的图片格式")
+    ext = _background_extension(raw)
+    filename = f"bg_{uuid.uuid4().hex}{ext}"
+    bg_dir = _backgrounds_dir(session_user_id)
+    bg_dir.mkdir(parents=True, exist_ok=True)
+    (bg_dir / filename).write_bytes(raw)
+    return {"id": filename, "name": filename}
+
+
+def delete_user_background(session_user_id: str, filename: str) -> dict:
+    safe = _safe_background_filename(filename)
+    if not safe:
+        raise HTTPException(400, "无效的文件名")
+    path = _backgrounds_dir(session_user_id) / safe
+    if path.is_file():
+        path.unlink()
+    return {"ok": True, "id": safe}
 
 
 def _load_sessions_from_disk() -> None:
@@ -815,7 +966,12 @@ def _pack_user_data(
                 if icon_file.is_file():
                     icons[icon_file.name] = base64.b64encode(icon_file.read_bytes()).decode("ascii")
 
-    return {"files": files, "vault_enc": vault_enc, "icons": icons}
+    return {
+        "files": files,
+        "vault_enc": vault_enc,
+        "icons": icons,
+        "avatar": _pack_avatar_b64(user_dir),
+    }
 
 
 def export_user_config(
@@ -861,6 +1017,7 @@ def export_user_config(
         "files": packed["files"],
         "vault_enc": packed["vault_enc"],
         "icons": packed["icons"],
+        "avatar": packed.get("avatar"),
     }
 
 
@@ -885,6 +1042,8 @@ def _restore_user_data(user_id: str, bundle: dict) -> None:
             if data:
                 (icons_dir / filename).write_bytes(base64.b64decode(data))
 
+    _restore_avatar_from_bundle(user_dir, bundle)
+
 
 def _merge_user_data(user_id: str, bundle: dict) -> None:
     user_dir = _user_dir(user_id)
@@ -905,6 +1064,8 @@ def _merge_user_data(user_id: str, bundle: dict) -> None:
         for filename, data in icons.items():
             if data:
                 (icons_dir / filename).write_bytes(base64.b64decode(data))
+
+    _restore_avatar_from_bundle(user_dir, bundle)
 
 
 def import_config_into_current(session_user_id: str, bundle: dict, password: str) -> dict:

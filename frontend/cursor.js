@@ -9,6 +9,7 @@ let activeFilePath = null;
 let workspaceRoot = '';
 let cursorFocusedDir = '';
 let expandedDirs = new Set();
+let codeExplorer = null;
 
 let cursorFolders = [];
 let activeCursorFolderId = null;
@@ -758,9 +759,39 @@ function setCursorEmptyMessage(msg) {
 }
 
 async function initCursorPage() {
+  initCodeExplorer();
   await refreshCursorAccount();
   await loadCursorFolders({ force: false });
   refreshCodeGitStatus();
+}
+
+function initCodeExplorer() {
+  if (codeExplorer) return codeExplorer;
+  const mount = document.querySelector('#page-code .code-explorer-sidebar');
+  if (!mount || typeof createWorkspaceExplorer !== 'function') return null;
+  codeExplorer = createWorkspaceExplorer(mount, {
+    showRootEntry: false,
+    enableFileDrag: true,
+    getWorkspaceRoot: () => workspaceRoot,
+    expandedDirs,
+    saveExpandedDirs,
+    getFocusedDir: () => cursorFocusedDir,
+    setFocusedDir: (p) => { cursorFocusedDir = p; },
+    onOpenFile: (path, reveal) => openCursorFile(path, reveal),
+    onRefreshEditorFile: async (path) => {
+      if (!path || !openFiles.has(path)) return;
+      try {
+        const data = await api(`/files/text?path=${encodeURIComponent(path)}`);
+        const entry = openFiles.get(path);
+        if (!entry?.model) return;
+        entry.model.setValue(data.content || '');
+        entry.dirty = false;
+        renderCursorTabs();
+      } catch { /* stale buffer */ }
+    },
+    workspaceChangedEvent: 'code-workspace-changed',
+  });
+  return codeExplorer;
 }
 
 async function loadCursorFolders(options = {}) {
@@ -851,14 +882,14 @@ async function applyActiveCursorFolder() {
   if (!folder || folder.missing) {
     workspaceRoot = '';
     document.dispatchEvent(new CustomEvent('code-workspace-changed', { detail: { root: '' } }));
-    clearCursorFileSearch();
+    codeExplorer?.clearFileSearch();
     clearAllOpenFiles();
     tabChatStore = new Map();
     cursorChatActiveTabPath = null;
     cursorChatMessages = [];
     cursorChatRunningTabPath = null;
-    const tree = document.getElementById('cursor-file-tree');
-    if (tree) tree.innerHTML = '';
+    codeExplorer?.showError('');
+    if (codeExplorer?.els?.fileTree) codeExplorer.els.fileTree.innerHTML = '';
     if (typeof syncCodeTerminalCwd === 'function') syncCodeTerminalCwd('');
     renderCursorChatMessages();
     renderCursorChatQueue();
@@ -979,8 +1010,7 @@ async function removeCursorFolder(folderId) {
   } else {
     workspaceRoot = '';
     clearAllOpenFiles();
-    const tree = document.getElementById('cursor-file-tree');
-    if (tree) tree.innerHTML = '';
+    if (codeExplorer?.els?.fileTree) codeExplorer.els.fileTree.innerHTML = '';
     updateCursorShellState();
   }
 }
@@ -3047,301 +3077,16 @@ async function refreshCursorPage() {
 }
 
 async function refreshCursorFileTree() {
-  clearCursorFileSearch();
-  const tree = document.getElementById('cursor-file-tree');
-  if (!tree || !workspaceRoot) return;
-  tree.innerHTML = '<div class="cursor-tree-loading">加载中…</div>';
-
-  try {
-    const data = await api(`/files?path=${encodeURIComponent(workspaceRoot)}`);
-    tree.innerHTML = '';
-    appendTreeEntries(tree, data.entries || [], 0);
-    bindTreeEvents(tree);
-    await restoreTreeExpandedState(tree);
-  } catch (err) {
-    tree.innerHTML = `<div class="cursor-tree-error">${escapeHtml(err.message)}</div>`;
-  }
+  initCodeExplorer();
+  await codeExplorer?.refresh();
 }
 
-function createFileTreeNode(entry, depth) {
-  const pad = 8 + depth * 14;
-  if (entry.is_dir) {
-    const node = document.createElement('div');
-    node.className = 'cursor-tree-node cursor-tree-dir';
-    node.dataset.path = entry.path;
-    node.dataset.depth = String(depth);
-    node.innerHTML = `
-      <button type="button" class="cursor-tree-row" style="padding-left:${pad}px">
-        <span class="cursor-tree-chevron" aria-hidden="true">▶</span>
-        <span class="cursor-tree-icon" aria-hidden="true">📁</span>
-        <span class="cursor-tree-label">${escapeHtml(entry.name)}</span>
-      </button>
-      <div class="cursor-tree-children hidden"></div>
-    `;
-    return node;
-  }
-
-  const fileNode = document.createElement('div');
-  fileNode.className = 'cursor-tree-node cursor-tree-file';
-  fileNode.dataset.path = entry.path;
-  fileNode.draggable = true;
-  fileNode.addEventListener('dragstart', (e) => {
-    if (!entry.path) return;
-    e.dataTransfer?.setData('application/x-devtool-path', entry.path);
-    e.dataTransfer?.setData('text/plain', entry.path);
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
-  });
-  fileNode.innerHTML = `
-    <button type="button" class="cursor-tree-row" style="padding-left:${pad}px">
-      <span class="cursor-tree-chevron placeholder" aria-hidden="true"></span>
-      <span class="cursor-tree-icon" aria-hidden="true">📄</span>
-      <span class="cursor-tree-label">${escapeHtml(entry.name)}</span>
-    </button>
-  `;
-  return fileNode;
-}
-
-function appendTreeEntries(parentEl, entries, depth) {
-  entries.forEach((entry) => {
-    parentEl.appendChild(createFileTreeNode(entry, depth));
-  });
-}
-
-async function restoreTreeExpandedState(tree) {
-  const paths = [...expandedDirs]
-    .filter((p) => p && p !== workspaceRoot)
-    .sort((a, b) => a.length - b.length);
-  for (const path of paths) {
-    const node = [...tree.querySelectorAll('.cursor-tree-dir')].find((n) => n.dataset.path === path);
-    if (!node) continue;
-    const children = node.querySelector('.cursor-tree-children');
-    if (children?.classList.contains('hidden')) {
-      await expandTreeNode(node);
-    }
-  }
-}
-
-function bindTreeEvents(tree) {
-  tree.querySelectorAll('.cursor-tree-row').forEach((row) => {
-    row.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const node = row.parentElement;
-      if (!node) return;
-      const path = node.dataset.path;
-      if (node.classList.contains('cursor-tree-file')) {
-        cursorFocusedDir = path.replace(/[/\\][^/\\]+$/, '') || workspaceRoot;
-        await openCursorFile(path);
-        highlightTreeFile(path);
-        return;
-      }
-      cursorFocusedDir = path;
-      const children = node.querySelector('.cursor-tree-children');
-      const expanded = children && !children.classList.contains('hidden');
-      if (expanded) {
-        children.classList.add('hidden');
-        row.querySelector('.cursor-tree-chevron').textContent = '▶';
-        expandedDirs.delete(path);
-        saveExpandedDirs();
-      } else {
-        await expandTreeNode(node);
-      }
-    });
-  });
-}
-
-async function expandTreeNode(node) {
-  if (!node) return;
-  const path = node.dataset.path;
-  const children = node.querySelector('.cursor-tree-children');
-  const row = node.querySelector('.cursor-tree-row');
-  if (!children || !row) return;
-
-  if (children.dataset.loaded === '1' && children.children.length) {
-    children.classList.remove('hidden');
-    row.querySelector('.cursor-tree-chevron').textContent = '▼';
-    expandedDirs.add(path);
-    saveExpandedDirs();
-    return;
-  }
-
-  children.innerHTML = '<div class="cursor-tree-loading">…</div>';
-  children.classList.remove('hidden');
-  row.querySelector('.cursor-tree-chevron').textContent = '▼';
-
-  try {
-    const data = await api(`/files?path=${encodeURIComponent(path)}`);
-    const depth = parseInt(node.dataset.depth || '0', 10) + 1;
-    children.innerHTML = '';
-    (data.entries || []).forEach((entry) => {
-      children.appendChild(createFileTreeNode(entry, depth));
-    });
-    children.dataset.loaded = '1';
-    bindTreeEvents(children);
-    expandedDirs.add(path);
-    saveExpandedDirs();
-  } catch (err) {
-    children.innerHTML = `<div class="cursor-tree-error">${escapeHtml(err.message)}</div>`;
-  }
+function clearCursorFileSearch() {
+  codeExplorer?.clearFileSearch();
 }
 
 function highlightTreeFile(path) {
-  document.querySelectorAll('.cursor-tree-row.active').forEach((r) => r.classList.remove('active'));
-  document.querySelectorAll('.cursor-tree-file').forEach((node) => {
-    if (node.dataset.path === path) {
-      const row = node.querySelector('.cursor-tree-row');
-      if (row) row.classList.add('active');
-    }
-  });
-}
-
-function cursorCreateParentPath() {
-  return cursorFocusedDir || workspaceRoot;
-}
-
-async function createCursorFile() {
-  if (!workspaceRoot) return;
-  const name = await showPrompt('', '', {
-    title: '新文件',
-    message: '新文件名',
-  });
-  if (!name?.trim()) return;
-  const parent = cursorCreateParentPath();
-  const sep = parent.includes('/') ? '/' : '\\';
-  const path = parent.endsWith(sep) ? parent + name.trim() : `${parent}${sep}${name.trim()}`;
-  try {
-    await api('/files/new', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, content: '' }),
-    });
-    await refreshCursorFileTree();
-    await openCursorFile(path);
-  } catch (err) {
-    await showAlert(`创建失败: ${err.message}`);
-  }
-}
-
-async function createCursorFolder() {
-  if (!workspaceRoot) return;
-  const name = await showPrompt('', '', {
-    title: '新文件夹',
-    message: '新文件夹名称',
-  });
-  if (!name?.trim()) return;
-  const parent = cursorCreateParentPath();
-  const sep = parent.includes('/') ? '/' : '\\';
-  const path = parent.endsWith(sep) ? parent + name.trim() : `${parent}${sep}${name.trim()}`;
-  try {
-    await api('/files/mkdir', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
-    });
-    cursorFocusedDir = path;
-    expandedDirs.add(parent);
-    saveExpandedDirs();
-    await refreshCursorFileTree();
-  } catch (err) {
-    await showAlert(`创建失败: ${err.message}`);
-  }
-}
-
-let cursorFileSearchToken = 0;
-
-function clearCursorFileSearch() {
-  cursorFileSearchToken += 1;
-  const input = document.getElementById('cursor-file-search');
-  const results = document.getElementById('cursor-file-search-results');
-  const tree = document.getElementById('cursor-file-tree');
-  if (input) input.value = '';
-  if (results) {
-    results.innerHTML = '';
-    results.classList.add('hidden');
-  }
-  tree?.classList.remove('hidden');
-}
-
-function setCursorFileSearchMode(active) {
-  const tree = document.getElementById('cursor-file-tree');
-  const results = document.getElementById('cursor-file-search-results');
-  if (!tree || !results) return;
-  tree.classList.toggle('hidden', active);
-  results.classList.toggle('hidden', !active);
-}
-
-function renderCursorFileSearchResults(items, query) {
-  const results = document.getElementById('cursor-file-search-results');
-  if (!results) return;
-  if (!items.length) {
-    const emptyText = typeof t === 'function' ? t('code.explorerSearchNoResults') : '未找到匹配文件';
-    results.innerHTML = `<div class="cursor-tree-empty">${escapeHtml(emptyText)}</div>`;
-    setCursorFileSearchMode(true);
-    return;
-  }
-  results.innerHTML = items.map((item) => `
-    <button type="button" class="cursor-search-result-row" data-path="${escapeAttr(item.path)}" title="${escapeAttr(item.path)}">
-      <span class="cursor-tree-icon" aria-hidden="true">📄</span>
-      <span class="cursor-search-result-main">
-        <span class="cursor-search-result-name">${escapeHtml(item.name)}</span>
-        <span class="cursor-search-result-path">${escapeHtml(item.relative || item.name)}</span>
-      </span>
-    </button>
-  `).join('');
-  results.querySelectorAll('.cursor-search-result-row').forEach((row) => {
-    row.addEventListener('click', async () => {
-      await openCursorFile(row.dataset.path || '');
-      highlightTreeFile(row.dataset.path || '');
-    });
-  });
-  setCursorFileSearchMode(true);
-}
-
-async function runCursorFileSearch(query) {
-  const q = String(query || '').trim();
-  if (!q) {
-    clearCursorFileSearch();
-    return;
-  }
-  if (!workspaceRoot) return;
-
-  const token = ++cursorFileSearchToken;
-  const results = document.getElementById('cursor-file-search-results');
-  if (results) {
-    results.innerHTML = '<div class="cursor-tree-loading">…</div>';
-    setCursorFileSearchMode(true);
-  }
-
-  try {
-    const data = await api(`/files/search?path=${encodeURIComponent(workspaceRoot)}&q=${encodeURIComponent(q)}&limit=200`);
-    if (token !== cursorFileSearchToken) return;
-    renderCursorFileSearchResults(data.results || [], q);
-  } catch (err) {
-    if (token !== cursorFileSearchToken) return;
-    if (results) {
-      results.innerHTML = `<div class="cursor-tree-error">${escapeHtml(err.message)}</div>`;
-      setCursorFileSearchMode(true);
-    }
-  }
-}
-
-function bindCursorFileSearchEvents() {
-  const input = document.getElementById('cursor-file-search');
-  if (!input) return;
-  input.addEventListener('input', () => {
-    if (!input.value.trim()) clearCursorFileSearch();
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      runCursorFileSearch(input.value);
-      return;
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      clearCursorFileSearch();
-      input.blur();
-    }
-  });
+  codeExplorer?.highlightFile(path);
 }
 
 async function openCursorFile(path, reveal = null) {
@@ -3507,10 +3252,6 @@ function bindCursorEvents() {
     if (typeof switchPage === 'function') switchPage('repos');
   });
   document.getElementById('cursor-save-btn')?.addEventListener('click', () => saveCursorFile(activeFilePath));
-  document.getElementById('cursor-refresh-tree-btn')?.addEventListener('click', () => refreshCursorFileTree());
-  document.getElementById('cursor-new-file-btn')?.addEventListener('click', () => createCursorFile());
-  document.getElementById('cursor-new-folder-btn')?.addEventListener('click', () => createCursorFolder());
-  bindCursorFileSearchEvents();
   document.getElementById('cursor-folder-add')?.addEventListener('click', openCursorFolderAddModal);
   document.getElementById('cursor-folder-add-cancel')?.addEventListener('click', closeCursorFolderAddModal);
   document.getElementById('cursor-folder-add-form')?.addEventListener('submit', submitCursorFolderAdd);
@@ -3569,7 +3310,7 @@ if (typeof registerAppContextHandler === 'function') {
         },
       };
     }
-    const row = e.target.closest('.cursor-tree-row');
+    const row = e.target.closest('#page-code .workspace-explorer .cursor-tree-row');
     if (!row || !row.closest('#page-code')) return null;
     const node = row.parentElement;
     if (!node) return null;

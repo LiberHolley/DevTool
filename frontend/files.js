@@ -47,7 +47,9 @@ const FILES_VIEW_MODES = ['details', 'icons-md', 'thumb', 'masonry'];
 const FILES_MASONRY_MIN_COL_WIDTH = 168;
 const FILES_MASONRY_GAP = 12;
 const filesMasonryLayoutTimers = new Map();
+const filesMasonryLayoutRaf = new Map();
 const filesMasonryResizeObservers = new Map();
+const filesMasonryResizeWidths = new Map();
 const FILES_VIEW_LEGACY_MAP = {
   list: 'details',
   'icons-sm': 'icons-md',
@@ -367,10 +369,22 @@ function isFileItemVisibleInList(item, list) {
   return er.bottom > sr.top && er.top < sr.bottom && er.right > sr.left && er.left < sr.right;
 }
 
-function getThumbSize(viewMode) {
+/** Lower score = load sooner. Off-screen items use a large sentinel. */
+function scoreThumbLoadPriority(item, list) {
+  if (!item || !list) return 1e9;
+  const er = item.getBoundingClientRect();
+  const sr = list.getBoundingClientRect();
+  if (er.bottom <= sr.top || er.top >= sr.bottom || er.right <= sr.left || er.left >= sr.right) {
+    return 1e9;
+  }
+  const topInView = Math.max(0, er.top - sr.top);
+  return topInView * 10000 + er.left;
+}
+
+function getThumbSize(viewMode, panelEl) {
   if (viewMode === 'details') return 32;
   if (viewMode === 'thumb') return 256;
-  if (viewMode === 'masonry') return 384;
+  if (viewMode === 'masonry') return 256;
   return 48;
 }
 
@@ -469,8 +483,13 @@ function scheduleFilesMasonryLayout(panelEl) {
   if (prev) clearTimeout(prev);
   filesMasonryLayoutTimers.set(key, setTimeout(() => {
     filesMasonryLayoutTimers.delete(key);
-    layoutFilesMasonry(panelEl);
-  }, 80));
+    const prevRaf = filesMasonryLayoutRaf.get(key);
+    if (prevRaf) cancelAnimationFrame(prevRaf);
+    filesMasonryLayoutRaf.set(key, requestAnimationFrame(() => {
+      filesMasonryLayoutRaf.delete(key);
+      layoutFilesMasonry(panelEl);
+    }));
+  }, 150));
 }
 
 function bindFilesMasonryResize(panelEl) {
@@ -481,9 +500,18 @@ function bindFilesMasonryResize(panelEl) {
   const existing = filesMasonryResizeObservers.get(key);
   if (existing) existing.disconnect();
 
-  const observer = new ResizeObserver(() => {
+  filesMasonryResizeWidths.set(key, list.clientWidth);
+
+  const observer = new ResizeObserver((entries) => {
     if (!list.classList.contains('view-masonry')) return;
-    scheduleFilesMasonryLayout(panelEl);
+    for (const entry of entries) {
+      const w = entry.contentRect.width;
+      const last = filesMasonryResizeWidths.get(key) || 0;
+      if (Math.abs(w - last) < 2) continue;
+      filesMasonryResizeWidths.set(key, w);
+      scheduleFilesMasonryLayout(panelEl);
+      break;
+    }
   });
   observer.observe(list);
   filesMasonryResizeObservers.set(key, observer);
@@ -767,7 +795,8 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
     filesThumbObservers.delete(key);
   }
 
-  const size = getThumbSize(viewMode);
+  const lazyOnly = panelEl.dataset.panelKey === 'gallery';
+  const size = getThumbSize(viewMode, panelEl);
   const entryMap = new Map((entries || []).map((e) => [e.path, e]));
   const items = panelEl.querySelectorAll('.file-item');
   const pending = [];
@@ -802,7 +831,6 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
       applyFileThumbImageFit(img, viewMode);
       if (fallback) fallback.classList.add('hidden');
       item.dataset.thumbLoaded = '1';
-      if (viewMode === 'masonry') scheduleFilesMasonryLayout(panelEl);
     } catch {
       if (fallback) {
         fallback.classList.remove('hidden');
@@ -821,33 +849,66 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
     }
   };
 
+  const maxConcurrent = lazyOnly ? 2 : (viewMode === 'masonry' ? 3 : 4);
+  let activeLoads = 0;
+  const thumbPriorityQueue = [];
+  let scheduleMasonryAfterQueue = viewMode === 'masonry' && !lazyOnly;
+
+  const enqueueThumbLoad = (data) => {
+    if (data.item.dataset.thumbLoaded === '1' || data.item.dataset.thumbLoading === '1') return;
+    if (thumbPriorityQueue.some((e) => e.data.item === data.item)) return;
+    const priority = scoreThumbLoadPriority(data.item, list);
+    thumbPriorityQueue.push({ data, priority });
+    thumbPriorityQueue.sort((a, b) => a.priority - b.priority);
+    pumpThumbLoads();
+  };
+
+  const onThumbQueueIdle = () => {
+    if (scheduleMasonryAfterQueue) {
+      scheduleMasonryAfterQueue = false;
+      scheduleFilesMasonryLayout(panelEl);
+    }
+  };
+
+  const pumpThumbLoads = () => {
+    while (activeLoads < maxConcurrent && thumbPriorityQueue.length) {
+      const { data } = thumbPriorityQueue.shift();
+      activeLoads += 1;
+      loadOne(data).finally(() => {
+        activeLoads -= 1;
+        pumpThumbLoads();
+        if (activeLoads === 0 && thumbPriorityQueue.length === 0) onThumbQueueIdle();
+      });
+    }
+    if (activeLoads === 0 && thumbPriorityQueue.length === 0) onThumbQueueIdle();
+  };
+
   const observer = new IntersectionObserver((records) => {
-    records.forEach((rec) => {
-      if (!rec.isIntersecting) return;
+    const visibleRecords = records
+      .filter((rec) => rec.isIntersecting)
+      .sort((a, b) => scoreThumbLoadPriority(a.target, list) - scoreThumbLoadPriority(b.target, list));
+    visibleRecords.forEach((rec) => {
       const data = pending.find((p) => p.item === rec.target);
-      if (data) loadOne(data);
+      if (data) enqueueThumbLoad(data);
       observer.unobserve(rec.target);
     });
-  }, { root: list, rootMargin: '120px', threshold: 0.01 });
+  }, { root: list, rootMargin: lazyOnly ? '80px' : '120px', threshold: 0.01 });
 
   filesThumbObservers.set(key, observer);
 
   pending.forEach(({ item }) => observer.observe(item));
 
-  const visible = pending.filter(({ item }) => isFileItemVisibleInList(item, list));
-  const hidden = pending.filter(({ item }) => !isFileItemVisibleInList(item, list));
-  const ordered = [...visible, ...hidden];
+  const visibleFirst = pending
+    .filter(({ item }) => scoreThumbLoadPriority(item, list) < 1e9)
+    .sort((a, b) => scoreThumbLoadPriority(a.item, list) - scoreThumbLoadPriority(b.item, list));
+  visibleFirst.forEach((data) => enqueueThumbLoad(data));
 
-  const concurrency = 4;
-  let cursor = 0;
-  async function worker() {
-    while (cursor < ordered.length) {
-      const job = ordered[cursor++];
-      await loadOne(job);
-    }
+  if (!lazyOnly) {
+    const hiddenLater = pending
+      .filter(({ item }) => scoreThumbLoadPriority(item, list) >= 1e9)
+      .sort((a, b) => Number(a.item.dataset.masonryOrder || 0) - Number(b.item.dataset.masonryOrder || 0));
+    hiddenLater.forEach((data) => enqueueThumbLoad(data));
   }
-  await Promise.all(Array.from({ length: Math.min(concurrency, ordered.length) }, () => worker()));
-  if (viewMode === 'masonry') scheduleFilesMasonryLayout(panelEl);
 }
 
 function hideFilesContextMenu() {

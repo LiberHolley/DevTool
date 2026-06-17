@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=128">
+  <link rel="stylesheet" href="styles.css?v=137">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -120,6 +120,7 @@
   </div>
 
   <div class="app-root">
+  <div id="app-wallpaper" class="app-wallpaper" aria-hidden="true"></div>
   <div id="remote-access-banner" class="remote-access-banner hidden" role="status">
     <span>你正在通过局域网访问 DevTool：终端、命令与文件操作均在<strong>服务端电脑</strong>上执行，而非本机。</span>
   </div>
@@ -131,6 +132,17 @@
       <span class="logo-icon" aria-hidden="true">⚡</span>
       <span class="logo-text">DevTool</span>
     </button>
+    <div class="logo-row-actions" id="logo-row-actions">
+      <button type="button" id="locale-toggle-btn" class="logo-action-btn locale-toggle-btn" data-i18n-title="locale.switch" data-i18n-aria-label="locale.switch" title="切换语言" aria-label="切换语言" aria-haspopup="true" aria-expanded="false">
+        <svg class="logo-action-icon locale-toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button type="button" id="guide-toggle-btn" class="logo-action-btn locale-toggle-btn" data-i18n-title="nav.guide" data-i18n-aria-label="nav.guide" title="使用指南" aria-label="使用指南">
+        <span class="logo-action-glyph" aria-hidden="true">?</span>
+      </button>
+    </div>
     </div>
 
     <!-- 当前项目（全局唯一上下文） -->
@@ -216,12 +228,6 @@
         </span>
         <span id="sidebar-user-name" class="sidebar-user-name">—</span>
       </button>
-      <button type="button" id="locale-toggle-btn" class="locale-toggle-btn sidebar-footer-locale" data-i18n-title="locale.switch" data-i18n-aria-label="locale.switch" title="切换语言" aria-label="切换语言" aria-haspopup="true" aria-expanded="false">
-        <svg class="locale-toggle-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
-          <path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-        </svg>
-      </button>
       </div>
     </div>
   </aside>
@@ -261,6 +267,27 @@
           </header>
 
           <div class="dashboard-grid">
+            <div class="dashboard-row-top">
+            <article class="dashboard-card dashboard-card-user">
+              <header class="dashboard-card-header">
+                <span class="dashboard-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                    <circle cx="8" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div>
+                  <h2 class="dashboard-card-title">当前用户</h2>
+                  <p class="dashboard-card-desc">本机登录的 DevTool 账号与项目</p>
+                </div>
+              </header>
+              <div class="dashboard-card-body">
+                <div id="dashboard-user-loading" class="dashboard-card-loading">加载中…</div>
+                <div id="dashboard-user-error" class="dashboard-card-error hidden"></div>
+                <dl id="dashboard-user-list" class="dashboard-kv-list hidden"></dl>
+              </div>
+            </article>
+
             <article class="dashboard-card dashboard-card-online">
               <header class="dashboard-card-header dashboard-card-header-split">
                 <div class="dashboard-card-header-left">
@@ -277,30 +304,14 @@
                 </div>
                 <span id="dashboard-online-updated" class="dashboard-stats-meta">—</span>
               </header>
-              <div id="dashboard-online-loading" class="dashboard-card-loading">加载中…</div>
-              <div id="dashboard-online-error" class="dashboard-card-error hidden"></div>
-              <div id="dashboard-online-content" class="dashboard-online-body hidden">
-                <div id="dashboard-online-stats" class="dashboard-online-stats"></div>
-                <div id="dashboard-online-list" class="dashboard-online-list"></div>
-              </div>
-            </article>
-
-            <article class="dashboard-card dashboard-card-user">
-              <header class="dashboard-card-header">
-                <span class="dashboard-card-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
-                    <circle cx="8" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.2"/>
-                    <path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-                  </svg>
-                </span>
-                <div>
-                  <h2 class="dashboard-card-title">当前用户</h2>
-                  <p class="dashboard-card-desc">本机登录的 DevTool 账号与项目</p>
+              <div class="dashboard-card-body">
+                <div id="dashboard-online-loading" class="dashboard-card-loading">加载中…</div>
+                <div id="dashboard-online-error" class="dashboard-card-error hidden"></div>
+                <div id="dashboard-online-content" class="dashboard-online-body hidden">
+                  <div id="dashboard-online-stats" class="dashboard-online-stats"></div>
+                  <div id="dashboard-online-list" class="dashboard-online-list"></div>
                 </div>
-              </header>
-              <div id="dashboard-user-loading" class="dashboard-card-loading">加载中…</div>
-              <div id="dashboard-user-error" class="dashboard-card-error hidden"></div>
-              <dl id="dashboard-user-list" class="dashboard-kv-list hidden"></dl>
+              </div>
             </article>
 
             <article class="dashboard-card dashboard-card-app">
@@ -316,10 +327,13 @@
                   <p class="dashboard-card-desc">全局配置与运行环境</p>
                 </div>
               </header>
-              <div id="dashboard-app-loading" class="dashboard-card-loading">加载中…</div>
-              <div id="dashboard-app-error" class="dashboard-card-error hidden"></div>
-              <dl id="dashboard-app-list" class="dashboard-kv-list hidden"></dl>
+              <div class="dashboard-card-body">
+                <div id="dashboard-app-loading" class="dashboard-card-loading">加载中…</div>
+                <div id="dashboard-app-error" class="dashboard-card-error hidden"></div>
+                <dl id="dashboard-app-list" class="dashboard-kv-list hidden"></dl>
+              </div>
             </article>
+            </div>
 
             <article class="dashboard-card dashboard-card-server">
               <header class="dashboard-card-header dashboard-card-header-split">
@@ -337,33 +351,32 @@
                 </div>
                 <span id="system-stats-updated" class="dashboard-stats-meta">—</span>
               </header>
-              <div id="system-stats-error" class="dashboard-card-error hidden"></div>
-              <div id="system-stats-loading" class="dashboard-card-loading hidden">加载中…</div>
-              <div id="system-stats-content" class="dashboard-server-body hidden">
-                <dl id="system-hardware-grid" class="dashboard-kv-list dashboard-kv-compact"></dl>
-                <h3 class="dashboard-usage-title">资源占用</h3>
-                <div class="system-usage-list" id="system-usage-list"></div>
+              <div class="dashboard-card-body dashboard-card-body-server">
+                <div id="system-stats-error" class="dashboard-card-error hidden"></div>
+                <div id="system-stats-loading" class="dashboard-card-loading hidden">加载中…</div>
+                <div id="system-stats-content" class="dashboard-server-body hidden">
+                  <dl id="system-hardware-grid" class="dashboard-kv-list dashboard-kv-compact"></dl>
+                  <h3 class="dashboard-usage-title">资源占用</h3>
+                  <div class="system-usage-list" id="system-usage-list"></div>
+                </div>
               </div>
             </article>
-
-            <article class="dashboard-card dashboard-card-help">
-              <header class="dashboard-card-header">
-                <span class="dashboard-card-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
-                    <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z" stroke="currentColor" stroke-width="1.2"/>
-                    <path d="M8 5.5v4M8 11.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                  </svg>
-                </span>
-                <div>
-                  <h2 class="dashboard-card-title" data-i18n="dashboard.helpTitle">使用帮助</h2>
-                  <p class="dashboard-card-desc" data-i18n="dashboard.helpDesc">面向客户的产品说明与常见问题</p>
-                </div>
-              </header>
-              <div id="dashboard-help-loading" class="dashboard-card-loading">加载中…</div>
-              <div id="dashboard-help-error" class="dashboard-card-error hidden"></div>
-              <div id="dashboard-help-content" class="dashboard-help-content markdown-body hidden"></div>
-            </article>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- User guide (full-page help) -->
+    <section id="page-guide" class="page page-guide">
+      <div class="guide-shell">
+        <div class="guide-scroll">
+          <header class="guide-header">
+            <h1 data-i18n="dashboard.helpTitle">使用帮助</h1>
+            <p class="guide-desc" data-i18n="dashboard.helpDesc">面向客户的产品说明与常见问题</p>
+          </header>
+          <div id="guide-loading" class="guide-loading">加载中…</div>
+          <div id="guide-error" class="guide-error hidden"></div>
+          <div id="guide-content" class="guide-content markdown-body hidden"></div>
         </div>
       </div>
     </section>
@@ -392,62 +405,7 @@
           </div>
           <div class="code-main-stack">
             <div id="cursor-workbench" class="cursor-workbench code-workbench-layout">
-            <aside class="cursor-sidebar code-explorer-sidebar" aria-label="资源管理器">
-              <div class="code-sidebar-tabbar" role="tablist" aria-label="侧边栏">
-                <button type="button" class="code-sidebar-tab active" data-code-sidebar-tab="explorer" role="tab" aria-selected="true" data-i18n="code.sidebar.explorer">资源管理器</button>
-                <button type="button" class="code-sidebar-tab" data-code-sidebar-tab="search" role="tab" aria-selected="false" data-i18n="code.sidebar.search">搜索</button>
-              </div>
-              <div id="code-sidebar-explorer" class="code-sidebar-panel" role="tabpanel">
-                <div class="cursor-explorer-toolbar">
-                  <input type="search" id="cursor-file-search" class="cursor-explorer-search-input" data-i18n-placeholder="code.explorerSearchPlaceholder" placeholder="搜索文件…" autocomplete="off" spellcheck="false" aria-label="搜索文件">
-                  <div class="cursor-explorer-toolbar-actions">
-                    <button type="button" id="cursor-new-file-btn" class="cursor-sidebar-action" title="新建文件" aria-label="新建文件">+</button>
-                    <button type="button" id="cursor-new-folder-btn" class="cursor-sidebar-action" title="新建文件夹" aria-label="新建文件夹">📁</button>
-                    <button type="button" id="cursor-refresh-tree-btn" class="cursor-sidebar-action" title="刷新" aria-label="刷新">↻</button>
-                  </div>
-                </div>
-                <div class="cursor-explorer-tree-wrap">
-                  <div id="cursor-file-tree" class="cursor-file-tree"></div>
-                  <div id="cursor-file-search-results" class="cursor-file-search-results hidden" aria-live="polite"></div>
-                </div>
-              </div>
-              <div id="code-sidebar-search" class="code-sidebar-panel hidden" role="tabpanel" hidden>
-                <div class="code-search-panel">
-                  <div class="code-search-row">
-                    <button type="button" id="code-search-toggle-replace" class="code-search-collapse-btn" aria-expanded="true" title="折叠替换" aria-label="折叠替换">
-                      <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <div class="code-search-field">
-                      <input type="text" id="code-content-search-query" class="code-search-input" data-i18n-placeholder="code.search.queryPlaceholder" placeholder="搜索" autocomplete="off" spellcheck="false" aria-label="搜索">
-                      <div class="code-search-field-actions">
-                        <button type="button" id="code-search-match-case" class="code-search-toggle" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button>
-                        <button type="button" id="code-search-whole-word" class="code-search-toggle" title="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button>
-                        <button type="button" id="code-search-regex" class="code-search-toggle" title="正则表达式" aria-label="正则表达式" aria-pressed="false">.*</button>
-                      </div>
-                    </div>
-                  </div>
-                  <div id="code-search-replace-block" class="code-search-replace-block">
-                    <div class="code-search-row">
-                      <span class="code-search-collapse-spacer" aria-hidden="true"></span>
-                      <div class="code-search-field">
-                        <input type="text" id="code-content-search-replace" class="code-search-input" data-i18n-placeholder="code.search.replacePlaceholder" placeholder="替换" autocomplete="off" spellcheck="false" aria-label="替换">
-                        <div class="code-search-field-actions">
-                          <button type="button" id="code-search-preserve-case" class="code-search-toggle" title="保持大小写" aria-label="保持大小写" aria-pressed="false">AB</button>
-                          <button type="button" id="code-search-replace-all" class="code-search-action" data-i18n="code.search.replaceAll">全部替换</button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="code-search-filter-row">
-                    <input type="text" id="code-search-include" class="code-search-filter-input" data-i18n-placeholder="code.search.includePlaceholder" placeholder="files to include" autocomplete="off" spellcheck="false" aria-label="files to include">
-                  </div>
-                  <div class="code-search-filter-row">
-                    <input type="text" id="code-search-exclude" class="code-search-filter-input" data-i18n-placeholder="code.search.excludePlaceholder" placeholder="files to exclude" autocomplete="off" spellcheck="false" aria-label="files to exclude">
-                  </div>
-                  <div id="code-content-search-results" class="code-content-search-results" aria-live="polite"></div>
-                </div>
-              </div>
-            </aside>
+            <aside class="cursor-sidebar code-explorer-sidebar" aria-label="资源管理器"></aside>
             <div class="code-center-stack">
               <div class="cursor-editor-area">
                 <div class="cursor-editor-toolbar">
@@ -718,7 +676,7 @@
           </section>
           <section class="launchpad-section">
             <h2 class="launchpad-section-title" data-i18n="launchpad.customTitle">自定义按钮</h2>
-            <p class="launchpad-section-hint" data-i18n="launchpad.customHint">可将指定目录终端、程序或页面保存为一键启动按钮</p>
+            <p class="launchpad-section-hint" data-i18n="launchpad.customHint">可将指定目录终端、程序或页面保存为一键启动按钮；拖动图标可调整顺序</p>
             <div id="launchpad-custom-grid" class="launchpad-grid"></div>
           </section>
         </div>
@@ -756,9 +714,9 @@
         </div>
 
         <div id="gallery-main-panel" class="gallery-main-panel hidden">
-          <div class="gallery-tabs-bar repo-tabs-bar">
-            <div id="gallery-tabs" class="git-repo-tabs-list gallery-tabs-list"></div>
-            <button type="button" id="gallery-tab-add" class="repo-tab-add" aria-label="新建图库" data-i18n-title="gallery.newAlbum">+</button>
+          <div class="entity-tabs-bar gallery-tabs-bar">
+            <div id="gallery-tabs" class="entity-tabs-list gallery-tabs-list"></div>
+            <button type="button" id="gallery-tab-add" class="entity-tab-add" aria-label="新建图库" data-i18n-title="gallery.newAlbum">+</button>
           </div>
 
           <div id="gallery-panel-root" class="gallery-panel-root" data-panel-key="gallery">
@@ -1090,23 +1048,7 @@
           </div>
           <div class="code-main-stack">
             <div id="knowledge-workbench" class="cursor-workbench code-workbench-layout knowledge-workbench-layout">
-              <aside class="cursor-sidebar code-explorer-sidebar" aria-label="资源管理器">
-                <div class="cursor-sidebar-header">
-                  <span>资源管理器</span>
-                </div>
-                <div class="cursor-explorer-toolbar">
-                  <input type="search" id="knowledge-search-input" class="cursor-explorer-search-input" placeholder="搜索文档…" aria-label="搜索知识库">
-                  <div class="cursor-explorer-toolbar-actions">
-                    <button type="button" id="knowledge-new-file" class="cursor-sidebar-action" title="新建文件" aria-label="新建文件">+</button>
-                    <button type="button" id="knowledge-new-folder" class="cursor-sidebar-action" title="新建文件夹" aria-label="新建文件夹">📁</button>
-                    <button type="button" id="knowledge-refresh-tree" class="cursor-sidebar-action" title="刷新" aria-label="刷新">↻</button>
-                  </div>
-                </div>
-                <div class="cursor-explorer-tree-wrap">
-                  <div id="knowledge-file-tree" class="cursor-file-tree"></div>
-                  <div id="knowledge-search-results" class="cursor-file-search-results hidden" aria-label="搜索结果"></div>
-                </div>
-              </aside>
+              <aside class="cursor-sidebar code-explorer-sidebar" aria-label="资源管理器"></aside>
               <div class="code-center-stack knowledge-center-stack">
                 <div class="cursor-editor-area">
                   <div class="cursor-editor-toolbar">
@@ -1153,12 +1095,28 @@
     <!-- Boards (Kanban) -->
     <section id="page-boards" class="page page-subtab">
       <div class="boards-page-shell">
-        <div class="board-tabs-bar">
-          <div id="board-tabs" class="board-tabs-list"></div>
-          <button type="button" id="board-tab-add" class="board-tab-add" aria-label="新建看板">+</button>
+        <div class="entity-tabs-bar board-tabs-bar">
+          <div id="board-tabs" class="entity-tabs-list board-tabs-list"></div>
+          <button type="button" id="board-tab-add" class="entity-tab-add board-tab-add" aria-label="新建看板">+</button>
         </div>
         <div class="boards-toolbar" id="boards-toolbar">
-          <button type="button" id="board-columns-settings" class="btn btn-sm btn-ghost" title="列设置">列设置</button>
+          <div class="boards-toolbar-tools">
+            <button type="button" id="board-columns-settings" class="btn btn-sm btn-ghost" title="列设置">列设置</button>
+            <button type="button" id="board-card-config-btn" class="btn btn-sm btn-ghost" title="卡片配置">卡片配置</button>
+            <div class="board-toolbar-popover-anchor">
+              <button type="button" id="board-filter-btn" class="btn btn-sm btn-ghost board-toolbar-chip" title="筛选">筛选</button>
+              <div id="board-filter-popover" class="board-view-popover hidden" role="dialog" aria-label="筛选"></div>
+            </div>
+            <div class="board-toolbar-popover-anchor">
+              <button type="button" id="board-sort-btn" class="btn btn-sm btn-ghost board-toolbar-chip" title="排序">排序</button>
+              <div id="board-sort-popover" class="board-view-popover hidden" role="dialog" aria-label="排序"></div>
+            </div>
+          </div>
+          <div id="board-view-pending" class="board-view-pending hidden">
+            <span class="board-view-pending-text">你调整了筛选配置</span>
+            <button type="button" id="board-view-cancel" class="btn btn-sm btn-ghost">取消</button>
+            <button type="button" id="board-view-save" class="btn btn-sm btn-primary">保存</button>
+          </div>
           <span id="board-sync-status" class="board-sync-status"></span>
         </div>
         <div class="boards-workspace" id="boards-workspace">
@@ -1187,9 +1145,9 @@
     <!-- Notes -->
     <section id="page-notes" class="page page-subtab">
       <div class="notes-page-shell">
-        <div class="note-tabs-bar">
-          <div id="note-tabs" class="note-tabs-list"></div>
-          <button type="button" id="note-tab-add" class="note-tab-add" aria-label="新建笔记">+</button>
+        <div class="entity-tabs-bar note-tabs-bar">
+          <div id="note-tabs" class="entity-tabs-list note-tabs-list"></div>
+          <button type="button" id="note-tab-add" class="entity-tab-add note-tab-add" aria-label="新建笔记">+</button>
         </div>
         <div class="notes-editor-panel" id="notes-editor-panel">
           <div id="notes-empty-overlay" class="notes-empty-overlay hidden">
@@ -1225,7 +1183,7 @@
   </main>
   <script>
     (function () {
-      var VALID = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
+      var VALID = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
       var page = localStorage.getItem('devtools_active_page');
       if (page === 'cursor') page = 'code';
       if (!VALID.includes(page)) page = 'dashboard';
@@ -1240,6 +1198,10 @@
       if (page === 'dashboard') {
         var logoBtn = document.getElementById('sidebar-logo-btn');
         if (logoBtn) logoBtn.classList.add('active');
+      }
+      if (page === 'guide') {
+        var guideBtn = document.getElementById('guide-toggle-btn');
+        if (guideBtn) guideBtn.classList.add('active');
       }
     })();
   </script>
@@ -1409,7 +1371,7 @@
       <div class="modal-body">
         <div class="knowledge-modal-tabs" role="tablist">
           <button type="button" class="knowledge-modal-tab active" data-kb-tab="create">创建</button>
-          <button type="button" class="knowledge-modal-tab" data-kb-tab="import">导入文件夹</button>
+          <button type="button" class="knowledge-modal-tab" data-kb-tab="import" data-i18n="knowledge.modal.importTab">从文件夹导入</button>
         </div>
         <div id="knowledge-create-panel">
           <form id="knowledge-create-form" class="project-form">
@@ -1417,7 +1379,7 @@
               <label>知识库名称 <span class="required">*</span></label>
               <input type="text" id="knowledge-create-name" class="input" maxlength="60" placeholder="例如：技术笔记" required>
             </div>
-            <p class="form-hint">将在 data 目录下自动创建专属文件夹，并生成欢迎文档。</p>
+            <p class="form-hint" data-i18n="knowledge.modal.createHint">将在服务器 data 目录下为本账号创建专属文件夹，并生成欢迎文档。</p>
             <div class="form-actions">
               <button type="submit" class="btn btn-primary">创建</button>
               <button type="button" class="btn" data-close-knowledge-modal>取消</button>
@@ -1431,7 +1393,7 @@
               <input type="text" id="knowledge-import-name" class="input" maxlength="60" placeholder="知识库名称" required>
             </div>
             <div class="form-row">
-              <label>本地文件夹 <span class="required">*</span></label>
+              <label data-i18n="knowledge.modal.importSourceLabel">源文件夹 <span class="required">*</span></label>
               <div class="path-picker" data-path-id="knowledge-import-path">
                 <button type="button" class="path-picker-btn" data-path-id="knowledge-import-path">
                   <span class="path-picker-placeholder" data-i18n="pathPicker.folder">点击选择文件夹</span>
@@ -1440,8 +1402,9 @@
                 <input type="hidden" id="knowledge-import-path" value="">
               </div>
             </div>
+            <p class="form-hint" data-i18n="knowledge.modal.importHint">将把所选文件夹的内容复制到服务器上的知识库目录，不会关联或修改原文件夹。自动跳过 .obsidian、.git 等配置与缓存目录；云盘未下载的占位文件会跳过。</p>
             <div class="form-actions">
-              <button type="submit" class="btn btn-primary">导入</button>
+              <button type="submit" class="btn btn-primary" data-i18n="knowledge.modal.importSubmit">复制并创建</button>
               <button type="button" class="btn" data-close-knowledge-modal>取消</button>
             </div>
           </form>
@@ -1524,6 +1487,28 @@
       <div class="modal-body settings-body">
         <!-- 账号信息 -->
         <div id="settings-panel-account" class="settings-tab-panel active" role="tabpanel">
+          <section class="user-settings-block user-settings-avatar-block">
+            <h3 class="user-settings-block-title" data-i18n="settings.avatarTitle">头像</h3>
+            <div class="user-avatar-settings-row">
+              <div class="user-avatar-preview-wrap" id="user-settings-avatar-wrap">
+                <img id="user-settings-avatar-img" class="user-avatar-preview-img hidden" alt="">
+                <span id="user-settings-avatar-fallback" class="user-avatar-preview-fallback" aria-hidden="true">
+                  <svg width="28" height="28" viewBox="0 0 16 16" fill="currentColor">
+                    <path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 1.5c-2.67 0-8 1.34-8 4v1.5h16V13.5c0-2.66-5.33-4-8-4z"/>
+                  </svg>
+                </span>
+              </div>
+              <div class="user-avatar-settings-actions">
+                <p class="form-hint user-avatar-settings-hint" data-i18n="settings.avatarHint">上传图片后可拖动与缩放，裁剪为正方形后应用。</p>
+                <div class="user-avatar-settings-btns">
+                  <button type="button" id="user-avatar-upload-btn" class="btn btn-sm btn-primary" data-i18n="settings.avatarUpload">上传头像</button>
+                  <button type="button" id="user-avatar-remove-btn" class="btn btn-sm hidden" data-i18n="settings.avatarRemove">移除头像</button>
+                </div>
+                <input type="file" id="user-avatar-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+              </div>
+            </div>
+            <p id="user-settings-avatar-msg" class="user-settings-field-msg hidden"></p>
+          </section>
           <dl class="settings-info-list settings-account-summary">
             <div class="settings-info-row">
               <dt>用户 ID</dt>
@@ -1609,7 +1594,7 @@
         <div id="settings-panel-appearance" class="settings-tab-panel hidden" role="tabpanel">
           <section class="settings-section">
             <h3 class="user-settings-block-title">主题</h3>
-            <p class="form-hint settings-section-hint">选择界面配色，立即生效并自动保存到本机。</p>
+            <p class="form-hint settings-section-hint" data-i18n="settings.themeHint">选择界面配色，立即生效并保存到账号。</p>
             <div id="settings-theme-grid" class="settings-theme-grid"></div>
           </section>
           <section class="settings-section settings-section-divider">
@@ -1643,6 +1628,20 @@
               <input type="checkbox" id="settings-reduce-motion">
               <span>减少动画效果</span>
             </label>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title" data-i18n="settings.backgroundTitle">背景图片</h3>
+            <p class="form-hint settings-section-hint" data-i18n="settings.backgroundHint">选择预设或上传自定义图片作为界面背景，设置会保存到账号。</p>
+            <div id="settings-background-grid" class="settings-background-grid"></div>
+            <div id="settings-background-custom-wrap" class="settings-background-custom-wrap hidden">
+              <p class="settings-background-custom-label" data-i18n="settings.backgroundCustomTitle">我的图片</p>
+              <div id="settings-background-custom-grid" class="settings-background-grid"></div>
+            </div>
+            <div class="settings-background-actions">
+              <button type="button" id="settings-background-upload-btn" class="btn btn-sm" data-i18n="settings.backgroundUpload">上传图片</button>
+              <input type="file" id="settings-background-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            </div>
+            <p id="settings-background-msg" class="user-settings-field-msg hidden"></p>
           </section>
         </div>
 
@@ -1733,6 +1732,32 @@
             </dl>
           </section>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 头像裁剪 -->
+  <div id="avatar-crop-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-avatar-crop></div>
+    <div class="modal-panel modal-panel-sm avatar-crop-panel">
+      <div class="modal-header">
+        <h2 data-i18n="settings.avatarCropTitle">裁剪头像</h2>
+        <button type="button" class="modal-close" data-close-avatar-crop data-i18n-aria-label="settings.close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body avatar-crop-body">
+        <div class="avatar-crop-stage-wrap">
+          <canvas id="avatar-crop-canvas" class="avatar-crop-canvas" width="280" height="280" aria-label="头像裁剪区域"></canvas>
+        </div>
+        <div class="avatar-crop-zoom-row">
+          <label for="avatar-crop-zoom" data-i18n="settings.avatarCropZoom">缩放</label>
+          <input type="range" id="avatar-crop-zoom" class="avatar-crop-zoom" min="1" max="3" step="0.01" value="1">
+        </div>
+        <p class="form-hint" data-i18n="settings.avatarCropHint">拖动图片调整位置，裁剪区域为正方形。</p>
+        <p id="avatar-crop-error" class="user-settings-field-msg hidden"></p>
+      </div>
+      <div class="form-actions avatar-crop-actions">
+        <button type="button" id="avatar-crop-apply-btn" class="btn btn-primary" data-i18n="settings.avatarCropApply">应用</button>
+        <button type="button" class="btn" data-close-avatar-crop data-i18n="settings.cancel">取消</button>
       </div>
     </div>
   </div>
@@ -1934,7 +1959,7 @@
     <div class="modal-backdrop" data-close-board-card-display></div>
     <div class="modal-panel modal-panel-sm">
       <div class="modal-header">
-        <h2>卡片设置</h2>
+        <h2>卡片配置</h2>
         <button type="button" class="modal-close" data-close-board-card-display>×</button>
       </div>
       <form id="board-card-display-form" class="modal-body project-form">
@@ -2134,6 +2159,8 @@
             <option value="repos" data-i18n="nav.repos">代码仓库</option>
             <option value="boards" data-i18n="nav.boards">看板</option>
             <option value="notes" data-i18n="nav.notes">笔记</option>
+            <option value="apps" data-i18n="nav.apps">启动台</option>
+            <option value="knowledge" data-i18n="nav.knowledge">知识库</option>
           </select>
         </div>
         <div class="form-actions">
@@ -2243,28 +2270,28 @@
   <script src="dialog.js?v=1"></script>
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
-  <script src="ui-state.js?v=4"></script>
-  <script src="i18n.js?v=15"></script>
+  <script src="ui-state.js?v=5"></script>
+  <script src="i18n.js?v=19"></script>
   <script src="contextmenu.js?v=3"></script>
-  <script src="settings.js?v=15"></script>
-  <script src="users.js?v=27"></script>
-  <script src="subtabs.js?v=23"></script>
+  <script src="settings.js?v=16"></script>
+  <script src="users.js?v=28"></script>
+  <script src="subtabs.js?v=24"></script>
   <script src="projects.js?v=26"></script>
-  <script src="files.js?v=37"></script>
-  <script src="cursor.js?v=35"></script>
-  <script src="code-search.js?v=1"></script>
+  <script src="files.js?v=39"></script>
+  <script src="workspace-explorer.js?v=1"></script>
+  <script src="cursor.js?v=36"></script>
   <script src="chatgpt.js?v=5"></script>
   <script src="netassist.js?v=1"></script>
-  <script src="knowledge.js?v=11"></script>
+  <script src="knowledge.js?v=14"></script>
   <script src="terminal.js?v=35"></script>
   <script src="repos.js?v=46"></script>
-  <script src="gallery.js?v=4"></script>
+  <script src="gallery.js?v=5"></script>
   <script src="vault.js?v=19"></script>
   <script src="md-editor.js?v=2"></script>
   <script src="notes.js?v=28"></script>
-  <script src="boards.js?v=24"></script>
-  <script src="dashboard.js?v=6"></script>
-  <script src="apps.js?v=35"></script>
+  <script src="boards.js?v=26"></script>
+  <script src="dashboard.js?v=8"></script>
+  <script src="apps.js?v=37"></script>
   <script src="hotkeys.js?v=3"></script>
 </body>
 </html>

@@ -6,6 +6,17 @@ const FONT_UI_KEY = 'devtools_font_ui';
 const FONT_MONO_KEY = 'devtools_font_mono';
 const CONFIRM_EXIT_KEY = 'devtools_confirm_exit';
 const REDUCE_MOTION_KEY = 'devtools_reduce_motion';
+const BACKGROUND_KEY = 'devtools_background';
+const BACKGROUND_MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+
+const BACKGROUND_PRESETS = [
+  { id: 'aurora', nameKey: 'settings.backgroundPresetAurora', url: '/assets/backgrounds/aurora.svg' },
+  { id: 'ocean', nameKey: 'settings.backgroundPresetOcean', url: '/assets/backgrounds/ocean.svg' },
+  { id: 'sunset', nameKey: 'settings.backgroundPresetSunset', url: '/assets/backgrounds/sunset.svg' },
+  { id: 'mountains', nameKey: 'settings.backgroundPresetMountains', url: '/assets/backgrounds/mountains.svg' },
+  { id: 'mesh', nameKey: 'settings.backgroundPresetMesh', url: '/assets/backgrounds/mesh.svg' },
+  { id: 'paper', nameKey: 'settings.backgroundPresetPaper', url: '/assets/backgrounds/paper.svg' },
+];
 
 const THEMES = [
   { id: 'light', nameKey: 'theme.light', descKey: 'theme.lightDesc', colors: ['#f6f8fa', '#ffffff', '#0969da'] },
@@ -47,6 +58,251 @@ const FONT_SIZES = [
 const DEFAULT_FONT_SIZE = FONT_SIZES[Math.floor(FONT_SIZES.length / 2)].id;
 
 let settingsBound = false;
+let customBackgroundFiles = [];
+
+function normalizeBackground(value) {
+  if (!value || typeof value !== 'object') return { type: 'none' };
+  if (value.type === 'preset' && value.id && BACKGROUND_PRESETS.some((p) => p.id === value.id)) {
+    return { type: 'preset', id: value.id };
+  }
+  if (value.type === 'custom' && value.id && typeof value.id === 'string') {
+    return { type: 'custom', id: value.id };
+  }
+  return { type: 'none' };
+}
+
+function readBackgroundSettings() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal('background');
+    if (v !== undefined && v !== null) return normalizeBackground(v);
+  }
+  try {
+    const raw = localStorage.getItem(BACKGROUND_KEY);
+    if (raw) return normalizeBackground(JSON.parse(raw));
+  } catch { /* ignore */ }
+  return { type: 'none' };
+}
+
+function writeBackgroundSettings(bg) {
+  const normalized = normalizeBackground(bg);
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('background', normalized);
+  }
+  localStorage.setItem(BACKGROUND_KEY, JSON.stringify(normalized));
+}
+
+function buildBackgroundImageUrl(bg) {
+  if (!bg || bg.type === 'none') return '';
+  if (bg.type === 'preset') {
+    const preset = BACKGROUND_PRESETS.find((p) => p.id === bg.id);
+    return preset ? preset.url : '';
+  }
+  if (bg.type === 'custom') {
+    const token = typeof getSessionToken === 'function' ? getSessionToken() : '';
+    const params = new URLSearchParams();
+    params.set('t', String(Date.now()));
+    if (token) params.set('session', token);
+    return `${API}/users/me/backgrounds/${encodeURIComponent(bg.id)}?${params.toString()}`;
+  }
+  return '';
+}
+
+function applyWallpaper() {
+  const root = document.querySelector('.app-root');
+  const el = document.getElementById('app-wallpaper');
+  if (!root || !el) return;
+
+  const bg = readBackgroundSettings();
+  const url = buildBackgroundImageUrl(bg);
+  if (!url) {
+    root.classList.remove('has-wallpaper');
+    el.style.backgroundImage = '';
+    return;
+  }
+
+  root.classList.add('has-wallpaper');
+  el.style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`;
+}
+
+function showBackgroundMsg(message, type = 'error') {
+  const el = document.getElementById('settings-background-msg');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    el.classList.remove('error', 'success');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden', 'error', 'success');
+  el.classList.add(type === 'success' ? 'success' : 'error');
+}
+
+async function loadCustomBackgroundFiles() {
+  try {
+    const data = await api('/users/me/backgrounds');
+    customBackgroundFiles = Array.isArray(data.files) ? data.files : [];
+  } catch {
+    customBackgroundFiles = [];
+  }
+}
+
+function isBackgroundActive(bg, current) {
+  if (!bg || !current) return false;
+  return bg.type === current.type && bg.id === current.id;
+}
+
+function renderBackgroundGrid() {
+  const grid = document.getElementById('settings-background-grid');
+  const customGrid = document.getElementById('settings-background-custom-grid');
+  const customWrap = document.getElementById('settings-background-custom-wrap');
+  if (!grid) return;
+
+  const current = readBackgroundSettings();
+  const noneLabel = typeof t === 'function' ? t('settings.backgroundNone') : '无背景';
+
+  grid.innerHTML = `
+    <button type="button" class="settings-background-card ${current.type === 'none' ? 'active' : ''}" data-bg-type="none">
+      <span class="settings-background-thumb settings-background-none-thumb">${escapeHtml(noneLabel)}</span>
+      <span class="settings-background-name">${escapeHtml(noneLabel)}</span>
+    </button>
+    ${BACKGROUND_PRESETS.map((preset) => {
+      const active = isBackgroundActive({ type: 'preset', id: preset.id }, current);
+      const name = typeof t === 'function' ? t(preset.nameKey) : preset.id;
+      return `
+        <button type="button" class="settings-background-card ${active ? 'active' : ''}" data-bg-type="preset" data-bg-id="${escapeAttr(preset.id)}">
+          <span class="settings-background-thumb" style="background-image:url('${escapeAttr(preset.url)}')"></span>
+          <span class="settings-background-name">${escapeHtml(name)}</span>
+        </button>`;
+    }).join('')}
+  `;
+
+  grid.querySelectorAll('.settings-background-card').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.bgType;
+      if (type === 'none') {
+        writeBackgroundSettings({ type: 'none' });
+      } else if (type === 'preset') {
+        writeBackgroundSettings({ type: 'preset', id: btn.dataset.bgId });
+      }
+      applyWallpaper();
+      renderBackgroundGrid();
+      showBackgroundMsg('');
+    });
+  });
+
+  if (customGrid && customWrap) {
+    if (customBackgroundFiles.length) {
+      customWrap.classList.remove('hidden');
+      customGrid.innerHTML = customBackgroundFiles.map((file) => {
+        const active = isBackgroundActive({ type: 'custom', id: file.id }, current);
+        const url = buildBackgroundImageUrl({ type: 'custom', id: file.id });
+        const name = file.name || file.id;
+        return `
+          <div class="settings-background-card is-custom ${active ? 'active' : ''}" data-bg-type="custom" data-bg-id="${escapeAttr(file.id)}" role="button" tabindex="0">
+            <button type="button" class="settings-background-delete" data-bg-delete="${escapeAttr(file.id)}" aria-label="删除">×</button>
+            <span class="settings-background-thumb" style="background-image:url('${escapeAttr(url)}')"></span>
+            <span class="settings-background-name">${escapeHtml(name)}</span>
+          </div>`;
+      }).join('');
+
+      customGrid.querySelectorAll('.settings-background-card.is-custom').forEach((card) => {
+        card.addEventListener('click', (e) => {
+          if (e.target.closest('.settings-background-delete')) return;
+          writeBackgroundSettings({ type: 'custom', id: card.dataset.bgId });
+          applyWallpaper();
+          renderBackgroundGrid();
+          showBackgroundMsg('');
+        });
+        card.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          card.click();
+        });
+      });
+
+      customGrid.querySelectorAll('[data-bg-delete]').forEach((btn) => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.bgDelete;
+          const ok = await showConfirm(
+            typeof t === 'function' ? t('settings.backgroundDeleteConfirm') : '删除这张背景图？',
+            { danger: true },
+          );
+          if (!ok) return;
+          try {
+            await api(`/users/me/backgrounds/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            const cur = readBackgroundSettings();
+            if (cur.type === 'custom' && cur.id === id) {
+              writeBackgroundSettings({ type: 'none' });
+              applyWallpaper();
+            }
+            await loadCustomBackgroundFiles();
+            renderBackgroundGrid();
+            showBackgroundMsg(
+              typeof t === 'function' ? t('settings.backgroundDeleted') : '背景图已删除',
+              'success',
+            );
+          } catch (err) {
+            showBackgroundMsg(err.message);
+          }
+        });
+      });
+    } else {
+      customWrap.classList.add('hidden');
+      customGrid.innerHTML = '';
+    }
+  }
+}
+
+async function syncBackgroundPanel() {
+  await loadCustomBackgroundFiles();
+  const cur = readBackgroundSettings();
+  if (cur.type === 'custom' && !customBackgroundFiles.some((f) => f.id === cur.id)) {
+    writeBackgroundSettings({ type: 'none' });
+    applyWallpaper();
+  }
+  renderBackgroundGrid();
+  showBackgroundMsg('');
+}
+
+async function uploadBackgroundFile(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    showBackgroundMsg(typeof t === 'function' ? t('settings.backgroundInvalidFile') : '请选择图片文件');
+    return;
+  }
+  if (file.size > BACKGROUND_MAX_UPLOAD_BYTES) {
+    showBackgroundMsg(typeof t === 'function' ? t('settings.backgroundFileTooLarge') : '图片过大');
+    return;
+  }
+  showBackgroundMsg('');
+  const base64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const comma = dataUrl.indexOf(',');
+      resolve(comma >= 0 ? dataUrl.slice(comma + 1) : '');
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+  try {
+    const uploaded = await api('/users/me/backgrounds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image_base64: base64 }),
+    });
+    writeBackgroundSettings({ type: 'custom', id: uploaded.id });
+    applyWallpaper();
+    await syncBackgroundPanel();
+    showBackgroundMsg(
+      typeof t === 'function' ? t('settings.backgroundUploaded') : '背景图已上传并应用',
+      'success',
+    );
+  } catch (err) {
+    showBackgroundMsg(err.message);
+  }
+}
 
 function normalizeFontSize(value) {
   if (FONT_SIZES.some(s => s.id === value)) return value;
@@ -155,6 +411,7 @@ function applyPreferences() {
   if (typeof syncCursorEditorFontSize === 'function') syncCursorEditorFontSize();
   if (typeof applyTerminalThemes === 'function') applyTerminalThemes();
   if (typeof fitAllTerminals === 'function') fitAllTerminals();
+  applyWallpaper();
 }
 
 function shouldConfirmExit() {
@@ -191,6 +448,7 @@ function switchSettingsTab(tab) {
   if (tab === 'appearance') {
     syncAppearanceControls();
     renderThemeGrid();
+    syncBackgroundPanel();
   }
   if (tab === 'global') {
     refreshGlobalSettingsPanel();
@@ -423,7 +681,7 @@ async function clearUiCache() {
 
   const preserve = new Set([
     THEME_KEY, FONT_SIZE_KEY, FONT_UI_KEY, FONT_MONO_KEY,
-    RESTORE_PAGE_KEY, CONFIRM_EXIT_KEY, REDUCE_MOTION_KEY,
+    RESTORE_PAGE_KEY, CONFIRM_EXIT_KEY, REDUCE_MOTION_KEY, BACKGROUND_KEY,
     'devtools_sidebar_collapsed',
     'devtools_hotkeys',
     SESSION_TOKEN_KEY,
@@ -488,6 +746,16 @@ function bindSettingsEvents() {
     applyPreferences();
   });
 
+  document.getElementById('settings-background-upload-btn')?.addEventListener('click', () => {
+    document.getElementById('settings-background-file')?.click();
+  });
+
+  document.getElementById('settings-background-file')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) uploadBackgroundFile(file);
+  });
+
   document.getElementById('settings-clear-cache-btn')?.addEventListener('click', clearUiCache);
   document.getElementById('settings-backup-save-btn')?.addEventListener('click', saveBackupSettings);
   document.getElementById('settings-backup-run-btn')?.addEventListener('click', runBackupNow);
@@ -507,7 +775,10 @@ function bindSettingsEvents() {
 document.addEventListener('localechange', () => {
   populateFontSizeSelect();
   renderThemeGrid();
+  renderBackgroundGrid();
 });
 
 applyPreferences();
 bindSettingsEvents();
+
+window.applyWallpaper = applyWallpaper;

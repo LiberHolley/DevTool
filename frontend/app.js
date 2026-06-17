@@ -4,7 +4,7 @@ const LAST_USER_ID_KEY = 'devtools_last_user_id';
 const DEVICE_LOGIN_USERS_KEY = 'devtools_device_login_users';
 const DEVICE_LOGIN_USERS_MAX = 30;
 
-const VALID_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
+const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
@@ -246,6 +246,8 @@ function switchPage(name, options = {}) {
   if (navBtn) navBtn.classList.add('active');
   const logoBtn = document.getElementById('sidebar-logo-btn');
   if (logoBtn) logoBtn.classList.toggle('active', name === 'dashboard');
+  const guideBtn = document.getElementById('guide-toggle-btn');
+  if (guideBtn) guideBtn.classList.toggle('active', name === 'guide');
 
   if (persist) saveActivePage(name);
 
@@ -258,6 +260,9 @@ function switchPage(name, options = {}) {
   } else {
     if (typeof stopSystemStatsPolling === 'function') stopSystemStatsPolling();
     if (typeof stopPresencePolling === 'function') stopPresencePolling();
+  }
+  if (name === 'guide') {
+    if (typeof initGuidePage === 'function') initGuidePage();
   }
   if (name === 'terminal') initTerminalPage();
   if (name === 'files') initFilesPage();
@@ -439,6 +444,7 @@ function initMainNav() {
 }
 
 document.getElementById('sidebar-logo-btn')?.addEventListener('click', () => switchPage('dashboard'));
+document.getElementById('guide-toggle-btn')?.addEventListener('click', () => switchPage('guide'));
 
 function updateSidebarNavTitles() {
   const app = document.getElementById('app-layout');
@@ -673,18 +679,6 @@ function applyPathPickerResult(fieldId, path) {
     if (typeof window.showAppsManualPreview === 'function') {
       window.showAppsManualPreview(path);
     }
-    return;
-  }
-  if (fieldId === 'launchpad-shortcut-target') {
-    setPathField(fieldId, path);
-    const titleInput = document.getElementById('launchpad-shortcut-title');
-    if (titleInput && !titleInput.value.trim()) {
-      titleInput.value = path.split(/[/\\]/).pop().replace(/\.(exe|lnk|ps1|bat|cmd)$/i, '') || path;
-    }
-    return;
-  }
-  if (fieldId === 'launchpad-shortcut-cwd') {
-    setPathField(fieldId, path);
     return;
   }
   setPathField(fieldId, path);

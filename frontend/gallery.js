@@ -534,11 +534,113 @@ async function lockGallery() {
   await refreshGalleryStatus();
 }
 
+let galleryTabDragBound = false;
+
+function saveActiveGalleryAlbumId() {
+  if (!galleryActiveAlbumId) return;
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('gallery.active_album_id', galleryActiveAlbumId);
+  }
+}
+
+function loadStoredActiveGalleryAlbumId() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const scoped = uiGetGlobal('gallery.active_album_id');
+    if (scoped) return scoped;
+  }
+  return null;
+}
+
+function initGalleryTabDrag() {
+  const container = document.getElementById('gallery-tabs');
+  if (!container || galleryTabDragBound || typeof initTabListDragReorder !== 'function') return;
+  galleryTabDragBound = true;
+  initTabListDragReorder(container, {
+    itemSelector: '.entity-tab',
+    getItemId: (el) => el.dataset.id,
+    onReorder: (fromId, beforeId) => {
+      galleryAlbums = reorderById(galleryAlbums, fromId, beforeId, (a) => a.id);
+      if (typeof saveGlobalTabOrder === 'function') {
+        saveGlobalTabOrder('gallery.tab_order', galleryAlbums, (a) => a.id);
+      }
+      renderGalleryTabs();
+    },
+  });
+}
+
+async function switchGalleryAlbum(albumId) {
+  if (!albumId || galleryActiveAlbumId === albumId) return;
+  galleryActiveAlbumId = albumId;
+  galleryRelativePath = '';
+  gallerySelectedPath = null;
+  galleryRootPath = albumsFind(galleryActiveAlbumId)?.root_path || '';
+  resetGalleryHistory();
+  saveActiveGalleryAlbumId();
+  renderGalleryTabs();
+  await loadGalleryBrowse();
+}
+
+async function promptRenameGalleryAlbum(albumId) {
+  const album = albumsFind(albumId);
+  if (!album) return;
+  const name = await showPrompt(gl('gallery.albumName', '图库名称'), album.name || '', {
+    title: gl('gallery.renameAlbum', '重命名图库'),
+    required: true,
+  });
+  if (name === null) return;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed === album.name) return;
+  try {
+    await galleryApi(`/gallery/albums/${albumId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: trimmed }),
+    });
+    await loadGalleryAlbums();
+    if (galleryActiveAlbumId === albumId) await loadGalleryBrowse();
+  } catch (err) {
+    await showAlert(err.message);
+  }
+}
+
+async function deleteGalleryAlbum(albumId) {
+  const album = albumsFind(albumId);
+  if (!album) return;
+  const action = await showConfirm(
+    gl('gallery.deleteAlbumConfirm', `删除图库「${album.name}」？仅移除配置，不会删除磁盘文件。`),
+    { danger: true },
+  );
+  if (!action) return;
+  try {
+    await galleryApi(`/gallery/albums/${albumId}`, { method: 'DELETE' });
+    if (galleryActiveAlbumId === albumId) {
+      galleryActiveAlbumId = null;
+      galleryRelativePath = '';
+    }
+    await loadGalleryAlbums();
+    if (galleryActiveAlbumId) await loadGalleryBrowse();
+    else {
+      renderGalleryList({ entries: [] });
+      renderGalleryBreadcrumb(null);
+    }
+  } catch (err) {
+    await showAlert(err.message);
+  }
+}
+
 async function loadGalleryAlbums() {
   const data = await galleryApi('/gallery/albums');
   galleryAlbums = Array.isArray(data.albums) ? data.albums : [];
-  if (!galleryActiveAlbumId && galleryAlbums.length) {
-    galleryActiveAlbumId = galleryAlbums[0].id;
+  if (typeof sortByStoredGlobalTabOrder === 'function') {
+    galleryAlbums = sortByStoredGlobalTabOrder(galleryAlbums, 'gallery.tab_order', (a) => a.id);
+  }
+  if (!galleryActiveAlbumId) {
+    const stored = loadStoredActiveGalleryAlbumId();
+    if (stored && galleryAlbums.some((a) => a.id === stored)) {
+      galleryActiveAlbumId = stored;
+    } else if (galleryAlbums.length) {
+      galleryActiveAlbumId = galleryAlbums[0].id;
+    }
   }
   if (galleryActiveAlbumId && !galleryAlbums.find((a) => a.id === galleryActiveAlbumId)) {
     galleryActiveAlbumId = galleryAlbums[0]?.id || null;
@@ -556,59 +658,27 @@ function renderGalleryTabs() {
   const tabsEl = document.getElementById('gallery-tabs');
   if (!tabsEl) return;
   if (!galleryAlbums.length) {
-    tabsEl.innerHTML = `<span class="gallery-tabs-empty">${escapeHtml(gl('gallery.noAlbums', '暂无图库，点击 + 添加'))}</span>`;
+    renderEntityTabs(tabsEl, [], {
+      emptyLabel: gl('gallery.noAlbums', '暂无图库，点击 + 添加'),
+    });
     renderGalleryList({ entries: [] });
     renderGalleryBreadcrumb(null);
     return;
   }
-  tabsEl.innerHTML = galleryAlbums.map((album) => `
-    <button type="button"
-      class="gallery-tab${album.id === galleryActiveAlbumId ? ' active' : ''}"
-      data-album-id="${escapeAttr(album.id)}"
-      title="${escapeAttr(album.root_path)}">
-      ${escapeHtml(album.name)}
-    </button>
-  `).join('');
-  tabsEl.querySelectorAll('[data-album-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (galleryActiveAlbumId === btn.dataset.albumId) return;
-      galleryActiveAlbumId = btn.dataset.albumId;
-      galleryRelativePath = '';
-      gallerySelectedPath = null;
-      galleryRootPath = albumsFind(galleryActiveAlbumId)?.root_path || '';
-      resetGalleryHistory();
-      renderGalleryTabs();
-      loadGalleryBrowse();
-    });
-    btn.addEventListener('contextmenu', async (e) => {
-      e.preventDefault();
-      await openGalleryAlbumMenu(albumsFind(btn.dataset.albumId));
-    });
+  renderEntityTabs(tabsEl, galleryAlbums, {
+    activeId: galleryActiveAlbumId,
+    getLabel: (album) => album.name,
+    getTooltip: (album) => album.root_path || '',
+    emptyLabel: gl('gallery.noAlbums', '暂无图库，点击 + 添加'),
+  });
+  bindEntityTabClicks(tabsEl, {
+    onSwitch: (id) => switchGalleryAlbum(id),
+    onDblClick: (id) => promptRenameGalleryAlbum(id),
   });
 }
 
 function albumsFind(id) {
   return galleryAlbums.find((a) => a.id === id);
-}
-
-async function openGalleryAlbumMenu(album) {
-  if (!album) return;
-  const action = await showConfirm(
-    gl('gallery.deleteAlbumConfirm', `删除图库「${album.name}」？仅移除配置，不会删除磁盘文件。`),
-    { danger: true },
-  );
-  if (!action) return;
-  try {
-    await galleryApi(`/gallery/albums/${album.id}`, { method: 'DELETE' });
-    if (galleryActiveAlbumId === album.id) {
-      galleryActiveAlbumId = null;
-      galleryRelativePath = '';
-    }
-    await loadGalleryAlbums();
-    if (galleryActiveAlbumId) await loadGalleryBrowse();
-  } catch (err) {
-    await showAlert(err.message);
-  }
 }
 
 function renderGalleryBreadcrumb(data) {
@@ -728,6 +798,7 @@ async function createGalleryAlbum() {
     gallerySelectedPath = null;
     galleryRootPath = album.root_path || '';
     resetGalleryHistory();
+    saveActiveGalleryAlbumId();
     await loadGalleryAlbums();
     await loadGalleryBrowse();
   } catch (err) {
@@ -801,6 +872,7 @@ function bindGalleryPageEvents() {
   document.getElementById('gallery-lock-btn')?.addEventListener('click', () => lockGallery());
 
   document.getElementById('gallery-tab-add')?.addEventListener('click', createGalleryAlbum);
+  initGalleryTabDrag();
 
   document.getElementById('gallery-change-master-btn')?.addEventListener('click', () => {
     document.getElementById('gallery-master-modal')?.classList.remove('hidden');
@@ -900,6 +972,25 @@ async function initGalleryPage() {
 document.addEventListener('DOMContentLoaded', () => {
   refreshGalleryStatus();
 });
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const tab = e.target.closest('.entity-tab');
+    if (!tab || !tab.closest('#page-gallery')) return null;
+    const albumId = tab.dataset.id;
+    return {
+      items: [
+        { id: 'rename', label: gl('gallery.renameAlbum', '重命名图库') },
+        { id: 'delete', label: gl('gallery.deleteAlbum', '删除图库'), danger: true },
+      ],
+      state: { albumId },
+      onAction: (action, ctx) => {
+        if (action === 'rename') promptRenameGalleryAlbum(ctx.albumId);
+        if (action === 'delete') deleteGalleryAlbum(ctx.albumId);
+      },
+    };
+  }, 63);
+}
 
 if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {

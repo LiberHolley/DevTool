@@ -346,7 +346,6 @@ class ChatGptChatBody(BaseModel):
 
 class KnowledgeBaseCreate(BaseModel):
     name: str
-    path: str = ""
 
 
 class KnowledgeBaseUpdate(BaseModel):
@@ -467,6 +466,10 @@ class UserUpdate(BaseModel):
 
 class UserLocaleUpdate(BaseModel):
     locale: str
+
+
+class UserAvatarBody(BaseModel):
+    image_base64: str
 
 
 class UserLogin(BaseModel):
@@ -704,6 +707,72 @@ def get_session_user():
 def update_my_locale(body: UserLocaleUpdate):
     user_id = request_scope.get_user_id()
     return user_manager.update_user_locale(user_id, body.locale, user_id)
+
+
+@app.get("/api/users/{user_id}/avatar")
+def get_user_avatar(user_id: str):
+    path = user_manager.get_user_avatar_path(user_id)
+    if not path:
+        raise HTTPException(404, "无头像")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.put("/api/users/me/avatar")
+def set_my_avatar(body: UserAvatarBody):
+    session_uid = request_scope.get_user_id()
+    try:
+        raw = base64.b64decode(body.image_base64, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "无效的图片数据")
+    return user_manager.set_user_avatar(session_uid, raw)
+
+
+@app.delete("/api/users/me/avatar")
+def delete_my_avatar():
+    session_uid = request_scope.get_user_id()
+    return user_manager.delete_user_avatar(session_uid)
+
+
+_BG_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+@app.get("/api/users/me/backgrounds")
+def list_my_backgrounds():
+    session_uid = request_scope.get_user_id()
+    return user_manager.list_user_backgrounds(session_uid)
+
+
+@app.post("/api/users/me/backgrounds")
+def upload_my_background(body: UserAvatarBody):
+    session_uid = request_scope.get_user_id()
+    try:
+        raw = base64.b64decode(body.image_base64, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "无效的图片数据")
+    return user_manager.upload_user_background(session_uid, raw)
+
+
+@app.get("/api/users/me/backgrounds/{filename}")
+def get_my_background(filename: str):
+    session_uid = request_scope.get_user_id()
+    path = user_manager.get_user_background_path(session_uid, filename)
+    if not path:
+        raise HTTPException(404, "背景图不存在")
+    suffix = path.suffix.lower()
+    media_type = _BG_MEDIA_TYPES.get(suffix, "application/octet-stream")
+    return FileResponse(path, media_type=media_type)
+
+
+@app.delete("/api/users/me/backgrounds/{filename}")
+def delete_my_background(filename: str):
+    session_uid = request_scope.get_user_id()
+    return user_manager.delete_user_background(session_uid, filename)
 
 
 @app.post("/api/users")
@@ -1140,7 +1209,10 @@ async def netassist_websocket(
 
 @app.get("/api/files")
 def list_files(path: str = ""):
-    target = Path(path).resolve() if path else Path.home()
+    if path:
+        target = request_scope.assert_user_scoped_path(path)
+    else:
+        target = Path.home()
     if not target.exists():
         raise HTTPException(404, f"路径不存在: {target}")
     if not target.is_dir():
@@ -1162,6 +1234,7 @@ def list_files(path: str = ""):
 def files_search(path: str = "", q: str = "", limit: int = 200):
     if not path:
         raise HTTPException(400, "缺少路径")
+    request_scope.assert_user_scoped_path(path)
     return file_manager.search_files(path, q, limit)
 
 
@@ -1178,6 +1251,7 @@ def files_content_search(
 ):
     if not path:
         raise HTTPException(400, "缺少路径")
+    request_scope.assert_user_scoped_path(path)
     return file_manager.search_file_contents(
         path,
         q,
@@ -1194,6 +1268,7 @@ def files_content_search(
 def files_content_replace(body: FileContentReplaceBody):
     if not body.path:
         raise HTTPException(400, "缺少路径")
+    request_scope.assert_user_scoped_path(body.path)
     return file_manager.replace_file_contents(
         body.path,
         body.query,
@@ -1230,9 +1305,7 @@ def _read_text_file(path: Path, *, max_bytes: Optional[int] = None) -> dict:
 
 
 def _resolve_existing_path(path: str) -> Path:
-    if not path:
-        raise HTTPException(400, "缺少路径")
-    target = Path(path).resolve()
+    target = request_scope.assert_user_scoped_path(path)
     if not target.exists():
         raise HTTPException(404, f"路径不存在: {target}")
     return target
@@ -1428,7 +1501,7 @@ def knowledge_list_bases():
 
 @app.post("/api/knowledge/bases")
 def knowledge_create_base(body: KnowledgeBaseCreate):
-    return knowledge_manager.create_base(body.name, body.path)
+    return knowledge_manager.create_base(body.name)
 
 
 @app.post("/api/knowledge/import")
@@ -1442,7 +1515,7 @@ def knowledge_update_base(base_id: str, body: KnowledgeBaseUpdate):
 
 
 @app.delete("/api/knowledge/bases/{base_id}")
-def knowledge_delete_base(base_id: str, delete_files: bool = False):
+def knowledge_delete_base(base_id: str, delete_files: bool = True):
     return knowledge_manager.delete_base(base_id, delete_files=delete_files)
 
 
@@ -1457,31 +1530,40 @@ def files_thumbnail(path: str, size: int = 96):
 
 @app.post("/api/files/open")
 def files_open_default(body: FilePathBody):
+    request_scope.assert_user_scoped_path(body.path)
     return file_manager.open_with_default_app(body.path)
 
 
 @app.post("/api/files/clipboard-copy")
 def files_clipboard_copy(body: FilePathsBody):
+    for p in body.paths:
+        request_scope.assert_user_scoped_path(p)
     return file_manager.copy_files_to_clipboard(body.paths)
 
 
 @app.post("/api/files/recycle-delete")
 def files_recycle_delete(body: FilePathBody):
+    request_scope.assert_user_scoped_path(body.path)
     return file_manager.delete_to_recycle_bin(body.path)
 
 
 @app.get("/api/files/properties")
 def files_properties(path: str, root: Optional[str] = None):
+    request_scope.assert_user_scoped_path(path)
+    if root:
+        request_scope.assert_user_scoped_path(root)
     return file_manager.get_file_properties(path, root)
 
 
 @app.post("/api/files/mkdir")
 def files_mkdir(body: FilePathBody):
+    request_scope.assert_user_scoped_path(body.path)
     return file_manager.mkdir(body.path)
 
 
 @app.post("/api/files/new")
 def files_new(body: FileCreateBody):
+    request_scope.assert_user_scoped_path(body.path)
     return file_manager.create_file(body.path, body.content)
 
 

@@ -65,6 +65,621 @@ function saveBoardCardDisplaySettings(settings) {
   }
 }
 
+const BOARD_VIEW_SCOPED_KEY = 'boards.view';
+
+const BOARD_FILTER_FIELD_DEFS = [
+  { id: 'assignee', label: '执行人', type: 'assignee', icon: '👤' },
+  { id: 'stage', label: '阶段', type: 'stage', icon: '○' },
+  { id: 'title', label: '标题', type: 'text', icon: '≡' },
+  { id: 'priority', label: '优先级', type: 'priority', icon: '★' },
+  { id: 'due_at', label: '截止时间', type: 'datetime', icon: '📅' },
+  { id: 'created_at', label: '创建时间', type: 'datetime', icon: '📅' },
+  { id: 'updated_at', label: '更新时间', type: 'datetime', icon: '📅' },
+  { id: 'id', label: 'ID', type: 'text', icon: '#' },
+];
+
+const BOARD_SORT_FIELD_DEFS = [
+  { id: 'priority', label: '优先级', type: 'priority', icon: '★' },
+  { id: 'due_at', label: '截止时间', type: 'time', icon: '📅' },
+  { id: 'created_at', label: '创建时间', type: 'time', icon: '📅' },
+  { id: 'updated_at', label: '更新时间', type: 'time', icon: '📅' },
+  { id: 'title', label: '标题', type: 'text', icon: '≡' },
+  { id: 'assignee', label: '执行人', type: 'text', icon: '👤' },
+  { id: 'id', label: 'ID', type: 'number', icon: '#' },
+];
+
+let boardViewCommitted = emptyBoardViewState();
+let boardViewDraft = emptyBoardViewState();
+let boardViewDirty = false;
+let boardFilterPopoverOpen = false;
+let boardSortPopoverOpen = false;
+let boardAssigneeUsersCache = null;
+let boardViewPopoverBound = false;
+
+function emptyBoardViewState() {
+  return { filter: { conditions: [] }, sort: [] };
+}
+
+function cloneBoardViewState(state) {
+  return {
+    filter: { conditions: (state.filter?.conditions || []).map((c) => ({ ...c })) },
+    sort: (state.sort || []).map((s) => ({ ...s })),
+  };
+}
+
+function sanitizeBoardViewState(raw) {
+  const state = emptyBoardViewState();
+  if (!raw || typeof raw !== 'object') return state;
+  const conditions = Array.isArray(raw.filter?.conditions) ? raw.filter.conditions : [];
+  for (const c of conditions) {
+    if (!c || typeof c.field !== 'string') continue;
+    state.filter.conditions.push({
+      field: c.field,
+      op: c.op || 'eq',
+      value: c.value ?? '',
+    });
+  }
+  const sort = Array.isArray(raw.sort) ? raw.sort : [];
+  for (const s of sort) {
+    if (!s || typeof s.field !== 'string') continue;
+    state.sort.push({ field: s.field, direction: s.direction === 'desc' ? 'desc' : 'asc' });
+  }
+  return state;
+}
+
+function loadBoardViewStateForBoard(boardId) {
+  if (!boardId || typeof uiGetProjectScoped !== 'function') {
+    boardViewCommitted = emptyBoardViewState();
+  } else {
+    const all = uiGetProjectScoped(BOARD_VIEW_SCOPED_KEY);
+    boardViewCommitted = sanitizeBoardViewState(all?.[boardId]);
+  }
+  boardViewDraft = cloneBoardViewState(boardViewCommitted);
+  boardViewDirty = false;
+  boardAssigneeUsersCache = null;
+  updateBoardViewToolbar();
+}
+
+function persistBoardViewState() {
+  const boardId = activeBoardId;
+  if (!boardId || typeof uiSetProjectScoped !== 'function') return;
+  const all = uiGetProjectScoped(BOARD_VIEW_SCOPED_KEY) || {};
+  all[boardId] = cloneBoardViewState(boardViewCommitted);
+  uiSetProjectScoped(BOARD_VIEW_SCOPED_KEY, all);
+}
+
+function getActiveBoardViewState() {
+  return boardViewDirty ? boardViewDraft : boardViewCommitted;
+}
+
+function isBoardFilterConditionComplete(cond) {
+  if (!cond?.field) return false;
+  const op = cond.op || 'eq';
+  if (op === 'empty' || op === 'not_empty') return true;
+  return String(cond.value ?? '').trim() !== '';
+}
+
+function countBoardActiveFilterConditions(state) {
+  return (state.filter?.conditions || []).filter(isBoardFilterConditionComplete).length;
+}
+
+function countBoardActiveSortRules(state) {
+  return (state.sort || []).filter((s) => s?.field).length;
+}
+
+function getBoardFilterOpsForField(fieldId) {
+  const def = BOARD_FILTER_FIELD_DEFS.find((f) => f.id === fieldId);
+  const type = def?.type || 'text';
+  if (type === 'stage') return [{ id: 'eq', label: '等于' }];
+  if (type === 'assignee') return [{ id: 'eq', label: '等于' }, { id: 'contains', label: '包含' }];
+  if (type === 'priority') return [{ id: 'eq', label: '等于' }];
+  if (type === 'datetime') {
+    return [
+      { id: 'empty', label: '为空' },
+      { id: 'not_empty', label: '不为空' },
+      { id: 'eq', label: '等于' },
+      { id: 'contains', label: '包含' },
+    ];
+  }
+  return [
+    { id: 'eq', label: '等于' },
+    { id: 'contains', label: '包含' },
+    { id: 'empty', label: '为空' },
+    { id: 'not_empty', label: '不为空' },
+  ];
+}
+
+function getBoardCardFieldValue(card, board, fieldId) {
+  switch (fieldId) {
+    case 'stage':
+      return card.column_id || '';
+    case 'assignee':
+      return (card.assignee || '').trim();
+    case 'title':
+      return (card.title || '').trim();
+    case 'priority':
+      return String(normalizeBoardPriority(card.priority));
+    case 'due_at':
+      return card.due_at || '';
+    case 'created_at':
+      return card.created_at || '';
+    case 'updated_at':
+      return card.updated_at || '';
+    case 'id':
+      return formatCardIdDisplay(card.id);
+    default:
+      return '';
+  }
+}
+
+function resolveBoardFilterValue(cond) {
+  const v = cond.value ?? '';
+  if (cond.field === 'assignee' && v === '__me__') {
+    return (typeof getActiveUserName === 'function' ? getActiveUserName() : '') || '';
+  }
+  return String(v).trim();
+}
+
+function matchBoardFilterCondition(card, board, cond) {
+  const op = cond.op || 'eq';
+  const fieldVal = getBoardCardFieldValue(card, board, cond.field);
+  if (op === 'empty') return !fieldVal;
+  if (op === 'not_empty') return Boolean(fieldVal);
+  const want = resolveBoardFilterValue(cond);
+  if (op === 'eq') {
+    if (cond.field === 'stage' || cond.field === 'priority') return fieldVal === want;
+    return fieldVal.toLowerCase() === want.toLowerCase();
+  }
+  if (op === 'contains') {
+    return fieldVal.toLowerCase().includes(want.toLowerCase());
+  }
+  return true;
+}
+
+function cardMatchesBoardFilter(card, board, conditions) {
+  const active = (conditions || []).filter(isBoardFilterConditionComplete);
+  if (!active.length) return true;
+  for (const cond of active) {
+    if (!matchBoardFilterCondition(card, board, cond)) return false;
+  }
+  return true;
+}
+
+function compareBoardCardsByField(a, b, field, direction) {
+  const mul = direction === 'desc' ? -1 : 1;
+  switch (field) {
+    case 'priority':
+      return mul * (normalizeBoardPriority(a.priority) - normalizeBoardPriority(b.priority));
+    case 'due_at':
+    case 'created_at':
+    case 'updated_at':
+      return mul * String(a[field] || '').localeCompare(String(b[field] || ''));
+    case 'title':
+    case 'assignee':
+      return mul * String(a[field] || '').toLowerCase().localeCompare(String(b[field] || '').toLowerCase());
+    case 'id':
+      return mul * ((Number(a.id) || 0) - (Number(b.id) || 0));
+    default:
+      return 0;
+  }
+}
+
+function sortBoardCardsWithRules(cards, sortRules) {
+  const rules = (sortRules || []).filter((r) => r?.field);
+  if (!rules.length) return [...cards].sort(cardSortCompare);
+  return [...cards].sort((a, b) => {
+    for (const rule of rules) {
+      const cmp = compareBoardCardsByField(a, b, rule.field, rule.direction);
+      if (cmp !== 0) return cmp;
+    }
+    return cardSortCompare(a, b);
+  });
+}
+
+function markBoardViewDirty() {
+  boardViewDirty = true;
+  updateBoardViewToolbar();
+  renderKanban();
+}
+
+function saveBoardViewState() {
+  boardViewCommitted = cloneBoardViewState(boardViewDraft);
+  boardViewDirty = false;
+  persistBoardViewState();
+  updateBoardViewToolbar();
+  if (boardFilterPopoverOpen) renderBoardFilterPopover();
+  if (boardSortPopoverOpen) renderBoardSortPopover();
+  renderKanban();
+  setBoardSyncStatus('已保存', 'saved');
+}
+
+function cancelBoardViewState() {
+  boardViewDraft = cloneBoardViewState(boardViewCommitted);
+  boardViewDirty = false;
+  updateBoardViewToolbar();
+  if (boardFilterPopoverOpen) renderBoardFilterPopover();
+  if (boardSortPopoverOpen) renderBoardSortPopover();
+  renderKanban();
+}
+
+function updateBoardViewToolbar() {
+  const filterBtn = document.getElementById('board-filter-btn');
+  const sortBtn = document.getElementById('board-sort-btn');
+  const pending = document.getElementById('board-view-pending');
+  const view = getActiveBoardViewState();
+  const filterN = countBoardActiveFilterConditions(view);
+  const sortN = countBoardActiveSortRules(view);
+
+  if (filterBtn) {
+    filterBtn.textContent = filterN > 0 ? `按 ${filterN} 个字段 筛选` : '筛选';
+    filterBtn.classList.toggle('board-toolbar-chip-active', filterN > 0);
+    filterBtn.classList.toggle('board-toolbar-chip-filter', filterN > 0);
+  }
+  if (sortBtn) {
+    sortBtn.textContent = sortN > 0 ? `按 ${sortN} 个字段 排序` : '排序';
+    sortBtn.classList.toggle('board-toolbar-chip-active', sortN > 0);
+    sortBtn.classList.toggle('board-toolbar-chip-sort', sortN > 0);
+  }
+  if (pending) pending.classList.toggle('hidden', !boardViewDirty);
+}
+
+function getBoardSortDirectionLabels(fieldId) {
+  const def = BOARD_SORT_FIELD_DEFS.find((f) => f.id === fieldId);
+  if (def?.type === 'priority') return { asc: '1 → 9', desc: '9 → 1' };
+  if (def?.type === 'time') return { asc: '早 → 晚', desc: '晚 → 早' };
+  if (def?.type === 'number') return { asc: '小 → 大', desc: '大 → 小' };
+  return { asc: 'A → Z', desc: 'Z → A' };
+}
+
+async function ensureBoardAssigneeUsersCache() {
+  if (boardAssigneeUsersCache) return boardAssigneeUsersCache;
+  boardAssigneeUsersCache = await loadBoardAssigneeUsers();
+  return boardAssigneeUsersCache;
+}
+
+function renderBoardFilterValueControl(cond, index) {
+  const op = cond.op || 'eq';
+  if (op === 'empty' || op === 'not_empty') {
+    return '<span class="board-view-value-muted">—</span>';
+  }
+  const field = cond.field || 'title';
+  const value = cond.value ?? '';
+  if (field === 'assignee') {
+    const users = boardAssigneeUsersCache?.users || [];
+    const opts = [`<option value="__me__"${value === '__me__' ? ' selected' : ''}>我</option>`];
+    for (const u of users) {
+      const name = u.name || '';
+      if (!name) continue;
+      opts.push(`<option value="${escapeAttr(name)}"${name === value ? ' selected' : ''}>${escapeHtml(name)}</option>`);
+    }
+    if (value && value !== '__me__' && !users.some((u) => u.name === value)) {
+      opts.push(`<option value="${escapeAttr(value)}" selected>${escapeHtml(value)}</option>`);
+    }
+    return `<select class="board-view-value" data-filter-value="${index}">${opts.join('')}</select>`;
+  }
+  if (field === 'stage') {
+    const board = getActiveBoard();
+    const cols = board ? sortedBoardColumns(board) : [];
+    const opts = cols.map((c) => {
+      const id = c.id || '';
+      return `<option value="${escapeAttr(id)}"${id === value ? ' selected' : ''}>${escapeHtml(c.title || '列')}</option>`;
+    });
+    return `<select class="board-view-value" data-filter-value="${index}">${opts.join('')}</select>`;
+  }
+  if (field === 'priority') {
+    const opts = Array.from({ length: BOARD_PRIORITY_MAX }, (_, i) => {
+      const n = String(i + 1);
+      return `<option value="${n}"${n === String(value) ? ' selected' : ''}>${n}</option>`;
+    });
+    return `<select class="board-view-value" data-filter-value="${index}">${opts.join('')}</select>`;
+  }
+  const placeholder = field === 'title' ? '请输入' : '选择条件';
+  return `<input type="text" class="board-view-value" data-filter-value="${index}" value="${escapeAttr(String(value))}" placeholder="${escapeAttr(placeholder)}">`;
+}
+
+function renderBoardFilterPopover() {
+  const pop = document.getElementById('board-filter-popover');
+  if (!pop) return;
+  const conditions = boardViewDraft.filter?.conditions || [];
+  const rowsHtml = conditions.map((cond, index) => {
+    const joinLabel = index === 0 ? '当' : '且';
+    const fieldOpts = BOARD_FILTER_FIELD_DEFS.map((f) => {
+      const sel = f.id === cond.field ? ' selected' : '';
+      return `<option value="${escapeAttr(f.id)}"${sel}>${escapeHtml(f.icon)} ${escapeHtml(f.label)}</option>`;
+    }).join('');
+    const ops = getBoardFilterOpsForField(cond.field);
+    const opOpts = ops.map((o) => {
+      const sel = (cond.op || 'eq') === o.id ? ' selected' : '';
+      return `<option value="${escapeAttr(o.id)}"${sel}>${escapeHtml(o.label)}</option>`;
+    }).join('');
+    return `
+      <div class="board-view-condition-row board-filter-row" data-index="${index}" draggable="true">
+        <span class="board-view-join">${escapeHtml(joinLabel)}</span>
+        <select data-filter-field="${index}">${fieldOpts}</select>
+        <select data-filter-op="${index}">${opOpts}</select>
+        ${renderBoardFilterValueControl(cond, index)}
+        <div class="board-view-row-actions">
+          <button type="button" class="btn btn-sm btn-ghost board-filter-remove" data-filter-remove="${index}" title="删除">🗑</button>
+          <span class="board-view-row-drag" title="拖动排序">⠿</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  pop.innerHTML = `
+    <div class="board-view-popover-header">
+      <span>筛选</span>
+      <span class="board-view-popover-help" title="在当前视图按条件隐藏不符合的卡片">?</span>
+    </div>
+    <div class="board-view-ai-row">
+      <span aria-hidden="true">🤖</span>
+      <input type="text" id="board-filter-ai-input" placeholder="告诉 AI 你想看到什么。例如：指派给我的任务" disabled>
+    </div>
+    <p class="board-view-popover-hint">在当前视图，显示符合以下条件的记录</p>
+    <div id="board-filter-rows" class="board-view-condition-list">${rowsHtml}</div>
+    <div class="board-view-popover-footer">
+      <button type="button" id="board-filter-add">+ 添加条件</button>
+    </div>
+  `;
+
+  bindBoardFilterPopoverEvents();
+}
+
+function bindBoardFilterPopoverEvents() {
+  const pop = document.getElementById('board-filter-popover');
+  if (!pop) return;
+
+  pop.querySelector('#board-filter-add')?.addEventListener('click', () => {
+    boardViewDraft.filter.conditions.push({ field: 'title', op: 'eq', value: '' });
+    markBoardViewDirty();
+    renderBoardFilterPopover();
+  });
+
+  pop.querySelectorAll('[data-filter-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.getAttribute('data-filter-remove'), 10);
+      if (Number.isNaN(idx)) return;
+      boardViewDraft.filter.conditions.splice(idx, 1);
+      markBoardViewDirty();
+      renderBoardFilterPopover();
+    });
+  });
+
+  pop.querySelectorAll('[data-filter-field]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const idx = parseInt(sel.getAttribute('data-filter-field'), 10);
+      const cond = boardViewDraft.filter.conditions[idx];
+      if (!cond) return;
+      cond.field = sel.value;
+      const ops = getBoardFilterOpsForField(cond.field);
+      if (!ops.some((o) => o.id === cond.op)) cond.op = ops[0]?.id || 'eq';
+      if (cond.field === 'assignee' && !cond.value) cond.value = '__me__';
+      if (cond.field === 'priority' && !cond.value) cond.value = String(BOARD_PRIORITY_DEFAULT);
+      markBoardViewDirty();
+      renderBoardFilterPopover();
+    });
+  });
+
+  pop.querySelectorAll('[data-filter-op]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const idx = parseInt(sel.getAttribute('data-filter-op'), 10);
+      const cond = boardViewDraft.filter.conditions[idx];
+      if (!cond) return;
+      cond.op = sel.value;
+      markBoardViewDirty();
+      renderBoardFilterPopover();
+    });
+  });
+
+  pop.querySelectorAll('[data-filter-value]').forEach((el) => {
+    const handler = () => {
+      const idx = parseInt(el.getAttribute('data-filter-value'), 10);
+      const cond = boardViewDraft.filter.conditions[idx];
+      if (!cond) return;
+      cond.value = el.value;
+      markBoardViewDirty();
+    };
+    el.addEventListener('change', handler);
+    if (el instanceof HTMLInputElement) el.addEventListener('input', handler);
+  });
+
+  const list = pop.querySelector('#board-filter-rows');
+  if (list && typeof initTabListDragReorder === 'function') {
+    list.dataset.tabDragBound = '0';
+    initTabListDragReorder(list, {
+      itemSelector: '.board-filter-row',
+      getItemId: (el) => String(el.dataset.index),
+      onReorder: (fromId, beforeId) => {
+        const fromIdx = parseInt(fromId, 10);
+        if (Number.isNaN(fromIdx)) return;
+        const arr = boardViewDraft.filter.conditions;
+        const item = arr[fromIdx];
+        if (!item) return;
+        arr.splice(fromIdx, 1);
+        let toIdx = beforeId != null ? parseInt(beforeId, 10) : arr.length;
+        if (Number.isNaN(toIdx)) toIdx = arr.length;
+        if (fromIdx < toIdx) toIdx -= 1;
+        arr.splice(toIdx, 0, item);
+        markBoardViewDirty();
+        renderBoardFilterPopover();
+      },
+    });
+  }
+}
+
+function renderBoardSortPopover() {
+  const pop = document.getElementById('board-sort-popover');
+  if (!pop) return;
+  const rules = boardViewDraft.sort || [];
+  const rowsHtml = rules.map((rule, index) => {
+    const fieldOpts = BOARD_SORT_FIELD_DEFS.map((f) => {
+      const sel = f.id === rule.field ? ' selected' : '';
+      return `<option value="${escapeAttr(f.id)}"${sel}>${escapeHtml(f.icon)} ${escapeHtml(f.label)}</option>`;
+    }).join('');
+    const labels = getBoardSortDirectionLabels(rule.field);
+    const dir = rule.direction === 'desc' ? 'desc' : 'asc';
+    return `
+      <div class="board-view-condition-row board-sort-row" data-index="${index}" draggable="true">
+        <span class="board-view-row-drag" title="拖动排序">⠿</span>
+        <select data-sort-field="${index}">${fieldOpts}</select>
+        <div class="board-sort-direction" data-sort-direction="${index}">
+          <button type="button" class="board-sort-dir-option${dir === 'asc' ? ' active' : ''}" data-dir="asc">${escapeHtml(labels.asc)}</button>
+          <button type="button" class="board-sort-dir-option${dir === 'desc' ? ' active' : ''}" data-dir="desc">${escapeHtml(labels.desc)}</button>
+        </div>
+        <div class="board-view-row-actions">
+          <button type="button" class="btn btn-sm btn-ghost board-sort-remove" data-sort-remove="${index}" title="删除">🗑</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  pop.innerHTML = `
+    <div class="board-view-popover-header">
+      <span>按以下条件排序</span>
+      <span class="board-view-popover-help" title="多条件按从上到下优先级排序">?</span>
+    </div>
+    <div id="board-sort-rows" class="board-view-condition-list">${rowsHtml}</div>
+    <div class="board-view-popover-footer">
+      <button type="button" id="board-sort-add">+ 添加排序条件</button>
+    </div>
+  `;
+
+  bindBoardSortPopoverEvents();
+}
+
+function bindBoardSortPopoverEvents() {
+  const pop = document.getElementById('board-sort-popover');
+  if (!pop) return;
+
+  pop.querySelector('#board-sort-add')?.addEventListener('click', () => {
+    boardViewDraft.sort.push({ field: 'priority', direction: 'desc' });
+    markBoardViewDirty();
+    renderBoardSortPopover();
+  });
+
+  pop.querySelectorAll('[data-sort-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.getAttribute('data-sort-remove'), 10);
+      if (Number.isNaN(idx)) return;
+      boardViewDraft.sort.splice(idx, 1);
+      markBoardViewDirty();
+      renderBoardSortPopover();
+    });
+  });
+
+  pop.querySelectorAll('[data-sort-field]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const idx = parseInt(sel.getAttribute('data-sort-field'), 10);
+      const rule = boardViewDraft.sort[idx];
+      if (!rule) return;
+      rule.field = sel.value;
+      markBoardViewDirty();
+      renderBoardSortPopover();
+    });
+  });
+
+  pop.querySelectorAll('.board-sort-direction').forEach((group) => {
+    group.querySelectorAll('.board-sort-dir-option').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(group.getAttribute('data-sort-direction'), 10);
+        const rule = boardViewDraft.sort[idx];
+        if (!rule) return;
+        rule.direction = btn.getAttribute('data-dir') === 'desc' ? 'desc' : 'asc';
+        markBoardViewDirty();
+        renderBoardSortPopover();
+      });
+    });
+  });
+
+  const list = pop.querySelector('#board-sort-rows');
+  if (list && typeof initTabListDragReorder === 'function') {
+    list.dataset.tabDragBound = '0';
+    initTabListDragReorder(list, {
+      itemSelector: '.board-sort-row',
+      getItemId: (el) => String(el.dataset.index),
+      onReorder: (fromId, beforeId) => {
+        const fromIdx = parseInt(fromId, 10);
+        if (Number.isNaN(fromIdx)) return;
+        const arr = boardViewDraft.sort;
+        const item = arr[fromIdx];
+        if (!item) return;
+        arr.splice(fromIdx, 1);
+        let toIdx = beforeId != null ? parseInt(beforeId, 10) : arr.length;
+        if (Number.isNaN(toIdx)) toIdx = arr.length;
+        if (fromIdx < toIdx) toIdx -= 1;
+        arr.splice(toIdx, 0, item);
+        markBoardViewDirty();
+        renderBoardSortPopover();
+      },
+    });
+  }
+}
+
+function openBoardFilterPopover() {
+  boardSortPopoverOpen = false;
+  document.getElementById('board-sort-popover')?.classList.add('hidden');
+  boardFilterPopoverOpen = true;
+  const pop = document.getElementById('board-filter-popover');
+  if (!pop) return;
+  ensureBoardAssigneeUsersCache().then(() => {
+    renderBoardFilterPopover();
+    pop.classList.remove('hidden');
+  });
+}
+
+function closeBoardFilterPopover() {
+  boardFilterPopoverOpen = false;
+  document.getElementById('board-filter-popover')?.classList.add('hidden');
+}
+
+function openBoardSortPopover() {
+  boardFilterPopoverOpen = false;
+  document.getElementById('board-filter-popover')?.classList.add('hidden');
+  boardSortPopoverOpen = true;
+  const pop = document.getElementById('board-sort-popover');
+  if (!pop) return;
+  renderBoardSortPopover();
+  pop.classList.remove('hidden');
+}
+
+function closeBoardSortPopover() {
+  boardSortPopoverOpen = false;
+  document.getElementById('board-sort-popover')?.classList.add('hidden');
+}
+
+function toggleBoardFilterPopover() {
+  if (boardFilterPopoverOpen) closeBoardFilterPopover();
+  else openBoardFilterPopover();
+}
+
+function toggleBoardSortPopover() {
+  if (boardSortPopoverOpen) closeBoardSortPopover();
+  else openBoardSortPopover();
+}
+
+function bindBoardViewPopoverEvents() {
+  if (boardViewPopoverBound) return;
+  boardViewPopoverBound = true;
+
+  document.getElementById('board-card-config-btn')?.addEventListener('click', () => openBoardCardDisplayModal());
+  document.getElementById('board-filter-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleBoardFilterPopover();
+  });
+  document.getElementById('board-sort-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleBoardSortPopover();
+  });
+  document.getElementById('board-view-save')?.addEventListener('click', () => saveBoardViewState());
+  document.getElementById('board-view-cancel')?.addEventListener('click', () => cancelBoardViewState());
+
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.board-toolbar-popover-anchor') || e.target.closest('.board-view-popover')) return;
+    closeBoardFilterPopover();
+    closeBoardSortPopover();
+  });
+}
+
 function renderBoardCardFace(card) {
   const display = getBoardCardDisplaySettings();
   const board = getActiveBoard();
@@ -185,7 +800,7 @@ function registerBoardCardContextMenu() {
     if (colIdx >= 0 && colIdx < cols.length - 1) {
       items.push({ id: 'move_column_next', label: '向后移动一列' });
     }
-    items.push({ id: 'display_settings', label: '卡片设置' });
+    items.push({ id: 'display_settings', label: '卡片配置' });
 
     return {
       items,
@@ -402,6 +1017,7 @@ function bindBoardsPageEvents() {
 
   document.getElementById('board-tab-add')?.addEventListener('click', () => addBoard());
   document.getElementById('board-columns-settings')?.addEventListener('click', () => openBoardColumnsModal());
+  bindBoardViewPopoverEvents();
 
   document.getElementById('board-delete-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -425,7 +1041,9 @@ function bindBoardsPageEvents() {
     e.preventDefault();
     saveBoardColumns();
   });
-  document.getElementById('board-column-add-row')?.addEventListener('click', () => addBoardColumnEditRow());
+  document.getElementById('board-column-add-row')?.addEventListener('click', () => {
+    addBoardColumnEditRow();
+  });
   document.querySelectorAll('[data-close-board-columns]').forEach((el) => {
     el.addEventListener('click', closeBoardColumnsModal);
   });
@@ -446,7 +1064,7 @@ function bindBoardsPageEvents() {
   });
 
   initTabListDragReorder(document.getElementById('board-tabs'), {
-    itemSelector: '.board-tab',
+    itemSelector: '.entity-tab',
     getItemId: (el) => el.dataset.id,
     onReorder: (fromId, beforeId) => {
       boards = reorderById(boards, fromId, beforeId, (b) => b.id);
@@ -492,7 +1110,7 @@ async function pollBoardsRevision() {
     }
     boardsRemotePending = true;
     if (!(await showConfirm('看板已在其他设备更新。\n是否立即加载最新内容？'))) {
-      setBoardSyncStatus('有新版本（点击列设置旁刷新页面或切换 Tab）', 'warn');
+      setBoardSyncStatus('有新版本（切换 Tab 或重新打开看板以加载）', 'warn');
       return;
     }
     boards = Array.isArray(data.boards) ? data.boards : [];
@@ -539,6 +1157,7 @@ async function loadBoardsData() {
       activeBoardId = boards.some((b) => b.id === stored) ? stored : boards[0]?.id;
       if (activeBoardId) saveActiveBoardId();
     }
+    loadBoardViewStateForBoard(activeBoardId);
     setBoardSyncStatus('已同步', 'saved');
   } catch (e) {
     console.error('加载看板失败:', e);
@@ -553,6 +1172,7 @@ function clearBoardsView() {
   boards = [];
   activeBoardId = null;
   setBoardsRevision(0);
+  loadBoardViewStateForBoard(null);
   renderBoardTabs();
   renderKanban();
 }
@@ -561,23 +1181,15 @@ function renderBoardTabs() {
   const container = document.getElementById('board-tabs');
   if (!container) return;
 
-  if (!boards.length) {
-    container.innerHTML = '<span class="board-tabs-empty">点击 + 新建看板</span>';
-    updateBoardsEmptyState();
-    return;
-  }
-
-  container.innerHTML = boards.map((b) => `
-    <div class="board-tab ${b.id === activeBoardId ? 'active' : ''}" data-id="${escapeHtml(b.id)}" draggable="true">
-      <span class="board-tab-name">${escapeHtml(b.title || '未命名看板')}</span>
-    </div>
-  `).join('');
-
-  container.querySelectorAll('.board-tab').forEach((tab) => {
-    tab.addEventListener('click', () => switchBoard(tab.dataset.id));
-    tab.addEventListener('dblclick', () => promptRenameBoard(tab.dataset.id));
+  renderEntityTabs(container, boards, {
+    activeId: activeBoardId,
+    getLabel: (b) => b.title || '未命名看板',
+    emptyLabel: '点击 + 新建看板',
   });
-
+  bindEntityTabClicks(container, {
+    onSwitch: (id) => switchBoard(id),
+    onDblClick: (id) => promptRenameBoard(id),
+  });
   updateBoardsEmptyState();
 }
 
@@ -663,6 +1275,10 @@ function isDefaultBoardColumn(board, columnId) {
 
 function countBoardColumnCards(board, columnId) {
   return (board?.cards || []).filter((c) => c.column_id === columnId).length;
+}
+
+async function confirmAddBoardColumn() {
+  return await showConfirm('确定在看板中添加一列？', { title: '添加列', confirmText: '添加' });
 }
 
 async function confirmRemoveBoardColumn(board, column) {
@@ -1073,26 +1689,6 @@ async function deleteBoardColumnInline(columnId) {
   }
 }
 
-async function addBoardColumnInline() {
-  const board = getActiveBoard();
-  if (!board) return;
-  if (!canAddBoardColumn(board)) return;
-  const cols = [...(board.columns || [])].sort((a, b) => (a.order || 0) - (b.order || 0));
-  cols.push({ id: newBoardColumnId(), title: '新列', order: cols.length });
-
-  boardsKanbanDirty = true;
-  try {
-    await persistBoardColumns(buildColumnsPayload({ ...board, columns: cols }));
-    renderKanban();
-    setBoardSyncStatus('已保存', 'saved');
-  } catch (e) {
-    if (await handleBoardsConflict(e)) return;
-    await showAlert(e.message || '添加列失败');
-  } finally {
-    boardsKanbanDirty = false;
-  }
-}
-
 async function saveBoardColumnOrder(fromColumnId, toColumnId) {
   const board = getActiveBoard();
   if (!board) return;
@@ -1143,11 +1739,6 @@ function bindKanbanInteractions() {
   root.dataset.bound = '1';
 
   root.addEventListener('click', (e) => {
-    const addColBtn = e.target.closest('.board-add-column-btn');
-    if (addColBtn) {
-      addBoardColumnInline();
-      return;
-    }
     const addCardBtn = e.target.closest('.board-column-add');
     if (addCardBtn) {
       openNewBoardCard(addCardBtn.dataset.columnId);
@@ -1210,10 +1801,6 @@ function bindKanbanInteractions() {
     if (boardColumnDragId) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
-      if (e.target.closest('.board-add-column-btn')) {
-        showColumnDropIndicator('__end__');
-        return;
-      }
       const targetId = getColumnDropTarget(root, e.clientX, boardColumnDragId);
       showColumnDropIndicator(targetId);
       return;
@@ -1277,12 +1864,16 @@ function renderKanban() {
 
   ensureCardOrders(board);
   const columns = [...(board.columns || [])].sort((a, b) => (a.order || 0) - (b.order || 0));
-  const cards = board.cards || [];
+  const viewState = getActiveBoardViewState();
+  const filterConditions = viewState.filter?.conditions || [];
+  const sortRules = viewState.sort || [];
+  const cards = (board.cards || []).filter((c) => cardMatchesBoardFilter(c, board, filterConditions));
 
   const columnsHtml = columns.map((col) => {
-    const colCards = cards
-      .filter((c) => c.column_id === col.id)
-      .sort(cardSortCompare);
+    const colCards = sortBoardCardsWithRules(
+      cards.filter((c) => c.column_id === col.id),
+      sortRules,
+    );
     const cardsHtml = colCards.map((card) => {
       const selected = selectedBoardCardId != null && String(card.id) === String(selectedBoardCardId);
       return `
@@ -1305,10 +1896,7 @@ function renderKanban() {
     `;
   }).join('');
 
-  const addColumnBtnHtml = canAddBoardColumn(board)
-    ? '<button type="button" class="board-add-column-btn" title="添加列" aria-label="添加列" draggable="false">+</button>'
-    : '';
-  root.innerHTML = `${columnsHtml}${addColumnBtnHtml}`;
+  root.innerHTML = columnsHtml;
   bindKanbanInteractions();
 
   if (selectedBoardCardId && !getBoardCardById(selectedBoardCardId)) {
@@ -1321,7 +1909,10 @@ async function switchBoard(id) {
   if (id === activeBoardId) return;
   activeBoardId = id;
   selectedBoardCardId = null;
+  closeBoardFilterPopover();
+  closeBoardSortPopover();
   saveActiveBoardId();
+  loadBoardViewStateForBoard(activeBoardId);
   renderBoardTabs();
   renderKanban();
 }
@@ -1354,6 +1945,7 @@ async function addBoard() {
     });
     activeBoardId = board.id;
     saveActiveBoardId();
+    loadBoardViewStateForBoard(activeBoardId);
     renderBoardTabs();
     renderKanban();
     promptRenameBoard(board.id);
@@ -1431,6 +2023,7 @@ async function confirmDeleteBoard() {
     if (activeBoardId === pendingDeleteBoardId) {
       activeBoardId = boards[0]?.id || null;
       if (activeBoardId) saveActiveBoardId();
+      loadBoardViewStateForBoard(activeBoardId);
     }
     closeBoardDeleteModal();
     renderBoardTabs();
@@ -1490,6 +2083,8 @@ function renderBoardColumnsEditList(columns) {
       const colId = row.dataset.colId;
       const col = (board?.columns || []).find((c) => c.id === colId);
       if (!col) {
+        const title = row.querySelector('.board-column-edit-title')?.value?.trim() || '新列';
+        if (!(await showConfirm(`确定删除列「${title}」？`, { title: '删除列', danger: true }))) return;
         row.remove();
         renumberBoardColumnEditRows();
         updateBoardColumnAddControls();
@@ -1521,22 +2116,27 @@ function addBoardColumnEditRow() {
   const list = document.getElementById('board-columns-list');
   if (!list) return;
   if (list.querySelectorAll('.board-column-edit-row').length >= MAX_BOARD_COLUMNS) return;
-  const row = document.createElement('div');
-  row.className = 'board-column-edit-row';
-  row.dataset.colId = '';
-  row.innerHTML = `
+  confirmAddBoardColumn().then((ok) => {
+    if (!ok) return;
+    const row = document.createElement('div');
+    row.className = 'board-column-edit-row';
+    row.dataset.colId = '';
+    row.innerHTML = `
     <span class="board-column-edit-order"></span>
     <input type="text" class="input board-column-edit-title" value="新列" maxlength="40">
     <button type="button" class="btn btn-sm btn-del board-column-remove" title="删除列">×</button>
   `;
-  row.querySelector('.board-column-remove')?.addEventListener('click', () => {
-    row.remove();
+    row.querySelector('.board-column-remove')?.addEventListener('click', async () => {
+      const title = row.querySelector('.board-column-edit-title')?.value?.trim() || '新列';
+      if (!(await showConfirm(`确定删除列「${title}」？`, { title: '删除列', danger: true }))) return;
+      row.remove();
+      renumberBoardColumnEditRows();
+      updateBoardColumnAddControls();
+    });
+    list.appendChild(row);
     renumberBoardColumnEditRows();
-    updateBoardColumnAddControls();
+    updateBoardColumnAddControls(list.querySelectorAll('.board-column-edit-row').length);
   });
-  list.appendChild(row);
-  renumberBoardColumnEditRows();
-  updateBoardColumnAddControls(list.querySelectorAll('.board-column-edit-row').length);
 }
 
 async function saveBoardColumns() {
@@ -1834,7 +2434,7 @@ async function deleteBoardCard() {
 
 if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
-    const tab = e.target.closest('.board-tab');
+    const tab = e.target.closest('.entity-tab');
     if (!tab || !tab.closest('#page-boards')) return null;
     const boardId = tab.dataset.id;
     return {
