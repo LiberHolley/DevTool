@@ -31,11 +31,13 @@ import file_manager
 import file_preview
 import icon_util
 import system_stats
+import task_manager
 import vault_manager
 import gallery_manager
 import user_manager
 import ui_state
 import netassist_manager
+import everything_search
 import request_scope
 import lan_access
 import backup_manager
@@ -357,6 +359,10 @@ class KnowledgeImportBody(BaseModel):
     path: str
 
 
+class KnowledgeDeleteBody(BaseModel):
+    password: str = ""
+
+
 class FileCreateBody(BaseModel):
     path: str
     content: str = ""
@@ -598,7 +604,7 @@ def health(request: Request):
         "status": "ok",
         "version": app_config.get_version(),
         "app_name": app_config.get_app_name(),
-        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist"],
+        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist", "everything", "taskmgr"],
         "active_user": active,
         "requires_login": not user_id,
         "lan": lan_access.get_status(),
@@ -685,6 +691,41 @@ def get_user_guide():
 def system_stats_api():
     """本机硬件信息与资源占用（概览页）。"""
     return system_stats.get_system_stats()
+
+
+@app.get("/api/taskmgr/overview")
+def taskmgr_overview():
+    return task_manager.get_overview()
+
+
+@app.get("/api/taskmgr/processes")
+def taskmgr_processes(sort: str = Query("cpu")):
+    return task_manager.list_processes(sort=sort)
+
+
+@app.get("/api/taskmgr/performance")
+def taskmgr_performance():
+    return task_manager.get_performance()
+
+
+@app.get("/api/taskmgr/services")
+def taskmgr_services(limit: int = Query(500, ge=1, le=2000)):
+    return task_manager.list_services(limit=limit)
+
+
+@app.get("/api/taskmgr/startup")
+def taskmgr_startup(limit: int = Query(300, ge=1, le=1000)):
+    return task_manager.list_startup_items(limit=limit)
+
+
+@app.get("/api/taskmgr/users")
+def taskmgr_users():
+    return task_manager.list_users()
+
+
+@app.post("/api/taskmgr/processes/{pid}/terminate")
+def taskmgr_terminate_process(pid: int, force: bool = Query(False)):
+    return task_manager.terminate_process(pid, force=force)
 
 
 # --- User accounts ---
@@ -1207,6 +1248,48 @@ async def netassist_websocket(
         request_scope.clear_user()
 
 
+@app.get("/api/everything/status")
+def everything_status(
+    ensure: bool = Query(False, description="自动安装并启动 Everything"),
+    auto_start: bool = Query(False, description="Everything 未运行时自动启动"),
+):
+    return everything_search.get_status(ensure=ensure, auto_start=auto_start)
+
+
+@app.post("/api/everything/ensure")
+def everything_ensure():
+    return everything_search.get_status(ensure=True)
+
+
+@app.post("/api/everything/start")
+def everything_start():
+    return everything_search.get_status(auto_start=True)
+
+
+@app.get("/api/everything/search")
+def everything_search_api(
+    q: str = Query("", description="Everything 搜索语法"),
+    limit: int = Query(200, ge=1, le=5000),
+    match_path: bool = Query(False),
+    path: Optional[str] = Query(None, description="限定搜索目录"),
+    ensure: bool = Query(False, description="搜索前尝试安装 Everything"),
+    auto_start: bool = Query(True, description="搜索前自动启动 Everything"),
+):
+    return everything_search.search_files(
+        q,
+        max_results=limit,
+        match_path=match_path,
+        path_filter=path,
+        ensure=ensure,
+        auto_start=auto_start,
+    )
+
+
+@app.get("/api/computer")
+def computer_browse(path: str = ""):
+    return file_manager.browse_computer(path)
+
+
 @app.get("/api/files")
 def list_files(path: str = ""):
     if path:
@@ -1515,7 +1598,11 @@ def knowledge_update_base(base_id: str, body: KnowledgeBaseUpdate):
 
 
 @app.delete("/api/knowledge/bases/{base_id}")
-def knowledge_delete_base(base_id: str, delete_files: bool = True):
+def knowledge_delete_base(base_id: str, body: KnowledgeDeleteBody, delete_files: bool = True):
+    session_uid = request_scope.get_user_id()
+    if not session_uid:
+        raise HTTPException(401, "请先登录")
+    user_manager.verify_session_user_password(session_uid, body.password)
     return knowledge_manager.delete_base(base_id, delete_files=delete_files)
 
 
@@ -1597,7 +1684,7 @@ def create_note(note: NoteCreate):
         "created_at": datetime.now().isoformat(),
         "updated_at": datetime.now().isoformat(),
     }
-    notes.insert(0, new_note)
+    notes.append(new_note)
     _save_notes(pid, notes)
     return {
         **new_note,

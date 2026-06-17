@@ -38,7 +38,9 @@ const RICH_PREVIEW_EXTS = new Set([
 ]);
 
 let filesTabManager = null;
+let computerTabManager = null;
 let filesPageInitialized = false;
+const THIS_PC_PATH = '__THIS_PC__';
 const filesPreviewBlobUrls = new Map();
 const filesThumbBlobUrls = new Map();
 const filesThumbObservers = new Map();
@@ -162,6 +164,36 @@ function pathSeparator(path) {
   return path && path.includes('\\') ? '\\' : '/';
 }
 
+function isComputerTab(tab) {
+  return tab?.browserKind === 'computer';
+}
+
+function getTabManager(tab) {
+  return tab?._manager || (isComputerTab(tab) ? computerTabManager : filesTabManager);
+}
+
+function getParentPathForTab(tab, path) {
+  if (isComputerTab(tab)) {
+    if (!path || path === THIS_PC_PATH) return '';
+    const normalized = path.replace(/[/\\]+$/, '');
+    if (/^[A-Za-z]:\\?$/.test(normalized)) return THIS_PC_PATH;
+    return getParentPath(path);
+  }
+  return getParentPath(path);
+}
+
+function buildPathSegmentsForTab(tab, fullPath) {
+  if (isComputerTab(tab)) {
+    if (!fullPath || fullPath === THIS_PC_PATH) {
+      const label = typeof t === 'function' ? t('computer.thisPc', '此电脑') : '此电脑';
+      return [{ label, path: THIS_PC_PATH }];
+    }
+    const rootLabel = typeof t === 'function' ? t('computer.thisPc', '此电脑') : '此电脑';
+    return [{ label: rootLabel, path: THIS_PC_PATH }, ...buildPathSegments(fullPath)];
+  }
+  return buildPathSegments(fullPath);
+}
+
 function getParentPath(path) {
   if (!path) return '';
   const normalized = path.replace(/[/\\]+$/, '');
@@ -218,6 +250,8 @@ function fileExtension(name) {
 }
 
 function getFileGlyph(entry) {
+  if (entry.bitlocker_locked) return '🔒';
+  if (entry.kind === 'drive') return '💽';
   if (entry.is_dir) return '📁';
   const ext = fileExtension(entry.name);
   if (IMAGE_EXTS.has(ext)) return '🖼';
@@ -292,6 +326,10 @@ function ensureTabHistory(tab) {
 
 function ensureTabRootPath(tab) {
   if (tab.rootPath) return;
+  if (isComputerTab(tab)) {
+    tab.rootPath = THIS_PC_PATH;
+    return;
+  }
   if (tab.history?.length) {
     tab.rootPath = tab.history[0];
     return;
@@ -301,6 +339,10 @@ function ensureTabRootPath(tab) {
 
 function ensureTabTitle(tab) {
   ensureTabRootPath(tab);
+  if (isComputerTab(tab) && tab.rootPath === THIS_PC_PATH) {
+    tab.title = typeof t === 'function' ? t('computer.tabTitle', '此电脑') : '此电脑';
+    return;
+  }
   if (tab.rootPath) {
     tab.title = pathBasename(tab.rootPath);
   }
@@ -517,7 +559,15 @@ function bindFilesMasonryResize(panelEl) {
   filesMasonryResizeObservers.set(key, observer);
 }
 
+function isDriveBitLockerLocked(entry) {
+  return Boolean(entry?.bitlocker_locked);
+}
+
 function getFileTypeLabel(entry) {
+  if (isDriveBitLockerLocked(entry)) {
+    return typeof t === 'function' ? t('computer.driveBitLockerLocked', 'BitLocker 已锁定') : 'BitLocker 已锁定';
+  }
+  if (entry.kind === 'drive') return typeof t === 'function' ? t('computer.drive', '驱动器') : '驱动器';
   if (entry.is_dir) return '文件夹';
   const ext = fileExtension(entry.name);
   if (!ext) return '文件';
@@ -558,6 +608,11 @@ async function copyTextToClipboard(text) {
 }
 
 async function openFileEntry(tab, panelEl, entry) {
+  if (isDriveBitLockerLocked(entry)) {
+    const msg = typeof t === 'function' ? t('computer.driveBitLockerLockedOpen', 'BitLocker 已锁定，无法打开此磁盘') : 'BitLocker 已锁定，无法打开此磁盘';
+    await showAlert(msg);
+    return;
+  }
   if (entry.is_dir) {
     navigateFiles(tab, panelEl, entry.path);
     return;
@@ -764,6 +819,11 @@ async function openFilesFullscreenViewer(entry) {
 }
 
 async function openFileEntryFullscreen(tab, panelEl, entry) {
+  if (isDriveBitLockerLocked(entry)) {
+    const msg = typeof t === 'function' ? t('computer.driveBitLockerLockedOpen', 'BitLocker 已锁定，无法打开此磁盘') : 'BitLocker 已锁定，无法打开此磁盘';
+    await showAlert(msg);
+    return;
+  }
   if (entry.is_dir) {
     navigateFiles(tab, panelEl, entry.path);
     return;
@@ -974,7 +1034,7 @@ async function showFilesPropertiesModal(entry, root) {
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.id = 'files-properties-modal';
-    overlay.className = 'modal hidden';
+    overlay.className = 'modal modal-glass hidden';
     overlay.innerHTML = `
       <div class="modal-backdrop" data-close-files-props></div>
       <div class="modal-panel files-props-panel">
@@ -1362,9 +1422,17 @@ function renderFilesPanel(tab, panelEl) {
   panelEl.querySelector('.files-back').addEventListener('click', () => goFilesBack(tab, panelEl));
   panelEl.querySelector('.files-forward').addEventListener('click', () => goFilesForward(tab, panelEl));
   panelEl.querySelector('.files-up').addEventListener('click', () => {
-    const parent = getParentPath(tab.path);
-    if (parent) navigateFiles(tab, panelEl, parent);
+    const parent = getParentPathForTab(tab, tab.path);
+    if (parent || isComputerTab(tab)) navigateFiles(tab, panelEl, parent || tab.rootPath);
   });
+
+  if (isComputerTab(tab)) {
+    const rootBtn = panelEl.querySelector('.files-root');
+    if (rootBtn) {
+      rootBtn.title = typeof t === 'function' ? t('computer.goRoot', '回到此电脑') : '回到此电脑';
+      rootBtn.setAttribute('aria-label', rootBtn.title);
+    }
+  }
 
   panelEl.querySelectorAll('.files-view-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1512,14 +1580,14 @@ function updateFilesNavState(tab, panelEl) {
   if (root) root.disabled = !tab.rootPath || tab.path === tab.rootPath;
   if (back) back.disabled = tab.historyIndex <= 0;
   if (forward) forward.disabled = tab.historyIndex >= tab.history.length - 1;
-  if (up) up.disabled = !getParentPath(tab.path);
+  if (up) up.disabled = !getParentPathForTab(tab, tab.path);
 }
 
 function renderFilesBreadcrumb(tab, panelEl, currentPath) {
   const breadcrumb = panelEl.querySelector('.files-breadcrumb');
   if (!breadcrumb) return;
 
-  const segments = buildPathSegments(currentPath);
+  const segments = buildPathSegmentsForTab(tab, currentPath);
   if (segments.length === 0) {
     breadcrumb.innerHTML = '<span class="breadcrumb-empty">未选择路径</span>';
     return;
@@ -1539,10 +1607,11 @@ function renderFilesBreadcrumb(tab, panelEl, currentPath) {
 function persistFilesTab(tab) {
   ensureTabRootPath(tab);
   ensureTabTitle(tab);
-  const panelEl = filesTabManager?.panelsEl?.querySelector(`[data-id="${tab.id}"]`);
+  const manager = getTabManager(tab);
+  const panelEl = manager?.panelsEl?.querySelector(`[data-id="${tab.id}"]`);
   const wrap = panelEl?.querySelector('.files-list-wrap');
   if (wrap) tab.listScrollTop = wrap.scrollTop || 0;
-  filesTabManager.updateTab(tab.id, {
+  manager?.updateTab(tab.id, {
     path: tab.path,
     rootPath: tab.rootPath,
     title: tab.title,
@@ -1551,6 +1620,7 @@ function persistFilesTab(tab) {
     viewMode: tab.viewMode,
     selectedPath: tab.selectedPath,
     listScrollTop: tab.listScrollTop || 0,
+    browserKind: tab.browserKind,
   });
 }
 
@@ -1562,7 +1632,7 @@ function goFilesRoot(tab, panelEl) {
 
 function navigateFiles(tab, panelEl, path) {
   ensureTabHistory(tab);
-  if (!path) return;
+  if (!path && !isComputerTab(tab)) return;
 
   if (tab.history[tab.historyIndex] !== path) {
     if (tab.historyIndex < tab.history.length - 1) {
@@ -1595,18 +1665,24 @@ function goFilesForward(tab, panelEl) {
 function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
   const glyph = getFileGlyph(entry);
   const mode = normalizeFilesViewMode(viewMode);
-  const dataAttrs = `data-path="${escapeAttr(entry.path)}" data-is-dir="${entry.is_dir}" data-name="${escapeAttr(entry.name)}" data-masonry-order="${orderIndex}"`;
+  const lockedClass = isDriveBitLockerLocked(entry) ? ' file-item-locked' : '';
+  const lockedTag = isDriveBitLockerLocked(entry)
+    ? `<span class="file-drive-locked-tag">${escapeHtml(typeof t === 'function' ? t('computer.driveBitLockerLocked', 'BitLocker 已锁定') : 'BitLocker 已锁定')}</span>`
+    : '';
+  const dataAttrs = `data-path="${escapeAttr(entry.path)}" data-is-dir="${entry.is_dir}" data-name="${escapeAttr(entry.name)}" data-masonry-order="${orderIndex}" data-bitlocker-locked="${entry.bitlocker_locked ? '1' : '0'}"`;
 
   if (mode === 'details') {
     const typeLabel = getFileTypeLabel(entry);
-    const size = entry.is_dir ? '—' : formatSize(entry.size) || '—';
+    const size = isDriveBitLockerLocked(entry)
+      ? (typeof t === 'function' ? t('computer.driveBitLockerLocked', 'BitLocker 已锁定') : 'BitLocker 已锁定')
+      : (entry.is_dir ? '—' : formatSize(entry.size) || '—');
     const date = formatFileDate(entry.modified);
-    return `<div class="file-item file-item-details" ${dataAttrs}>
+    return `<div class="file-item file-item-details${lockedClass}" ${dataAttrs}>
       <div class="file-thumb-wrap file-type-thumb" aria-hidden="true">
         <img class="file-thumb-img" alt="" hidden>
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}">${glyph}</span>
       </div>
-      <span class="file-col file-col-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}</span>
+      <span class="file-col file-col-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
       <span class="file-col file-col-type">${escapeHtml(typeLabel)}</span>
       <span class="file-col file-col-size">${escapeHtml(size)}</span>
       <span class="file-col file-col-date">${escapeHtml(date)}</span>
@@ -1614,31 +1690,31 @@ function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
   }
 
   if (mode === 'icons-md') {
-    return `<div class="file-item file-item-icon-md" ${dataAttrs}>
+    return `<div class="file-item file-item-icon-md${lockedClass}" ${dataAttrs}>
       <div class="file-thumb-wrap file-type-thumb-md" aria-hidden="true">
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}">${glyph}</span>
       </div>
-      <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}</span>
+      <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
     </div>`;
   }
 
   if (mode === 'masonry') {
     const visual = entrySupportsVisualThumbnail(entry);
-    return `<div class="file-item file-item-masonry${visual ? ' file-item-masonry-visual' : ''}" ${dataAttrs}>
+    return `<div class="file-item file-item-masonry${visual ? ' file-item-masonry-visual' : ''}${lockedClass}" ${dataAttrs}>
       <div class="file-thumb-wrap file-thumb-masonry${visual ? ' file-thumb-masonry-visual' : ''}" aria-hidden="true">
         <img class="file-thumb-img" alt="" hidden>
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}${visual ? ' file-masonry-placeholder' : ''}">${visual ? '' : glyph}</span>
       </div>
-      <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}</span>
+      <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
     </div>`;
   }
 
-  return `<div class="file-item file-item-thumb" ${dataAttrs}>
+  return `<div class="file-item file-item-thumb${lockedClass}" ${dataAttrs}>
     <div class="file-thumb-wrap file-thumb-lg" aria-hidden="true">
       <img class="file-thumb-img" alt="" hidden>
       <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}">${glyph}</span>
     </div>
-    <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}</span>
+    <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
   </div>`;
 }
 
@@ -1686,15 +1762,19 @@ async function loadFilesInPanel(tab, panelEl, path) {
   revokePanelThumbs(panelEl);
   if (!tab.selectedPath && isFilesPreviewOpen(panelEl)) showFilesPreview(panelEl, null);
 
-  if (!path) {
+  if (!path && !isComputerTab(tab)) {
     list.innerHTML = '<div class="loading">请选择文件夹</div>';
     renderFilesBreadcrumb(tab, panelEl, '');
     updateFilesNavState(tab, panelEl);
     return;
   }
 
+  const browsePath = isComputerTab(tab) ? (path || THIS_PC_PATH) : path;
+
   try {
-    const data = await api(`/files?path=${encodeURIComponent(path)}`);
+    const data = isComputerTab(tab)
+      ? await api(`/computer?path=${encodeURIComponent(browsePath)}`)
+      : await api(`/files?path=${encodeURIComponent(browsePath)}`);
     tab.path = data.path;
     if (tab.history[tab.historyIndex] !== data.path) {
       tab.history[tab.historyIndex] = data.path;
@@ -1706,7 +1786,7 @@ async function loadFilesInPanel(tab, panelEl, path) {
     applyFilesViewMode(panelEl, tab.viewMode || getFilesViewMode());
 
     if (data.entries.length === 0) {
-      list.innerHTML = '<div class="loading">空目录</div>';
+      list.innerHTML = `<div class="loading">${isComputerTab(tab) && data.path === THIS_PC_PATH ? '未检测到磁盘' : '空目录'}</div>`;
       return;
     }
 
@@ -1727,7 +1807,7 @@ async function loadFilesInPanel(tab, panelEl, path) {
     }
   } catch (e) {
     list.innerHTML = `<div class="loading">错误: ${escapeHtml(e.message)}</div>`;
-    renderFilesBreadcrumb(tab, panelEl, path);
+    renderFilesBreadcrumb(tab, panelEl, browsePath);
     updateFilesNavState(tab, panelEl);
   }
 }
@@ -1770,10 +1850,13 @@ async function refreshFilesTabs() {
 if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
     const item = e.target.closest('.file-item');
-    if (!item || !item.closest('#files-subtabs')) return null;
+    if (!item) return null;
+    const host = item.closest('#files-subtabs, #computer-subtabs');
+    if (!host) return null;
     const panelEl = item.closest('.subtab-panel');
-    if (!panelEl || !filesTabManager) return null;
-    const tab = filesTabManager.getTab(panelEl.dataset.id);
+    const manager = host.id === 'computer-subtabs' ? computerTabManager : filesTabManager;
+    if (!panelEl || !manager) return null;
+    const tab = manager.getTab(panelEl.dataset.id);
     if (!tab) return null;
     const entry = {
       path: item.dataset.path,

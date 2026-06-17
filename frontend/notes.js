@@ -537,7 +537,12 @@ async function addNote() {
         project_id: projectId,
       }),
     });
-    notes.unshift(note);
+    notes.push(note);
+    if (typeof placeNewTabAtEnd === 'function') {
+      notes = placeNewTabAtEnd(notes, note.id, 'notes.tab_order', (n) => n.id);
+    } else if (typeof saveTabOrder === 'function') {
+      saveTabOrder('notes.tab_order', notes, (n) => n.id);
+    }
     activeNoteId = note.id;
     saveActiveNoteId();
     renderNoteTabs();

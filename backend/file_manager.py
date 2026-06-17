@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import stat
 import fnmatch
 import subprocess
@@ -13,6 +14,10 @@ from typing import Any, Optional
 from fastapi import HTTPException
 
 from app_manager import launch_path
+import request_scope
+from system_stats import _normalize_mount, _windows_bitlocker_locked_mounts
+
+THIS_PC = "__THIS_PC__"
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".tif", ".tiff", ".avif",
@@ -567,4 +572,172 @@ def replace_file_contents(
         "changed_files": changed_files,
         "total_replacements": total_replacements,
         "paths": changed_paths,
+    }
+
+
+def _is_drive_bitlocker_locked(root: str, bitlocker_locked: set[str], drive_type: int) -> bool:
+    mount = _normalize_mount(root)
+    if mount in bitlocker_locked:
+        return True
+    if drive_type != 3:
+        return False
+    try:
+        shutil.disk_usage(root)
+        return False
+    except OSError:
+        return True
+
+
+def _assert_drive_accessible(path: str) -> None:
+    if sys.platform != "win32":
+        return
+    normalized = path.strip().replace("/", "\\")
+    match = re.match(r"^([A-Za-z]):\\?$", normalized.rstrip("\\") + "\\")
+    if not match:
+        return
+    root = f"{match.group(1).upper()}:\\"
+    bitlocker_locked = _windows_bitlocker_locked_mounts()
+    if _is_drive_bitlocker_locked(root, bitlocker_locked, 3):
+        raise HTTPException(403, "BitLocker 已锁定，无法访问此磁盘")
+
+
+def _windows_drive_type_label(drive_type: int) -> str:
+    mapping = {
+        2: "可移动磁盘",
+        3: "本地磁盘",
+        4: "网络驱动器",
+        5: "CD 驱动器",
+        6: "RAM 磁盘",
+    }
+    return mapping.get(drive_type, "磁盘")
+
+
+def _windows_volume_label(root: str) -> str:
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        buf = ctypes.create_unicode_buffer(261)
+        fs_buf = ctypes.create_unicode_buffer(261)
+        serial = wintypes.DWORD()
+        max_len = wintypes.DWORD()
+        flags = wintypes.DWORD()
+        ok = kernel32.GetVolumeInformationW(
+            root,
+            buf,
+            len(buf),
+            ctypes.byref(serial),
+            ctypes.byref(max_len),
+            ctypes.byref(flags),
+            fs_buf,
+            len(fs_buf),
+        )
+        if ok:
+            return buf.value.strip()
+    except OSError:
+        pass
+    return ""
+
+
+def list_drives() -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    if sys.platform != "win32":
+        root = Path("/")
+        try:
+            usage = os.statvfs(root)
+            total = usage.f_frsize * usage.f_blocks
+            free = usage.f_frsize * usage.f_bavail
+        except OSError:
+            total = free = None
+        entries.append(
+            {
+                "name": "根目录 /",
+                "path": str(root),
+                "is_dir": True,
+                "kind": "drive",
+                "size": total,
+                "free": free,
+                "modified": None,
+            }
+        )
+        return entries
+
+    import ctypes
+    import string
+
+    kernel32 = ctypes.windll.kernel32
+    bitmask = kernel32.GetLogicalDrives()
+    bitlocker_locked = _windows_bitlocker_locked_mounts()
+    for index, letter in enumerate(string.ascii_uppercase):
+        if not (bitmask & (1 << index)):
+            continue
+        root = f"{letter}:\\"
+        drive_type = int(kernel32.GetDriveTypeW(root))
+        if drive_type in (0, 1):
+            continue
+        label = _windows_volume_label(root)
+        type_label = _windows_drive_type_label(drive_type)
+        display = f"{label} ({letter}:)" if label else f"{type_label} ({letter}:)"
+        locked = _is_drive_bitlocker_locked(root, bitlocker_locked, drive_type)
+        total = free = None
+        if not locked:
+            try:
+                usage = shutil.disk_usage(root)
+                total = usage.total
+                free = usage.free
+            except OSError:
+                locked = True
+        entries.append(
+            {
+                "name": display,
+                "path": root,
+                "is_dir": True,
+                "kind": "drive",
+                "drive_letter": letter,
+                "drive_type": drive_type,
+                "bitlocker_locked": locked,
+                "size": total,
+                "free": free,
+                "modified": None,
+            }
+        )
+    return entries
+
+
+def browse_computer(path: str) -> dict[str, Any]:
+    normalized = (path or "").strip()
+    if not normalized or normalized == THIS_PC:
+        return {
+            "path": THIS_PC,
+            "parent": None,
+            "kind": "this_pc",
+            "entries": list_drives(),
+        }
+
+    target = request_scope.assert_user_scoped_path(normalized)
+    _assert_drive_accessible(normalized)
+    if not target.exists():
+        raise HTTPException(404, f"路径不存在: {target}")
+    if not target.is_dir():
+        raise HTTPException(400, "路径不是目录")
+
+    path_str = str(target).replace("/", "\\")
+    if re.match(r"^[A-Za-z]:\\?$", path_str.rstrip("\\") + "\\"):
+        parent = THIS_PC
+    else:
+        parent = str(target.parent) if target.parent != target else None
+
+    try:
+        entries = list_directory_entries(target)
+    except PermissionError:
+        raise HTTPException(403, f"无权限访问: {target}")
+
+    return {
+        "path": str(target),
+        "parent": parent,
+        "kind": "folder",
+        "entries": entries,
     }

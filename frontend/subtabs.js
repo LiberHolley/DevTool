@@ -344,6 +344,23 @@ function saveGlobalTabOrder(orderKey, list, getId = (item) => item?.id) {
   uiSetGlobal(orderKey, list.map((item) => getId(item)));
 }
 
+/** Keep stored order, then move a newly created tab to the far right. */
+function placeNewTabAtEnd(list, newId, orderKey, getId = (item) => item?.id, scope = 'project') {
+  if (!Array.isArray(list) || !newId || !orderKey) return list;
+  let ordered = list;
+  if (scope === 'global') {
+    if (typeof sortByStoredGlobalTabOrder === 'function') {
+      ordered = sortByStoredGlobalTabOrder(list, orderKey, getId);
+    }
+  } else if (typeof sortByStoredTabOrder === 'function') {
+    ordered = sortByStoredTabOrder(list, orderKey, getId);
+  }
+  const next = reorderById(ordered, newId, '__end__', getId);
+  if (scope === 'global') saveGlobalTabOrder(orderKey, next, getId);
+  else saveTabOrder(orderKey, next, getId);
+  return next;
+}
+
 const tabStripScrollTimers = new WeakMap();
 
 function readTabStripScroll(stateKey, scope = 'project') {
@@ -589,6 +606,7 @@ function initTabListDragReorder(container, options = {}) {
 }
 
 window.reorderById = reorderById;
+window.placeNewTabAtEnd = placeNewTabAtEnd;
 window.sortByStoredTabOrder = sortByStoredTabOrder;
 window.saveTabOrder = saveTabOrder;
 window.sortByStoredGlobalTabOrder = sortByStoredGlobalTabOrder;

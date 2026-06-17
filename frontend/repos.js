@@ -131,6 +131,68 @@ function setShowAllWorkingFiles(show) {
   void renderDetailPanel();
 }
 
+function getWorkingActionState() {
+  const enabled = isGitViewActive() && selectedHash === 'WORKING';
+  const stats = computeWorkingFileStats(commitFiles);
+  return {
+    enabled,
+    canStageAll: enabled && stats.unstaged > 0,
+    canDiscardAll: enabled && stats.unstaged > 0,
+    canCommit: enabled && stats.staged > 0,
+    canCopyPaths: enabled && stats.total > 0,
+    canShowAllFiles: enabled && isWorkingManyFiles() && !showAllWorkingFiles,
+    canCollapseFiles: enabled && isWorkingManyFiles() && showAllWorkingFiles,
+    stats,
+  };
+}
+
+function setRepoActionButton(btn, disabled, disabledTitle = '') {
+  if (!btn) return;
+  btn.disabled = disabled;
+  if (disabled && disabledTitle) {
+    btn.title = disabledTitle;
+  } else if (btn.dataset.defaultTitle !== undefined) {
+    btn.title = btn.dataset.defaultTitle;
+  }
+}
+
+function updateWorkingActionButtons() {
+  const state = getWorkingActionState();
+  const stageAllBtn = document.getElementById('repo-stage-all');
+  const discardAllBtn = document.getElementById('repo-discard-all');
+  const commitBtn = document.getElementById('repo-commit-btn');
+
+  if (stageAllBtn && stageAllBtn.dataset.defaultTitle === undefined) {
+    stageAllBtn.dataset.defaultTitle = stageAllBtn.title || '';
+  }
+  if (discardAllBtn && discardAllBtn.dataset.defaultTitle === undefined) {
+    discardAllBtn.dataset.defaultTitle = discardAllBtn.title || '';
+  }
+
+  setRepoActionButton(stageAllBtn, !state.canStageAll, '没有可暂存的未暂存文件');
+  setRepoActionButton(discardAllBtn, !state.canDiscardAll, '没有可丢弃的未暂存文件');
+  setRepoActionButton(commitBtn, !state.canCommit, '请先暂存更改后再提交');
+
+  document.querySelectorAll('[data-action="stage-all"]').forEach((btn) => {
+    btn.disabled = !state.canStageAll;
+    btn.title = state.canStageAll ? '' : '没有可暂存的未暂存文件';
+  });
+  document.querySelectorAll('[data-action="discard-all"]').forEach((btn) => {
+    btn.disabled = !state.canDiscardAll;
+    btn.title = state.canDiscardAll ? '' : '没有可丢弃的未暂存文件';
+  });
+  document.querySelectorAll('[data-action="copy-file-paths"]').forEach((btn) => {
+    btn.disabled = !state.canCopyPaths;
+    btn.title = state.canCopyPaths ? '' : '没有可复制的文件路径';
+  });
+  document.querySelectorAll('[data-action="show-all-files"]').forEach((btn) => {
+    btn.disabled = !state.canShowAllFiles;
+  });
+
+  const collapseBtn = document.getElementById('git-collapse-files-btn');
+  if (collapseBtn) collapseBtn.disabled = !state.canCollapseFiles;
+}
+
 async function copyWorkingFilePaths() {
   if (!commitFiles.length) {
     await showAlert('没有可复制的文件路径');
@@ -324,6 +386,8 @@ function updateGitShellState(message) {
   document.querySelectorAll('#repo-refresh, .git-remote-btn').forEach((btn) => {
     btn.disabled = !enabled || gitRemoteBusy;
   });
+  document.getElementById('repo-branch')?.toggleAttribute('disabled', !enabled);
+  updateWorkingActionButtons();
 }
 
 function setGitRemoteBusy(busy) {
@@ -418,6 +482,11 @@ async function addGitRepo(path, name, init = false) {
     closeRepoAddModal();
     closeRepoInitModal();
     gitRepos = await api(`/projects/${projectId}/git/repos`);
+    if (typeof placeNewTabAtEnd === 'function') {
+      gitRepos = placeNewTabAtEnd(gitRepos, repo.id, 'repos.tab_order', (r) => r.id);
+    } else if (typeof sortByStoredTabOrder === 'function') {
+      gitRepos = sortByStoredTabOrder(gitRepos, 'repos.tab_order', (r) => r.id);
+    }
     activeRepoId = repo.id;
     saveActiveRepoId();
     renderRepoTabs();
@@ -1408,8 +1477,7 @@ async function renderDetailPanel() {
     workingEl.classList.remove('hidden');
     updateWorkingAuthorRow();
     syncWorkingBulkToolbar();
-    document.getElementById('repo-commit-msg').disabled = false;
-    document.getElementById('repo-commit-btn').disabled = false;
+    updateWorkingActionButtons();
   } else {
     workingEl.classList.add('hidden');
     metaEl.classList.remove('hidden');
@@ -1424,6 +1492,7 @@ async function renderDetailPanel() {
   await renderDiffStack();
   syncDiffModeSwitchUI();
   syncFoldAllVisibility();
+  if (selectedHash === 'WORKING') updateWorkingActionButtons();
 }
 
 function updateWorkingAuthorRow() {
@@ -1443,6 +1512,7 @@ function syncWorkingBulkToolbar() {
   if (collapseBtn) {
     collapseBtn.classList.toggle('hidden', !show || !isWorkingManyFiles() || !showAllWorkingFiles);
   }
+  updateWorkingActionButtons();
 }
 
 function syncDetailPanelLayoutMode() {
@@ -2064,10 +2134,12 @@ async function discardFiles(paths, options = {}) {
 }
 
 async function stageAllWorking() {
+  if (!getWorkingActionState().canStageAll) return;
   await stageFiles([]);
 }
 
 async function discardAllWorking() {
+  if (!getWorkingActionState().canDiscardAll) return;
   const paths = commitFiles.filter(f => !f.staged).map(f => f.path);
   if (!paths.length) {
     await showAlert('没有可丢弃的未暂存文件');
@@ -2077,6 +2149,7 @@ async function discardAllWorking() {
 }
 
 async function commitRepo() {
+  if (!getWorkingActionState().canCommit) return;
   const message = document.getElementById('repo-commit-msg').value.trim();
   if (!message) {
     await showAlert('请输入提交信息');

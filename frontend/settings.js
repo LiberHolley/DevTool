@@ -63,6 +63,9 @@ let customBackgroundFiles = [];
 const WALLPAPER_BLUR_MAX = 24;
 const WALLPAPER_BLUR_DEFAULT = 12;
 const WALLPAPER_TRANSPARENCY_DEFAULT = 9;
+const POPUP_OPACITY_DEFAULT = 92;
+const POPUP_OPACITY_MIN = 50;
+const POPUP_GLASS_OFFSET = 6;
 
 function isLightWallpaperTheme() {
   const theme = document.documentElement.getAttribute('data-theme') || 'light';
@@ -127,6 +130,7 @@ function normalizeBackground(value) {
   const wallpaperFields = {
     transparency,
     blurPx,
+    popupOpacity: resolvePopupOpacity(value),
     surfaceOpacity: effect.surfaceOpacity,
     textOpacity: effect.textOpacity,
     overlayOpacity: effect.overlayOpacity,
@@ -289,12 +293,16 @@ function clearWallpaperThemeCache(root) {
   root.style.removeProperty('--theme-accent');
   root.style.removeProperty('--wp-surface-opacity');
   root.style.removeProperty('--wp-popup-surface-opacity');
+  root.style.removeProperty('--wp-popup-blur');
+  root.style.removeProperty('--wp-glass-surface-opacity');
+  root.style.removeProperty('--wp-glass-blur');
   root.style.removeProperty('--wp-dim-opacity');
   root.style.removeProperty('--wp-overlay-color');
   root.style.removeProperty('--wp-blur');
   clearWallpaperTextContrastVars(root);
   root.classList.remove('has-wallpaper-blur', 'wp-text-legibility');
   applyWallpaperBodyLayer(false);
+  applyGlobalPopupSurfaceVars(readBackgroundSettings());
 }
 
 function getWallpaperSurfaceStyleEl() {
@@ -326,22 +334,28 @@ function resolveWallpaperCssColor(cssVar, fallback, property = 'color') {
   return resolved;
 }
 
-function applyWallpaperBodyLayer(active, surface = 92, effect = null) {
+function applyWallpaperBodyLayer(active, surface = 92, effect = null, blurPx = WALLPAPER_BLUR_DEFAULT, bg = null) {
   const body = document.body;
   if (!active) {
     body.classList.remove('app-wallpaper-active');
     body.style.removeProperty('--wp-surface-opacity');
     body.style.removeProperty('--wp-popup-surface-opacity');
+    body.style.removeProperty('--wp-popup-blur');
+    body.style.removeProperty('--wp-glass-surface-opacity');
+    body.style.removeProperty('--wp-glass-blur');
     WALLPAPER_SURFACE_THEME_VARS.forEach((name) => body.style.removeProperty(`--theme-${name}`));
     WALLPAPER_TEXT_THEME_VARS.forEach((name) => body.style.removeProperty(`--theme-${name}`));
     body.style.removeProperty('--theme-accent');
     clearWallpaperTextContrastVars(body);
     return;
   }
+  const settings = bg || readBackgroundSettings();
   cacheThemeVarsForWallpaper(body);
   body.classList.add('app-wallpaper-active');
   body.style.setProperty('--wp-surface-opacity', `${surface}%`);
-  body.style.setProperty('--wp-popup-surface-opacity', `${computePopupSurfaceOpacity(surface)}%`);
+  applyPopupSurfaceVarsToEl(body, settings);
+  body.style.setProperty('--wp-popup-blur', `${computePopupBlur(blurPx)}px`);
+  body.style.setProperty('--wp-glass-blur', `${computeGlassBlur(blurPx)}px`);
   if (effect) applyWallpaperTextContrastVars(body, effect);
 }
 
@@ -361,27 +375,57 @@ function computeWallpaperOverlayBackground(tint) {
   return `color-mix(in srgb, #fff ${t}%, var(--theme-bg-primary))`;
 }
 
-function computePopupSurfaceOpacity(surfaceOpacity) {
-  return Math.min(98, Math.max(surfaceOpacity + 42, 92));
+function computePopupBlur(blurPx) {
+  const base = clampBlurPx(blurPx, WALLPAPER_BLUR_DEFAULT);
+  return Math.max(10, Math.min(22, Math.round(base * 0.45 + 10)));
+}
+
+function resolvePopupOpacity(bg) {
+  return Math.max(POPUP_OPACITY_MIN, clampOpacityPercent(bg?.popupOpacity, POPUP_OPACITY_DEFAULT));
+}
+
+function resolveGlassSurfaceOpacity(bg) {
+  return Math.max(POPUP_OPACITY_MIN, resolvePopupOpacity(bg) - POPUP_GLASS_OFFSET);
+}
+
+function applyGlobalPopupSurfaceVars(bg) {
+  const settings = bg || readBackgroundSettings();
+  applyPopupSurfaceVarsToEl(document.documentElement, settings);
+}
+
+function applyPopupSurfaceVarsToEl(el, bg) {
+  if (!el) return;
+  const popup = resolvePopupOpacity(bg);
+  const glass = resolveGlassSurfaceOpacity(bg);
+  el.style.setProperty('--wp-popup-surface-opacity', `${popup}%`);
+  el.style.setProperty('--wp-glass-surface-opacity', `${glass}%`);
+}
+
+function computeGlassBlur(blurPx) {
+  const base = clampBlurPx(blurPx, WALLPAPER_BLUR_DEFAULT);
+  return Math.max(14, Math.min(28, Math.round(base * 0.6 + 12)));
 }
 
 function applyWallpaperOpacity(root, bg) {
   cacheThemeVarsForWallpaper(root);
   const effect = computeWallpaperEffectFromTransparency(bg.transparency ?? WALLPAPER_TRANSPARENCY_DEFAULT);
   const surface = effect.surfaceOpacity;
-  const popupSurface = computePopupSurfaceOpacity(surface);
   const blur = clampBlurPx(bg.blurPx, 0);
+  const popupBlur = computePopupBlur(blur);
+  const glassBlur = computeGlassBlur(blur);
   const overlayOpacity = effect.overlayOpacity / 100;
   const overlayTint = effect.overlayTint;
   root.style.setProperty('--wp-surface-opacity', `${surface}%`);
-  root.style.setProperty('--wp-popup-surface-opacity', `${popupSurface}%`);
+  applyPopupSurfaceVarsToEl(root, bg);
+  root.style.setProperty('--wp-popup-blur', `${popupBlur}px`);
+  root.style.setProperty('--wp-glass-blur', `${glassBlur}px`);
   applyWallpaperTextContrastVars(root, effect);
   root.classList.toggle('wp-text-legibility', effect.textContrastMix >= 10);
   root.style.setProperty('--wp-overlay-color', computeWallpaperOverlayBackground(overlayTint));
   root.style.setProperty('--wp-dim-opacity', String(overlayOpacity));
   root.style.setProperty('--wp-blur', `${blur}px`);
   root.classList.toggle('has-wallpaper-blur', blur > 0);
-  applyWallpaperBodyLayer(true, surface, effect);
+  applyWallpaperBodyLayer(true, surface, effect, blur, bg);
   syncWallpaperDependentSurfaces();
 }
 
@@ -395,14 +439,19 @@ function syncBackgroundOpacityControls() {
   const bg = readBackgroundSettings();
   const transparencyEl = document.getElementById('settings-background-transparency');
   const blurEl = document.getElementById('settings-background-blur');
+  const popupOpacityEl = document.getElementById('settings-popup-opacity');
   const transparencyOut = document.getElementById('settings-background-transparency-value');
   const blurOut = document.getElementById('settings-background-blur-value');
+  const popupOpacityOut = document.getElementById('settings-popup-opacity-value');
   const transparency = deriveTransparencyFromLegacy(bg);
   const blurPercent = blurPxToPercent(bg.blurPx);
+  const popupOpacity = resolvePopupOpacity(bg);
   if (transparencyEl) transparencyEl.value = String(transparency);
   if (blurEl) blurEl.value = String(blurPercent);
+  if (popupOpacityEl) popupOpacityEl.value = String(popupOpacity);
   if (transparencyOut) transparencyOut.textContent = `${transparency}%`;
   if (blurOut) blurOut.textContent = formatBlurPercentLabel(blurPercent);
+  if (popupOpacityOut) popupOpacityOut.textContent = `${popupOpacity}%`;
   syncBackgroundOpacityWrapVisibility();
 }
 
@@ -429,6 +478,7 @@ function applyWallpaper() {
 
   const bg = readBackgroundSettings();
   const url = buildBackgroundImageUrl(bg);
+  applyGlobalPopupSurfaceVars(bg);
   if (!url) {
     root.classList.remove('has-wallpaper');
     clearWallpaperThemeCache(root);
@@ -1105,6 +1155,12 @@ function bindSettingsEvents() {
     const v = clampOpacityPercent(e.target.value, WALLPAPER_TRANSPARENCY_DEFAULT);
     const out = document.getElementById('settings-background-transparency-value');
     if (out) out.textContent = `${v}%`;
+  });
+
+  document.getElementById('settings-background-transparency')?.addEventListener('change', (e) => {
+    const v = clampOpacityPercent(e.target.value, WALLPAPER_TRANSPARENCY_DEFAULT);
+    const out = document.getElementById('settings-background-transparency-value');
+    if (out) out.textContent = `${v}%`;
     writeBackgroundOpacity({ transparency: v });
   });
 
@@ -1112,7 +1168,26 @@ function bindSettingsEvents() {
     const percent = clampOpacityPercent(e.target.value, 0);
     const out = document.getElementById('settings-background-blur-value');
     if (out) out.textContent = formatBlurPercentLabel(percent);
+  });
+
+  document.getElementById('settings-background-blur')?.addEventListener('change', (e) => {
+    const percent = clampOpacityPercent(e.target.value, 0);
+    const out = document.getElementById('settings-background-blur-value');
+    if (out) out.textContent = formatBlurPercentLabel(percent);
     writeBackgroundOpacity({ blurPx: blurPercentToPx(percent) });
+  });
+
+  document.getElementById('settings-popup-opacity')?.addEventListener('input', (e) => {
+    const v = Math.max(POPUP_OPACITY_MIN, clampOpacityPercent(e.target.value, POPUP_OPACITY_DEFAULT));
+    const out = document.getElementById('settings-popup-opacity-value');
+    if (out) out.textContent = `${v}%`;
+  });
+
+  document.getElementById('settings-popup-opacity')?.addEventListener('change', (e) => {
+    const v = Math.max(POPUP_OPACITY_MIN, clampOpacityPercent(e.target.value, POPUP_OPACITY_DEFAULT));
+    const out = document.getElementById('settings-popup-opacity-value');
+    if (out) out.textContent = `${v}%`;
+    writeBackgroundOpacity({ popupOpacity: v });
   });
 
   document.getElementById('settings-clear-cache-btn')?.addEventListener('click', clearUiCache);

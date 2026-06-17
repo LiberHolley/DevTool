@@ -1301,6 +1301,11 @@ async function addCursorFolder(path, name) {
     });
     closeCursorFolderAddModal();
     cursorFolders = await api(`/projects/${projectId}/cursor/folders`);
+    if (typeof placeNewTabAtEnd === 'function') {
+      cursorFolders = placeNewTabAtEnd(cursorFolders, folder.id, 'cursor.folder_tab_order', (f) => f.id);
+    } else if (typeof sortByStoredTabOrder === 'function') {
+      cursorFolders = sortByStoredTabOrder(cursorFolders, 'cursor.folder_tab_order', (f) => f.id);
+    }
     saveCurrentFolderChatBeforeSwitch();
     activeCursorFolderId = folder.id;
     saveActiveCursorFolderId();
@@ -3547,17 +3552,20 @@ function updateCursorStatusBar() {
   const langEl = document.getElementById('cursor-status-lang');
   const posEl = document.getElementById('cursor-status-pos');
   const rootEl = document.getElementById('cursor-status-root');
+  const saveBtn = document.getElementById('cursor-save-btn');
 
   if (rootEl) rootEl.textContent = workspaceRoot || '—';
   if (!activeFilePath || !openFiles.has(activeFilePath)) {
     if (pathEl) pathEl.textContent = '未打开文件';
     if (langEl) langEl.textContent = 'Plain Text';
     if (posEl) posEl.textContent = '';
+    if (saveBtn) saveBtn.disabled = true;
     updateCursorChatContext();
     return;
   }
 
   const entry = openFiles.get(activeFilePath);
+  if (saveBtn) saveBtn.disabled = !entry?.dirty;
   if (pathEl) pathEl.textContent = activeFilePath;
   if (langEl) langEl.textContent = entry.language || 'plaintext';
   if (posEl && cursorEditor) {

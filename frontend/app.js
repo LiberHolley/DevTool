@@ -4,7 +4,7 @@ const LAST_USER_ID_KEY = 'devtools_last_user_id';
 const DEVICE_LOGIN_USERS_KEY = 'devtools_device_login_users';
 const DEVICE_LOGIN_USERS_MAX = 30;
 
-const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
+const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'everything', 'computer', 'taskmgr', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
@@ -62,8 +62,10 @@ function initMobileLayout() {
   updateSidebarBackdrop();
 }
 const DEFAULT_NAV_ORDER = ['apps', 'boards', 'notes', 'files', 'code', 'repos', 'terminal'];
+const PINNED_NAV_PAGES = ['apps'];
+const REORDERABLE_NAV_ORDER = DEFAULT_NAV_ORDER.filter((p) => !PINNED_NAV_PAGES.includes(p));
 const DEFAULT_GLOBAL_NAV_ORDER = ['chatgpt', 'knowledge', 'vault'];
-const REORDERABLE_NAV_PAGES = [...DEFAULT_NAV_ORDER];
+const REORDERABLE_NAV_PAGES = [...REORDERABLE_NAV_ORDER];
 
 function getSessionToken() {
   let token = localStorage.getItem(SESSION_TOKEN_KEY);
@@ -223,6 +225,7 @@ function isLocalGateAccess(health) {
 function switchPage(name, options = {}) {
   const { persist = true } = options;
   if (!VALID_PAGES.includes(name)) return;
+  if (typeof hideLaunchpadHoverPanel === 'function') hideLaunchpadHoverPanel();
 
   const vaultPage = document.getElementById('page-vault');
   if (vaultPage?.classList.contains('active') && name !== 'vault') {
@@ -253,6 +256,7 @@ function switchPage(name, options = {}) {
 
   if (isMobileLayout()) setSidebarCollapsed(true);
 
+  if (name !== 'taskmgr' && typeof stopTaskmgrPolling === 'function') stopTaskmgrPolling();
   if (name === 'dashboard') {
     if (typeof startSystemStatsPolling === 'function') startSystemStatsPolling();
     if (typeof startPresencePolling === 'function') startPresencePolling();
@@ -269,6 +273,9 @@ function switchPage(name, options = {}) {
   if (name === 'code') initCodePage();
   if (name === 'chatgpt') initChatGptPage();
   if (name === 'netassist') initNetAssistPage();
+  if (name === 'everything') initEverythingPage();
+  if (name === 'computer') initComputerPage();
+  if (name === 'taskmgr') initTaskmgrPage();
   if (name === 'gallery') initGalleryPage();
   if (name === 'knowledge') initKnowledgePage();
   if (name === 'notes') initNotesPage();
@@ -306,8 +313,11 @@ async function refreshVaultStatusForRestore() {
 function getNavOrder() {
   const normalizeNavOrder = (order) => {
     const mapped = order.map((p) => (p === 'cursor' ? 'code' : p));
-    const deduped = mapped.filter((p) => REORDERABLE_NAV_PAGES.includes(p));
-    for (const page of DEFAULT_NAV_ORDER) {
+    const deduped = [];
+    mapped.forEach((p) => {
+      if (REORDERABLE_NAV_PAGES.includes(p) && !deduped.includes(p)) deduped.push(p);
+    });
+    for (const page of REORDERABLE_NAV_ORDER) {
       if (!deduped.includes(page)) deduped.push(page);
     }
     const bi = deduped.indexOf('boards');
@@ -322,7 +332,7 @@ function getNavOrder() {
       deduped.splice(ri, 1);
       deduped.splice(deduped.indexOf('code') + 1, 0, 'repos');
     }
-    return deduped;
+    return [...PINNED_NAV_PAGES, ...deduped];
   };
   try {
     if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
@@ -344,7 +354,9 @@ function getNavOrder() {
 function saveNavOrder() {
   const nav = document.getElementById('main-nav');
   if (!nav) return;
-  const order = [...nav.querySelectorAll('.nav-item[data-page]')].map((el) => el.dataset.page);
+  const order = [...nav.querySelectorAll('.nav-item[data-page]')]
+    .map((el) => el.dataset.page)
+    .filter((page) => !PINNED_NAV_PAGES.includes(page));
   if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     uiSetGlobal('sidebar_nav_order', order);
   }
@@ -390,44 +402,77 @@ function initMainNav() {
   });
 
   nav.querySelectorAll('.nav-item[data-page]').forEach((item) => {
-    item.addEventListener('dragstart', (e) => {
-      dragEl = item;
-      navDragMoved = false;
-      item.classList.add('nav-item-dragging');
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', item.dataset.page || '');
-      }
-    });
+    const isPinned = PINNED_NAV_PAGES.includes(item.dataset.page);
+    if (isPinned) {
+      item.removeAttribute('draggable');
+      item.classList.add('nav-item-pinned');
 
-    item.addEventListener('dragend', () => {
-      item.classList.remove('nav-item-dragging');
-      clearNavDropIndicators(nav);
-      dragEl = null;
-      setTimeout(() => { navDragMoved = false; }, 0);
-    });
+      item.addEventListener('dragover', (e) => {
+        if (!dragEl) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        clearNavDropIndicators(nav);
+        item.classList.add('nav-item-drop-after');
+      });
 
-    item.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-      if (!dragEl || dragEl === item) return;
-      clearNavDropIndicators(nav);
-      const rect = item.getBoundingClientRect();
-      const before = e.clientY < rect.top + rect.height / 2;
-      item.classList.add(before ? 'nav-item-drop-before' : 'nav-item-drop-after');
-    });
+      item.addEventListener('drop', (e) => {
+        e.preventDefault();
+        clearNavDropIndicators(nav);
+        if (!dragEl) return;
+        navDragMoved = true;
+        nav.insertBefore(dragEl, item.nextSibling);
+        PINNED_NAV_PAGES.forEach((page) => {
+          const pinnedEl = nav.querySelector(`.nav-item[data-page="${page}"]`);
+          if (pinnedEl && nav.firstElementChild !== pinnedEl) nav.prepend(pinnedEl);
+        });
+        saveNavOrder();
+      });
+    } else {
+      item.setAttribute('draggable', 'true');
 
-    item.addEventListener('drop', (e) => {
-      e.preventDefault();
-      clearNavDropIndicators(nav);
-      if (!dragEl || dragEl === item) return;
-      navDragMoved = true;
-      const rect = item.getBoundingClientRect();
-      const before = e.clientY < rect.top + rect.height / 2;
-      if (before) nav.insertBefore(dragEl, item);
-      else nav.insertBefore(dragEl, item.nextSibling);
-      saveNavOrder();
-    });
+      item.addEventListener('dragstart', (e) => {
+        dragEl = item;
+        navDragMoved = false;
+        item.classList.add('nav-item-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', item.dataset.page || '');
+        }
+      });
+
+      item.addEventListener('dragend', () => {
+        item.classList.remove('nav-item-dragging');
+        clearNavDropIndicators(nav);
+        dragEl = null;
+        setTimeout(() => { navDragMoved = false; }, 0);
+      });
+
+      item.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        if (!dragEl || dragEl === item) return;
+        clearNavDropIndicators(nav);
+        const rect = item.getBoundingClientRect();
+        const before = e.clientY < rect.top + rect.height / 2;
+        item.classList.add(before ? 'nav-item-drop-before' : 'nav-item-drop-after');
+      });
+
+      item.addEventListener('drop', (e) => {
+        e.preventDefault();
+        clearNavDropIndicators(nav);
+        if (!dragEl || dragEl === item) return;
+        navDragMoved = true;
+        const rect = item.getBoundingClientRect();
+        const before = e.clientY < rect.top + rect.height / 2;
+        if (before) nav.insertBefore(dragEl, item);
+        else nav.insertBefore(dragEl, item.nextSibling);
+        PINNED_NAV_PAGES.forEach((page) => {
+          const pinnedEl = nav.querySelector(`.nav-item[data-page="${page}"]`);
+          if (pinnedEl && nav.firstElementChild !== pinnedEl) nav.prepend(pinnedEl);
+        });
+        saveNavOrder();
+      });
+    }
 
     item.addEventListener('click', (e) => {
       if (navDragMoved) {
@@ -450,7 +495,8 @@ function updateSidebarNavTitles() {
   const app = document.getElementById('app-layout');
   const iconOnly = app?.classList.contains('sidebar-collapsed') && !isMobileLayout();
   document.querySelectorAll('#main-nav .nav-item, .global-bar .nav-item, .personal-bar .nav-item').forEach((btn) => {
-    const labelEl = btn.querySelector('.nav-icon')?.nextElementSibling;
+    const labelEl = btn.querySelector('.nav-item-label')
+      || btn.querySelector('.nav-icon')?.nextElementSibling;
     const label = labelEl?.textContent?.trim();
     if (iconOnly && label) {
       btn.title = label;

@@ -15,6 +15,7 @@ let knowledgeEditor = null;
 let knowledgeEditorReady = false;
 let knowledgeExplorer = null;
 let knowledgeMdSyncDispose = null;
+let pendingDeleteKnowledgeId = null;
 
 const KNOWLEDGE_PREVIEW_KEY = 'devtools_knowledge_preview_open';
 const KNOWLEDGE_ACTIVE_BASE_KEY = 'devtools_active_knowledge_base';
@@ -209,6 +210,7 @@ function bindKnowledgePageEvents() {
   document.getElementById('knowledge-create-form')?.addEventListener('submit', submitKnowledgeCreate);
   document.getElementById('knowledge-import-form')?.addEventListener('submit', submitKnowledgeImport);
   document.getElementById('knowledge-save-btn')?.addEventListener('click', () => flushKnowledgeSave());
+  bindKnowledgeDeleteEvents();
 
   document.getElementById('knowledge-preview-toggle')?.addEventListener('click', () => {
     setKnowledgePreviewOpen(!knowledgePreviewOpen);
@@ -315,6 +317,10 @@ async function submitKnowledgeCreate(e) {
     });
     closeKnowledgeModal();
     await loadKnowledgeBases();
+    if (typeof placeNewTabAtEnd === 'function') {
+      knowledgeBases = placeNewTabAtEnd(knowledgeBases, base.id, 'knowledge.tab_order', (b) => b.id);
+      renderKnowledgeTabs();
+    }
     selectKnowledgeBase(base.id);
   } catch (err) {
     await showAlert(`创建失败: ${err.message}`);
@@ -343,6 +349,10 @@ async function submitKnowledgeImport(e) {
     });
     closeKnowledgeModal();
     await loadKnowledgeBases();
+    if (typeof placeNewTabAtEnd === 'function') {
+      knowledgeBases = placeNewTabAtEnd(knowledgeBases, base.id, 'knowledge.tab_order', (b) => b.id);
+      renderKnowledgeTabs();
+    }
     selectKnowledgeBase(base.id);
     const stats = base.import_stats;
     if (stats && (stats.failed_count > 0 || stats.skipped_dirs > 0 || stats.skipped_files > 0)) {
@@ -435,6 +445,9 @@ function updateKnowledgeStatusBar() {
     const pos = knowledgeEditor.getPosition();
     posEl.textContent = pos ? `Ln ${pos.lineNumber}, Col ${pos.column}` : '';
   }
+  const saveBtn = document.getElementById('knowledge-save-btn');
+  const entry = knowledgeActiveFilePath ? knowledgeOpenFiles.get(knowledgeActiveFilePath) : null;
+  if (saveBtn) saveBtn.disabled = !entry?.dirty;
 }
 
 function getKnowledgeEditorFontFamily() {
@@ -630,20 +643,109 @@ function renderKnowledgeTabs() {
     list.innerHTML = '<span class="git-repo-tabs-empty">暂无知识库</span>';
     return;
   }
+  const deleteTitle = typeof t === 'function' ? t('knowledge.deleteTabTitle') : '删除知识库';
   list.innerHTML = knowledgeBases.map((b) => `
     <div class="git-repo-tab ${b.id === activeKnowledgeId ? 'active' : ''} ${b.missing ? 'missing' : ''}" data-kb-id="${escapeAttr(b.id)}" title="${escapeAttr(b.path)}" draggable="true">
       <span class="git-repo-tab-name">${escapeHtml(b.name)}${b.missing ? ' ⚠' : ''}</span>
+      <button type="button" class="git-repo-tab-close" data-kb-close="${escapeAttr(b.id)}" aria-label="${escapeAttr(deleteTitle)}" title="${escapeAttr(deleteTitle)}">×</button>
     </div>
   `).join('');
 
   list.querySelectorAll('[data-kb-id]').forEach((tab) => {
-    tab.addEventListener('click', () => selectKnowledgeBase(tab.dataset.kbId));
+    tab.addEventListener('click', (e) => {
+      if (e.target.closest('[data-kb-close]')) return;
+      selectKnowledgeBase(tab.dataset.kbId);
+    });
+  });
+
+  list.querySelectorAll('[data-kb-close]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openKnowledgeDeleteModal(btn.dataset.kbClose);
+    });
   });
 
   if (typeof bindTabStripScrollPersist === 'function') {
     bindTabStripScrollPersist(list, 'scroll.knowledge_base_tabs', 'global');
   } else if (typeof restoreTabStripScroll === 'function') {
     restoreTabStripScroll(list);
+  }
+}
+
+function bindKnowledgeDeleteEvents() {
+  document.getElementById('knowledge-delete-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    confirmDeleteKnowledgeBase();
+  });
+  document.querySelectorAll('[data-close-knowledge-delete]').forEach((el) => {
+    el.addEventListener('click', closeKnowledgeDeleteModal);
+  });
+}
+
+function openKnowledgeDeleteModal(baseId) {
+  const base = knowledgeBases.find((b) => b.id === baseId);
+  if (!base) return;
+  pendingDeleteKnowledgeId = baseId;
+  const hint = document.getElementById('knowledge-delete-hint');
+  if (hint) {
+    hint.textContent = typeof t === 'function'
+      ? t('knowledge.deleteHint', { name: base.name })
+      : `将永久删除知识库「${base.name}」及其在服务器 data 目录下的全部文件，无法恢复。`;
+  }
+  const pwd = document.getElementById('knowledge-delete-password');
+  const err = document.getElementById('knowledge-delete-error');
+  if (pwd) pwd.value = '';
+  if (err) {
+    err.textContent = '';
+    err.classList.add('hidden');
+  }
+  document.getElementById('knowledge-delete-modal')?.classList.remove('hidden');
+  pwd?.focus();
+}
+
+function closeKnowledgeDeleteModal() {
+  pendingDeleteKnowledgeId = null;
+  document.getElementById('knowledge-delete-modal')?.classList.add('hidden');
+}
+
+function cleanupKnowledgeBaseUiState(baseId) {
+  if (typeof uiSetGlobal === 'function') {
+    uiSetGlobal(`knowledge.open_tabs.${baseId}`, null);
+    uiSetGlobal(`knowledge.active_file_path.${baseId}`, null);
+  }
+  localStorage.removeItem(`${KNOWLEDGE_ACTIVE_FILE_PREFIX}${baseId}`);
+}
+
+async function confirmDeleteKnowledgeBase() {
+  if (!pendingDeleteKnowledgeId) return;
+  const baseId = pendingDeleteKnowledgeId;
+  const password = document.getElementById('knowledge-delete-password')?.value ?? '';
+  const errEl = document.getElementById('knowledge-delete-error');
+
+  try {
+    await api(`/knowledge/bases/${baseId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    cleanupKnowledgeBaseUiState(baseId);
+    if (activeKnowledgeId === baseId) {
+      activeKnowledgeId = null;
+      knowledgeWorkspaceRoot = '';
+      knowledgeFocusedDir = '';
+      clearAllKnowledgeOpenFiles({ skipPersist: true });
+    }
+    closeKnowledgeDeleteModal();
+    knowledgeBases = knowledgeBases.filter((b) => b.id !== baseId);
+    if (typeof saveTabOrder === 'function') {
+      saveTabOrder('knowledge.tab_order', knowledgeBases, (b) => b.id);
+    }
+    await loadKnowledgeBases();
+  } catch (e) {
+    if (errEl) {
+      errEl.textContent = e.message || '删除失败';
+      errEl.classList.remove('hidden');
+    }
   }
 }
 
@@ -891,10 +993,15 @@ if (typeof registerAppContextHandler === 'function') {
     if (kbTab && kbTab.closest('#page-knowledge .git-repo-tabs-list')) {
       const id = kbTab.dataset.kbId;
       return {
-        items: [{ id: 'open', label: t('ctx.openKnowledge') }],
+        items: [
+          { id: 'open', label: t('ctx.openKnowledge') },
+          { id: '_sep' },
+          { id: 'delete', label: t('ctx.deleteKnowledge'), danger: true },
+        ],
         state: { id },
         onAction: (action, ctx) => {
           if (action === 'open') selectKnowledgeBase(ctx.id);
+          if (action === 'delete') openKnowledgeDeleteModal(ctx.id);
         },
       };
     }

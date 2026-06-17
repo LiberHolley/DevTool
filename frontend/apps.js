@@ -29,7 +29,185 @@ function getScriptDirectory(scriptPath) {
 function initApps() {
   bindAppsEvents();
   bindLaunchpadEvents();
+  initLaunchpadHoverPreview();
 }
+
+let launchpadHoverCloseTimer = null;
+let launchpadHoverDataLoaded = false;
+let launchpadHoverPanelEl = null;
+
+function isLaunchpadPageActive() {
+  return document.getElementById('page-apps')?.classList.contains('active') === true;
+}
+
+function getLaunchpadNavItem() {
+  return document.querySelector('#main-nav .nav-item[data-page="apps"]');
+}
+
+function isInLaunchpadHoverZone(node) {
+  if (!node || !(node instanceof Node)) return false;
+  const navItem = getLaunchpadNavItem();
+  if (navItem?.contains(node)) return true;
+  if (launchpadHoverPanelEl?.contains(node)) return true;
+  return false;
+}
+
+function ensureLaunchpadHoverPanel() {
+  if (launchpadHoverPanelEl) return launchpadHoverPanelEl;
+
+  let panel = document.getElementById('launchpad-hover-panel');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'launchpad-hover-panel';
+    panel.className = 'launchpad-hover-panel hidden';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', lp('launchpad.title', '启动台'));
+    panel.innerHTML = `
+      <div class="launchpad-hover-panel-inner launchpad-shell launchpad-hover-shell">
+        <header class="launchpad-header">
+          <div>
+            <h2 class="launchpad-title">${escapeHtml(lp('launchpad.title', '启动台'))}</h2>
+            <p class="launchpad-subtitle">${escapeHtml(lp('launchpad.subtitle', '一键打开终端、常用页面与本地软件'))}</p>
+          </div>
+        </header>
+        <div class="launchpad-body">
+          <section class="launchpad-section">
+            <h3 class="launchpad-section-title">${escapeHtml(lp('launchpad.appsTitle', '我的软件'))}</h3>
+            <div id="launchpad-hover-apps-grid" class="launchpad-grid">
+              <div class="loading">${escapeHtml(lp('common.loading', '加载中...'))}</div>
+            </div>
+          </section>
+          <section class="launchpad-section">
+            <h3 class="launchpad-section-title">${escapeHtml(lp('launchpad.customTitle', '自定义按钮'))}</h3>
+            <div id="launchpad-hover-custom-grid" class="launchpad-grid"></div>
+          </section>
+        </div>
+      </div>`;
+    document.body.appendChild(panel);
+  }
+
+  if (panel.dataset.launchpadHoverBound !== '1') {
+    panel.dataset.launchpadHoverBound = '1';
+    panel.addEventListener('mouseenter', cancelLaunchpadHoverClose);
+    panel.addEventListener('mouseleave', (e) => {
+      if (!isInLaunchpadHoverZone(e.relatedTarget)) scheduleLaunchpadHoverClose();
+    });
+  }
+
+  launchpadHoverPanelEl = panel;
+  return panel;
+}
+
+function positionLaunchpadHoverPanel() {
+  const panel = launchpadHoverPanelEl;
+  const navItem = getLaunchpadNavItem();
+  const sidebar = document.querySelector('.sidebar-shell');
+  if (!panel || !navItem || !sidebar) return;
+
+  const sidebarRect = sidebar.getBoundingClientRect();
+  const navRect = navItem.getBoundingClientRect();
+  const gap = 8;
+  const maxWidth = Math.max(280, window.innerWidth - sidebarRect.right - gap - 16);
+  const maxHeight = Math.max(240, window.innerHeight - 16);
+
+  panel.style.left = `${sidebarRect.right + gap}px`;
+  panel.style.top = `${Math.max(8, Math.min(navRect.top - 8, window.innerHeight - 200))}px`;
+  panel.style.width = `${Math.min(520, maxWidth)}px`;
+  panel.style.maxHeight = `${maxHeight}px`;
+}
+
+function cancelLaunchpadHoverClose() {
+  clearTimeout(launchpadHoverCloseTimer);
+  launchpadHoverCloseTimer = null;
+}
+
+function scheduleLaunchpadHoverClose() {
+  cancelLaunchpadHoverClose();
+  launchpadHoverCloseTimer = window.setTimeout(() => {
+    hideLaunchpadHoverPanel();
+  }, 120);
+}
+
+function hideLaunchpadHoverPanel() {
+  cancelLaunchpadHoverClose();
+  if (!launchpadHoverPanelEl) return;
+  launchpadHoverPanelEl.classList.add('hidden');
+  launchpadHoverPanelEl.setAttribute('aria-hidden', 'true');
+}
+
+async function ensureLaunchpadHoverData() {
+  loadCustomShortcuts();
+  if (launchpadHoverDataLoaded) {
+    renderLaunchpadHoverGrids();
+    return;
+  }
+
+  const appsGrid = document.getElementById('launchpad-hover-apps-grid');
+  if (appsGrid) appsGrid.innerHTML = `<div class="loading">${escapeHtml(lp('common.loading', '加载中...'))}</div>`;
+
+  try {
+    savedApps = await api(`/apps${appsProjectQuery()}`);
+    launchpadHoverDataLoaded = true;
+  } catch (e) {
+    if (appsGrid) {
+      appsGrid.innerHTML = `<div class="launchpad-empty-hint">${escapeHtml(lp('launchpad.launchFailed', '启动失败'))}: ${escapeHtml(e.message)}</div>`;
+    }
+    return;
+  }
+
+  renderLaunchpadHoverGrids();
+}
+
+function renderLaunchpadHoverGrids() {
+  renderAppsGrid({
+    gridEl: document.getElementById('launchpad-hover-apps-grid'),
+    preview: true,
+  });
+  renderCustomShortcutsGrid(document.getElementById('launchpad-hover-custom-grid'), { preview: true });
+}
+
+function refreshLaunchpadHoverPanel() {
+  if (!launchpadHoverPanelEl || launchpadHoverPanelEl.classList.contains('hidden')) return;
+  renderLaunchpadHoverGrids();
+}
+
+async function showLaunchpadHoverPanel() {
+  if (typeof isMobileLayout === 'function' && isMobileLayout()) return;
+  if (isLaunchpadPageActive()) return;
+
+  const panel = ensureLaunchpadHoverPanel();
+  cancelLaunchpadHoverClose();
+  positionLaunchpadHoverPanel();
+  panel.classList.remove('hidden');
+  panel.setAttribute('aria-hidden', 'false');
+  await ensureLaunchpadHoverData();
+  positionLaunchpadHoverPanel();
+}
+
+function initLaunchpadHoverPreview() {
+  const navItem = getLaunchpadNavItem();
+  if (!navItem) return;
+  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+
+  ensureLaunchpadHoverPanel();
+
+  navItem.addEventListener('mouseenter', () => {
+    if (isLaunchpadPageActive()) return;
+    showLaunchpadHoverPanel();
+  });
+
+  navItem.addEventListener('mouseleave', (e) => {
+    if (!isInLaunchpadHoverZone(e.relatedTarget)) scheduleLaunchpadHoverClose();
+  });
+
+  window.addEventListener('resize', () => {
+    if (launchpadHoverPanelEl && !launchpadHoverPanelEl.classList.contains('hidden')) {
+      positionLaunchpadHoverPanel();
+    }
+  });
+}
+
+window.hideLaunchpadHoverPanel = hideLaunchpadHoverPanel;
 
 function bindLaunchpadEvents() {
   document.querySelectorAll('[data-close-launchpad-shortcut]').forEach((el) => {
@@ -189,9 +367,11 @@ async function loadApps() {
   if (appsGrid) appsGrid.innerHTML = '<div class="loading">加载中...</div>';
 
   loadCustomShortcuts();
+  launchpadHoverDataLoaded = false;
 
   try {
     savedApps = await api(`/apps${appsProjectQuery()}`);
+    launchpadHoverDataLoaded = true;
     renderAppsGrid();
   } catch (e) {
     if (appsGrid) {
@@ -200,6 +380,7 @@ async function loadApps() {
   }
 
   renderCustomShortcutsGrid(customGrid);
+  refreshLaunchpadHoverPanel();
 }
 
 function launchpadIconHtml(icon, title, sizeClass = 'launchpad-icon-lg') {
@@ -269,23 +450,34 @@ function bindLaunchpadTileGrid(grid, onLaunch) {
   hydrateAppIcons(grid);
 }
 
-function renderCustomShortcutsGrid(gridEl) {
+function renderCustomShortcutsGrid(gridEl, options = {}) {
   const grid = gridEl || document.getElementById('launchpad-custom-grid');
   if (!grid) return;
+  const preview = options.preview === true;
   delete grid.dataset.launchpadDragBound;
 
-  const tilesHtml = customShortcuts.map((item) => launchpadTileHtml(item, { removable: true })).join('');
+  const tilesHtml = customShortcuts.map((item) => launchpadTileHtml(item, { removable: !preview })).join('');
 
-  grid.innerHTML = tilesHtml + launchpadAddTileHtml(
-    'launchpad-add-shortcut-btn',
-    'launchpad.addShortcut',
-    '添加按钮',
-  );
+  grid.innerHTML = preview
+    ? (tilesHtml || `<p class="launchpad-empty-hint">${escapeHtml(lp('launchpad.customEmpty', '暂无自定义按钮，点击 + 添加'))}</p>`)
+    : tilesHtml + launchpadAddTileHtml(
+      'launchpad-add-shortcut-btn',
+      'launchpad.addShortcut',
+      '添加按钮',
+    );
 
   bindLaunchpadTileGrid(grid, (id) => {
     const item = customShortcuts.find((x) => x.id === id);
-    if (item) executeLaunchAction(item);
+    if (item) {
+      executeLaunchAction(item);
+      if (preview) hideLaunchpadHoverPanel();
+    }
   });
+
+  if (preview) {
+    grid.querySelectorAll('.launchpad-tile').forEach((tile) => tile.removeAttribute('draggable'));
+    return;
+  }
 
   initLaunchpadGridDragReorder(grid, {
     getItemId: (el) => el.dataset.launchId,
@@ -765,13 +957,14 @@ function appsAddButtonHtml() {
   return launchpadAddTileHtml('apps-add-btn', 'launchpad.addApp', '添加软件');
 }
 
-function renderAppsGrid() {
-  const grid = document.getElementById('apps-grid');
+function renderAppsGrid(options = {}) {
+  const { gridEl, preview = false } = options;
+  const grid = gridEl || document.getElementById('apps-grid');
   if (!grid) return;
   delete grid.dataset.launchpadDragBound;
 
   const cardsHtml = savedApps.map((app) => `
-    <div class="launchpad-tile app-card" data-id="${app.id}" data-launch-id="${escapeAttr(app.id)}" draggable="true" title="${escapeAttr(app.path)}">
+    <div class="launchpad-tile app-card" data-id="${app.id}" data-launch-id="${escapeAttr(app.id)}" ${preview ? '' : 'draggable="true"'} title="${escapeAttr(app.path)}">
       <button type="button" class="launchpad-tile-btn app-launch-btn" title="${escapeAttr(app.name)}">
         ${appIconHtml(app.path, app.name, 'app-icon-lg')}
         <span class="launchpad-tile-title app-name">${escapeHtml(app.name)}</span>
@@ -779,15 +972,22 @@ function renderAppsGrid() {
     </div>
   `).join('');
 
-  grid.innerHTML = cardsHtml + appsAddButtonHtml();
+  if (preview) {
+    grid.innerHTML = cardsHtml || `<p class="launchpad-empty-hint">${escapeHtml(lp('launchpad.installedEmptyHint', '请使用「选择程序」或「选择文件夹」手动添加'))}</p>`;
+  } else {
+    grid.innerHTML = cardsHtml + appsAddButtonHtml();
+  }
   hydrateAppIcons(grid);
 
   grid.querySelectorAll('.app-launch-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = btn.closest('.app-card');
       launchApp(card.dataset.id);
+      if (preview) hideLaunchpadHoverPanel();
     });
   });
+
+  if (preview) return;
 
   initLaunchpadGridDragReorder(grid, {
     getItemId: (el) => el.dataset.id || el.dataset.launchId,

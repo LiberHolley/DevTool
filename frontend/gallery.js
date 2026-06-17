@@ -802,6 +802,10 @@ async function createGalleryAlbum() {
     resetGalleryHistory();
     saveActiveGalleryAlbumId();
     await loadGalleryAlbums();
+    if (typeof placeNewTabAtEnd === 'function') {
+      galleryAlbums = placeNewTabAtEnd(galleryAlbums, album.id, 'gallery.tab_order', (a) => a.id, 'global');
+      renderGalleryTabs();
+    }
     await loadGalleryBrowse();
   } catch (err) {
     await showAlert(err.message);

@@ -10,7 +10,9 @@ let editingCardId = null;
 let pendingNewCardNumber = null;
 let boardModalDirty = false;
 let boardsRemotePending = false;
-let selectedBoardCardId = null;
+let selectedBoardCardIds = new Set();
+let boardCardSelectionAnchor = null;
+let boardCardClipboard = null;
 let boardsKanbanDirty = false;
 let suppressBoardCardClick = false;
 let boardCardDropTarget = null;
@@ -321,6 +323,10 @@ function updateBoardViewToolbar() {
     sortBtn.classList.toggle('board-toolbar-chip-sort', sortN > 0);
   }
   if (pending) pending.classList.toggle('hidden', !boardViewDirty);
+  const saveBtn = document.getElementById('board-view-save');
+  const cancelBtn = document.getElementById('board-view-cancel');
+  if (saveBtn) saveBtn.disabled = !boardViewDirty;
+  if (cancelBtn) cancelBtn.disabled = !boardViewDirty;
 }
 
 function getBoardSortDirectionLabels(fieldId) {
@@ -788,12 +794,23 @@ function registerBoardCardContextMenu() {
     const cardId = cardEl.dataset.id;
     if (!cardId) return null;
 
+    if (!selectedBoardCardIds.has(String(cardId))) {
+      setBoardCardSelection([cardId], cardId);
+    }
+
     const board = getActiveBoard();
     const card = board ? getBoardCardById(cardId) : null;
     const cols = board ? sortedBoardColumns(board) : [];
     const colIdx = card ? cols.findIndex((c) => c.id === card.column_id) : -1;
+    const copyCount = selectedBoardCardIds.size;
 
     const items = [{ id: 'edit', label: '编辑' }];
+    if (copyCount > 0) {
+      items.push({
+        id: 'copy',
+        label: copyCount > 1 ? `复制 (${copyCount})` : '复制',
+      });
+    }
     if (colIdx > 0) {
       items.push({ id: 'move_column_prev', label: '向前移动一列' });
     }
@@ -807,9 +824,9 @@ function registerBoardCardContextMenu() {
       state: { cardId },
       onAction: (action, state) => {
         if (action === 'edit') {
-          selectBoardCard(state.cardId);
           openBoardCardModal(state.cardId);
         }
+        if (action === 'copy') copySelectedBoardCards();
         if (action === 'move_column_prev') moveBoardCardToAdjacentColumn(state.cardId, 'prev');
         if (action === 'move_column_next') moveBoardCardToAdjacentColumn(state.cardId, 'next');
         if (action === 'display_settings') openBoardCardDisplayModal();
@@ -1011,6 +1028,19 @@ async function handleBoardsConflict(err) {
   return true;
 }
 
+function handleBoardCardKeydown(e) {
+  const boardsPage = document.getElementById('page-boards');
+  if (!boardsPage || boardsPage.classList.contains('hidden')) return;
+  if (e.target.closest('input, textarea, select, [contenteditable="true"], .monaco-editor')) return;
+
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (!ctrl || (e.key !== 'c' && e.key !== 'C')) return;
+  if (!selectedBoardCardIds.size) return;
+
+  e.preventDefault();
+  copySelectedBoardCards();
+}
+
 function bindBoardsPageEvents() {
   if (boardsPageBound) return;
   boardsPageBound = true;
@@ -1049,8 +1079,11 @@ function bindBoardsPageEvents() {
   });
 
   document.getElementById('board-detail-edit-btn')?.addEventListener('click', () => {
-    if (selectedBoardCardId) openBoardCardModal(selectedBoardCardId);
+    const primaryId = getPrimarySelectedBoardCardId();
+    if (primaryId) openBoardCardModal(primaryId);
   });
+
+  document.addEventListener('keydown', handleBoardCardKeydown);
 
   registerBoardColumnContextMenu();
   registerBoardCardContextMenu();
@@ -1237,6 +1270,186 @@ function getBoardCardById(cardId) {
   return (board.cards || []).find((c) => String(c.id) === String(cardId)) || null;
 }
 
+function getPrimarySelectedBoardCardId() {
+  if (boardCardSelectionAnchor && selectedBoardCardIds.has(String(boardCardSelectionAnchor))) {
+    return boardCardSelectionAnchor;
+  }
+  return selectedBoardCardIds.size ? [...selectedBoardCardIds][0] : null;
+}
+
+function clearBoardCardSelection() {
+  selectedBoardCardIds = new Set();
+  boardCardSelectionAnchor = null;
+  syncBoardCardSelectionUI();
+  renderBoardDetailPanel();
+}
+
+function setBoardCardSelection(ids, anchor = null) {
+  selectedBoardCardIds = new Set((ids || []).map(String));
+  boardCardSelectionAnchor = anchor != null
+    ? String(anchor)
+    : (ids?.length ? String(ids[ids.length - 1]) : null);
+  syncBoardCardSelectionUI();
+  renderBoardDetailPanel();
+}
+
+function syncBoardCardSelectionUI() {
+  document.querySelectorAll('.board-card.selected').forEach((el) => {
+    el.classList.remove('selected');
+  });
+  for (const id of selectedBoardCardIds) {
+    document.querySelector(`.board-card[data-id="${CSS.escape(String(id))}"]`)?.classList.add('selected');
+  }
+}
+
+function getVisibleColumnCardIds(columnId) {
+  const board = getActiveBoard();
+  if (!board) return [];
+  const viewState = getActiveBoardViewState();
+  const filterConditions = viewState.filter?.conditions || [];
+  const sortRules = viewState.sort || [];
+  const cards = (board.cards || []).filter(
+    (c) => c.column_id === columnId && cardMatchesBoardFilter(c, board, filterConditions),
+  );
+  return sortBoardCardsWithRules(cards, sortRules).map((c) => String(c.id));
+}
+
+function selectBoardCardRange(fromId, toId, columnId) {
+  const ids = getVisibleColumnCardIds(columnId);
+  const fromIdx = ids.indexOf(String(fromId));
+  const toIdx = ids.indexOf(String(toId));
+  if (fromIdx < 0 || toIdx < 0) return null;
+  const lo = Math.min(fromIdx, toIdx);
+  const hi = Math.max(fromIdx, toIdx);
+  return ids.slice(lo, hi + 1);
+}
+
+function handleBoardCardClick(cardId, event) {
+  const id = String(cardId);
+  const card = getBoardCardById(id);
+  if (!card) return;
+
+  if (event.shiftKey && boardCardSelectionAnchor && selectedBoardCardIds.size) {
+    const anchorCard = getBoardCardById(boardCardSelectionAnchor);
+    if (anchorCard && anchorCard.column_id === card.column_id) {
+      const rangeIds = selectBoardCardRange(boardCardSelectionAnchor, id, card.column_id);
+      if (rangeIds?.length) {
+        setBoardCardSelection(rangeIds, id);
+        return;
+      }
+    }
+  }
+
+  if (event.ctrlKey || event.metaKey) {
+    const next = new Set(selectedBoardCardIds);
+    if (next.has(id)) {
+      next.delete(id);
+      if (next.size === 0) next.add(id);
+    } else {
+      next.add(id);
+    }
+    setBoardCardSelection([...next], id);
+    return;
+  }
+
+  setBoardCardSelection([id], id);
+}
+
+function cloneBoardCardForClipboard(card) {
+  return {
+    title: card.title || '',
+    priority: card.priority,
+    assignee: card.assignee || '',
+    details: card.details || '',
+    due_at: card.due_at || null,
+  };
+}
+
+function copySelectedBoardCards() {
+  const board = getActiveBoard();
+  if (!board || !selectedBoardCardIds.size) return 0;
+
+  const items = [];
+  for (const col of sortedBoardColumns(board)) {
+    const colIds = getVisibleColumnCardIds(col.id);
+    for (const cid of colIds) {
+      if (!selectedBoardCardIds.has(cid)) continue;
+      const card = getBoardCardById(cid);
+      if (card) items.push(cloneBoardCardForClipboard(card));
+    }
+  }
+
+  if (!items.length) return 0;
+  boardCardClipboard = { boardId: board.id, items };
+  return items.length;
+}
+
+async function pasteBoardCardsToColumn(columnId) {
+  const board = getActiveBoard();
+  if (!board || !columnId || !boardCardClipboard?.items?.length) return;
+  if (boardCardClipboard.boardId !== board.id) {
+    await showAlert('只能粘贴当前看板中复制的卡片');
+    return;
+  }
+
+  boardsKanbanDirty = true;
+  try {
+    await syncBoardsRevision();
+    const createdIds = [];
+    let cards = [...(board.cards || [])];
+
+    for (const item of boardCardClipboard.items) {
+      const cardBody = {
+        title: item.title,
+        column_id: columnId,
+        priority: String(normalizeBoardPriority(item.priority)),
+        assignee: item.assignee || '',
+        details: item.details || '',
+        due_at: item.due_at,
+        expected_revision: boardsRevision,
+      };
+
+      const result = await api(`/boards/${board.id}/cards${boardsProjectQuery()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cardBody),
+      });
+
+      if (result.revision != null) setBoardsRevision(result.revision);
+      cardBody.expected_revision = boardsRevision;
+
+      const cardPayload = {
+        id: result.id,
+        title: result.title,
+        column_id: result.column_id,
+        priority: result.priority,
+        assignee: result.assignee,
+        details: result.details,
+        due_at: result.due_at,
+        order: result.order,
+        created_at: result.created_at,
+        updated_at: result.updated_at,
+        updated_by: result.updated_by,
+      };
+      cards.push(cardPayload);
+      createdIds.push(String(result.id));
+    }
+
+    board.cards = cards;
+    setBoardCardSelection(createdIds, createdIds[createdIds.length - 1]);
+    renderKanban();
+    setBoardSyncStatus('已保存', 'saved');
+  } catch (e) {
+    if (await handleBoardsConflict(e)) return;
+    await showAlert(e.message || '粘贴失败');
+    await loadBoardsData();
+    renderBoardTabs();
+    renderKanban();
+  } finally {
+    boardsKanbanDirty = false;
+  }
+}
+
 function getStageTitle(board, columnId) {
   const col = (board?.columns || []).find((c) => c.id === columnId);
   return col?.title || '—';
@@ -1345,20 +1558,38 @@ async function renameBoardColumn(columnId) {
 function registerBoardColumnContextMenu() {
   if (typeof registerAppContextHandler !== 'function') return;
   registerAppContextHandler((e) => {
+    if (e.target.closest('.board-card')) return null;
+
+    const cardsArea = e.target.closest('.board-column-cards');
     const header = e.target.closest('.board-column-header');
-    if (!header || !header.closest('#boards-kanban')) return null;
-    const columnId = header.dataset.columnId;
+    if (!cardsArea && !header) return null;
+    if (!cardsArea?.closest('#boards-kanban') && !header?.closest('#boards-kanban')) return null;
+
+    const columnId = cardsArea?.dataset.columnId || header?.dataset.columnId;
     if (!columnId) return null;
+
     const board = getActiveBoard();
     const isDefault = board && isDefaultBoardColumn(board, columnId);
-    const items = [{ id: 'rename', label: '修改列名' }];
-    if (!isDefault) {
-      items.push({ id: 'delete', label: '删除列', danger: true });
+    const pasteCount = boardCardClipboard?.boardId === board?.id ? (boardCardClipboard.items?.length || 0) : 0;
+
+    const items = [];
+    if (pasteCount > 0) {
+      items.push({ id: 'paste', label: `粘贴 (${pasteCount})` });
     }
+    if (header) {
+      if (items.length) items.push({ id: '_sep' });
+      items.push({ id: 'rename', label: '修改列名' });
+      if (!isDefault) {
+        items.push({ id: 'delete', label: '删除列', danger: true });
+      }
+    }
+    if (!items.length) return null;
+
     return {
       items,
       state: { columnId },
       onAction: (action, state) => {
+        if (action === 'paste') pasteBoardCardsToColumn(state.columnId);
         if (action === 'rename') renameBoardColumn(state.columnId);
         if (action === 'delete') deleteBoardColumnInline(state.columnId);
       },
@@ -1615,14 +1846,8 @@ function getCardDropTarget(container, clientY) {
 }
 
 function selectBoardCard(cardId) {
-  selectedBoardCardId = cardId || null;
-  document.querySelectorAll('.board-card.selected').forEach((el) => {
-    el.classList.remove('selected');
-  });
-  if (cardId) {
-    document.querySelector(`.board-card[data-id="${CSS.escape(String(cardId))}"]`)?.classList.add('selected');
-  }
-  renderBoardDetailPanel();
+  if (cardId) setBoardCardSelection([String(cardId)], String(cardId));
+  else clearBoardCardSelection();
 }
 
 function renderBoardDetailPanel() {
@@ -1630,12 +1855,15 @@ function renderBoardDetailPanel() {
   const bodyEl = document.getElementById('board-detail-body');
   const titleEl = document.getElementById('board-detail-title');
   const fieldsEl = document.getElementById('board-detail-fields');
+  const editBtn = document.getElementById('board-detail-edit-btn');
   const board = getActiveBoard();
-  const card = selectedBoardCardId ? getBoardCardById(selectedBoardCardId) : null;
+  const selectionCount = selectedBoardCardIds.size;
+  const primaryId = getPrimarySelectedBoardCardId();
+  const card = primaryId ? getBoardCardById(primaryId) : null;
 
   if (!emptyEl || !bodyEl || !fieldsEl) return;
 
-  if (!card || !board) {
+  if (selectionCount === 0 || !board) {
     emptyEl.classList.remove('hidden');
     bodyEl.classList.add('hidden');
     return;
@@ -1643,6 +1871,26 @@ function renderBoardDetailPanel() {
 
   emptyEl.classList.add('hidden');
   bodyEl.classList.remove('hidden');
+
+  if (selectionCount > 1) {
+    if (titleEl) titleEl.textContent = `已选 ${selectionCount} 张卡片`;
+    if (editBtn) editBtn.classList.add('hidden');
+    const lines = [...selectedBoardCardIds].map((id) => {
+      const c = getBoardCardById(id);
+      const label = c?.title?.trim() || formatCardIdDisplay(id);
+      return `<dt>${escapeHtml(formatCardIdDisplay(id))}</dt><dd>${escapeHtml(label)}</dd>`;
+    });
+    fieldsEl.innerHTML = lines.join('');
+    return;
+  }
+
+  if (!card) {
+    emptyEl.classList.remove('hidden');
+    bodyEl.classList.add('hidden');
+    return;
+  }
+
+  if (editBtn) editBtn.classList.remove('hidden');
   if (titleEl) titleEl.textContent = card.title || formatCardIdDisplay(card.id);
   fieldsEl.innerHTML = [
     ['ID', formatCardIdDisplay(card.id)],
@@ -1719,8 +1967,8 @@ async function saveBoardCardDrop(draggedId, targetColumnId, beforeCardId) {
   try {
     await persistCardReorder(items);
     renderKanban();
-    if (selectedBoardCardId && String(selectedBoardCardId) === String(draggedId)) {
-      selectBoardCard(draggedId);
+    if (selectedBoardCardIds.has(String(draggedId))) {
+      syncBoardCardSelectionUI();
     }
     setBoardSyncStatus('已保存', 'saved');
   } catch (e) {
@@ -1747,7 +1995,11 @@ function bindKanbanInteractions() {
     }
     const cardEl = e.target.closest('.board-card');
     if (cardEl && !suppressBoardCardClick) {
-      selectBoardCard(cardEl.dataset.id);
+      handleBoardCardClick(cardEl.dataset.id, e);
+      return;
+    }
+    if (e.target.closest('.board-column-cards') || e.target.closest('.board-column-header')) {
+      clearBoardCardSelection();
     }
   });
 
@@ -1876,7 +2128,7 @@ function renderKanban() {
       sortRules,
     );
     const cardsHtml = colCards.map((card) => {
-      const selected = selectedBoardCardId != null && String(card.id) === String(selectedBoardCardId);
+      const selected = selectedBoardCardIds.has(String(card.id));
       return `
       <div class="board-card ${boardPriorityClass(card.priority)}${selected ? ' selected' : ''}" data-id="${escapeHtml(card.id)}" draggable="true">
         ${renderBoardCardFace(card)}
@@ -1900,8 +2152,9 @@ function renderKanban() {
   root.innerHTML = columnsHtml;
   bindKanbanInteractions();
 
-  if (selectedBoardCardId && !getBoardCardById(selectedBoardCardId)) {
-    selectedBoardCardId = null;
+  selectedBoardCardIds = new Set([...selectedBoardCardIds].filter((id) => getBoardCardById(id)));
+  if (boardCardSelectionAnchor && !selectedBoardCardIds.has(String(boardCardSelectionAnchor))) {
+    boardCardSelectionAnchor = getPrimarySelectedBoardCardId();
   }
   renderBoardDetailPanel();
 }
@@ -1909,7 +2162,7 @@ function renderKanban() {
 async function switchBoard(id) {
   if (id === activeBoardId) return;
   activeBoardId = id;
-  selectedBoardCardId = null;
+  clearBoardCardSelection();
   closeBoardFilterPopover();
   closeBoardSortPopover();
   saveActiveBoardId();
@@ -1944,6 +2197,11 @@ async function addBoard() {
       created_at: board.created_at,
       updated_at: board.updated_at,
     });
+    if (typeof placeNewTabAtEnd === 'function') {
+      boards = placeNewTabAtEnd(boards, board.id, 'boards.tab_order', (b) => b.id);
+    } else if (typeof saveTabOrder === 'function') {
+      saveTabOrder('boards.tab_order', boards, (b) => b.id);
+    }
     activeBoardId = board.id;
     saveActiveBoardId();
     loadBoardViewStateForBoard(activeBoardId);
@@ -2392,10 +2650,10 @@ async function saveBoardCard() {
     if (editingCardId) {
       const idx = cards.findIndex((c) => c.id === editingCardId);
       if (idx >= 0) cards[idx] = cardPayload;
-      selectedBoardCardId = result.id;
+      setBoardCardSelection([String(result.id)], String(result.id));
     } else {
       cards.push(cardPayload);
-      selectedBoardCardId = result.id;
+      setBoardCardSelection([String(result.id)], String(result.id));
     }
     board.cards = cards;
     closeBoardCardModal();
@@ -2422,8 +2680,13 @@ async function deleteBoardCard() {
     });
     if (result.revision != null) setBoardsRevision(result.revision);
     board.cards = (board.cards || []).filter((c) => c.id !== editingCardId);
-    if (String(selectedBoardCardId) === String(editingCardId)) {
-      selectedBoardCardId = null;
+    if (selectedBoardCardIds.has(String(editingCardId))) {
+      selectedBoardCardIds.delete(String(editingCardId));
+      if (selectedBoardCardIds.size === 0) {
+        boardCardSelectionAnchor = null;
+      } else if (String(boardCardSelectionAnchor) === String(editingCardId)) {
+        boardCardSelectionAnchor = getPrimarySelectedBoardCardId();
+      }
     }
     closeBoardCardModal();
     renderKanban();
