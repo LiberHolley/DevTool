@@ -40,13 +40,34 @@ function shouldAllowNativeContextMenu(target) {
 async function copyAppClipboard(text) {
   const value = (text || '').toString();
   if (!value) return false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      /* fall through to execCommand */
+    }
+  }
   try {
-    await navigator.clipboard.writeText(value);
-    return true;
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
   } catch {
     return false;
   }
 }
+
+window.copyAppClipboard = copyAppClipboard;
 
 function hideAppContextMenu() {
   if (appContextMenuEl) appContextMenuEl.classList.add('hidden');

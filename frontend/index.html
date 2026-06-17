@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=157">
+  <link rel="stylesheet" href="styles.css?v=158">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -902,29 +902,29 @@
       </div>
     </section>
 
-    <!-- 网络助手 -->
-    <section id="page-dbmgr" class="page page-dbmgr">
-      <div class="dbmgr-shell">
-        <header class="dbmgr-header">
-          <div class="dbmgr-header-title">
-            <h2 data-i18n="dbmgr.title">数据库管理</h2>
-            <span id="dbmgr-status" class="dbmgr-status"></span>
+    <!-- 数据库管理 -->
+    <section id="page-dbmgr" class="page page-subtab page-dbmgr">
+      <div class="dbmgr-page-shell notes-page-shell">
+        <div class="entity-tabs-bar dbmgr-tabs-bar">
+          <div id="dbmgr-tabs" class="entity-tabs-list dbmgr-tabs-list"></div>
+          <button type="button" id="dbmgr-tab-add" class="entity-tab-add dbmgr-tab-add" aria-label="添加连接" data-i18n-title="dbmgr.addConnection">+</button>
+        </div>
+        <div class="dbmgr-workspace-panel" id="dbmgr-workspace-panel">
+          <div id="dbmgr-empty-overlay" class="dbmgr-empty-overlay notes-empty-overlay hidden">
+            <p id="dbmgr-empty-message" class="notes-empty-message" data-i18n="dbmgr.noConnections">暂无连接，点击右侧 + 添加数据库连接</p>
           </div>
-          <div class="dbmgr-header-actions">
-            <span class="dbmgr-header-db"><span data-i18n="dbmgr.currentDb">当前库</span>: <strong id="dbmgr-current-db">—</strong></span>
-            <button type="button" id="dbmgr-test-connection" class="btn btn-sm btn-ghost" data-i18n="dbmgr.test">测试连接</button>
-            <button type="button" id="dbmgr-edit-connection" class="btn btn-sm btn-ghost" data-i18n="dbmgr.edit">编辑</button>
-            <button type="button" id="dbmgr-delete-connection" class="btn btn-sm btn-ghost" data-i18n="dbmgr.delete">删除</button>
-          </div>
-        </header>
-        <div id="dbmgr-driver-quick" class="dbmgr-driver-quick"></div>
-        <div class="dbmgr-body">
-          <aside class="dbmgr-sidebar">
-            <div class="dbmgr-sidebar-head">
-              <h3 data-i18n="dbmgr.connections">连接</h3>
-              <button type="button" id="dbmgr-add-connection" class="btn btn-sm btn-ghost" title="+">+</button>
+          <div class="dbmgr-workspace-toolbar">
+            <div class="dbmgr-workspace-toolbar-left">
+              <span id="dbmgr-status" class="dbmgr-status"></span>
+              <span class="dbmgr-header-db"><span data-i18n="dbmgr.currentDb">当前库</span>: <strong id="dbmgr-current-db">—</strong></span>
             </div>
-            <div id="dbmgr-connections-list" class="dbmgr-connections-list"></div>
+            <div class="dbmgr-workspace-toolbar-actions">
+              <button type="button" id="dbmgr-test-connection" class="btn btn-sm btn-ghost" data-i18n="dbmgr.test">测试连接</button>
+              <button type="button" id="dbmgr-edit-connection" class="btn btn-sm btn-ghost" data-i18n="dbmgr.edit">编辑</button>
+            </div>
+          </div>
+          <div class="dbmgr-body">
+          <aside class="dbmgr-sidebar">
             <div class="dbmgr-tree-head" data-i18n="dbmgr.browse">浏览</div>
             <div id="dbmgr-tree" class="dbmgr-tree"></div>
             <nav class="dbmgr-side-tabs">
@@ -958,6 +958,7 @@
             <div id="dbmgr-result" class="dbmgr-result"></div>
           </div>
         </div>
+        </div>
       </div>
     </section>
 
@@ -965,10 +966,15 @@
       <div class="modal-backdrop" data-close-dbmgr-modal></div>
       <div class="modal-panel dbmgr-modal-panel">
         <header class="modal-header">
-          <h2 data-i18n="dbmgr.connectionModal">连接配置</h2>
+          <h2 id="dbmgr-connection-modal-title" data-i18n="dbmgr.addConnection">添加连接</h2>
           <button type="button" class="modal-close" data-close-dbmgr-modal aria-label="关闭">×</button>
         </header>
         <div class="modal-body dbmgr-modal-body">
+          <div id="dbmgr-driver-pick" class="dbmgr-driver-pick">
+            <p class="dbmgr-driver-pick-hint" data-i18n="dbmgr.pickDriver">选择数据库类型</p>
+            <div id="dbmgr-driver-pick-grid" class="dbmgr-driver-pick-grid"></div>
+          </div>
+          <div id="dbmgr-conn-form-wrap" class="dbmgr-conn-form-wrap hidden">
           <label class="dbmgr-field"><span data-i18n="dbmgr.name">名称</span><input type="text" id="dbmgr-conn-name" class="input"></label>
           <label class="dbmgr-field"><span data-i18n="dbmgr.driver">类型</span><select id="dbmgr-conn-driver" class="input"></select></label>
           <div id="dbmgr-conn-network-fields">
@@ -979,11 +985,13 @@
             <label class="dbmgr-field"><span data-i18n="dbmgr.database">默认数据库</span><input type="text" id="dbmgr-conn-database" class="input"></label>
           </div>
           <label id="dbmgr-conn-sqlite-field" class="dbmgr-field hidden"><span data-i18n="dbmgr.sqlitePath">SQLite 文件路径</span><input type="text" id="dbmgr-conn-sqlite-path" class="input" placeholder="C:\data\app.db"></label>
+          </div>
         </div>
         <footer class="form-actions modal-footer">
+          <button type="button" id="dbmgr-conn-back" class="btn btn-ghost hidden" data-i18n="dbmgr.backToDriverPick">重新选择类型</button>
           <button type="button" id="dbmgr-conn-test" class="btn btn-ghost" data-i18n="dbmgr.test">测试连接</button>
-          <button type="button" class="btn btn-ghost" data-close-dbmgr-modal>取消</button>
-          <button type="button" id="dbmgr-conn-save" class="btn btn-primary">保存</button>
+          <button type="button" class="btn btn-ghost" data-close-dbmgr-modal data-i18n="launchpad.cancel">取消</button>
+          <button type="button" id="dbmgr-conn-save" class="btn btn-primary" data-i18n="dbmgr.confirm">确定</button>
         </footer>
       </div>
     </div>
@@ -2295,9 +2303,11 @@
         </div>
         <p id="board-card-error" class="vault-lock-error hidden"></p>
         <div class="form-actions board-card-form-actions">
-          <button type="submit" class="btn btn-primary">保存</button>
           <button type="button" id="board-card-delete-btn" class="btn btn-danger">删除卡片</button>
-          <button type="button" class="btn" data-close-board-card>取消</button>
+          <div class="board-card-form-actions-right">
+            <button type="button" class="btn" data-close-board-card>取消</button>
+            <button type="submit" class="btn btn-primary">保存</button>
+          </div>
         </div>
       </form>
     </div>
@@ -2737,7 +2747,7 @@
   <script src="command_palette.js?v=1"></script>
   <script src="ui-state.js?v=7"></script>
   <script src="i18n.js?v=29"></script>
-  <script src="contextmenu.js?v=3"></script>
+  <script src="contextmenu.js?v=4"></script>
   <script src="settings.js?v=29"></script>
   <script src="users.js?v=31"></script>
   <script src="subtabs.js?v=27"></script>
@@ -2746,7 +2756,7 @@
   <script src="workspace-explorer.js?v=3"></script>
   <script src="cursor.js?v=48"></script>
   <script src="chatgpt.js?v=5"></script>
-  <script src="dbmgr.js?v=1"></script>
+  <script src="dbmgr.js?v=2"></script>
   <script src="netassist.js?v=1"></script>
   <script src="everything.js?v=4"></script>
   <script src="computer.js?v=1"></script>
@@ -2759,7 +2769,7 @@
   <script src="md-editor.js?v=2"></script>
   <script src="notes.js?v=31"></script>
   <script src="md-sync-scroll.js?v=1"></script>
-  <script src="boards.js?v=29"></script>
+  <script src="boards.js?v=30"></script>
   <script src="dashboard.js?v=8"></script>
   <script src="system.js?v=2"></script>
   <script src="apps.js?v=40"></script>

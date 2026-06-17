@@ -13,6 +13,132 @@ let boardsRemotePending = false;
 let selectedBoardCardIds = new Set();
 let boardCardSelectionAnchor = null;
 let boardCardClipboard = null;
+
+const DEVTOOL_BOARD_CARDS_CLIP_TYPE = 'devtool-board-cards';
+const DEVTOOL_BOARD_CARDS_CLIP_VERSION = 1;
+const BOARD_CARD_CLIPBOARD_STORAGE_KEY = 'devtool.board_cards_clipboard';
+
+function loadBoardCardClipboardFromStorage() {
+  try {
+    const raw = sessionStorage.getItem(BOARD_CARD_CLIPBOARD_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data?.items) || !data.items.length) return null;
+    return {
+      items: data.items.map(cloneBoardCardForClipboard),
+      sourceProjectId: data.sourceProjectId ?? null,
+      sourceBoardId: data.sourceBoardId ?? null,
+      copiedAt: data.copiedAt ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveBoardCardClipboardToStorage() {
+  try {
+    if (!boardCardClipboard?.items?.length) {
+      sessionStorage.removeItem(BOARD_CARD_CLIPBOARD_STORAGE_KEY);
+      return;
+    }
+    sessionStorage.setItem(BOARD_CARD_CLIPBOARD_STORAGE_KEY, JSON.stringify(boardCardClipboard));
+  } catch {
+    /* quota / private mode */
+  }
+}
+
+function restoreBoardCardClipboard() {
+  if (boardCardClipboard?.items?.length) return;
+  const stored = loadBoardCardClipboardFromStorage();
+  if (stored) boardCardClipboard = stored;
+}
+
+function buildBoardCardsClipboardPayload(items, meta = {}) {
+  return {
+    type: DEVTOOL_BOARD_CARDS_CLIP_TYPE,
+    version: DEVTOOL_BOARD_CARDS_CLIP_VERSION,
+    copiedAt: new Date().toISOString(),
+    sourceProjectId: meta.sourceProjectId ?? null,
+    sourceBoardId: meta.sourceBoardId ?? null,
+    items: (items || []).map(cloneBoardCardForClipboard),
+  };
+}
+
+function parseBoardCardsClipboardText(text) {
+  if (!text || typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const data = JSON.parse(trimmed);
+    if (data?.type !== DEVTOOL_BOARD_CARDS_CLIP_TYPE) return null;
+    if (!Array.isArray(data.items) || !data.items.length) return null;
+    const items = data.items
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => ({
+        title: item.title || '',
+        priority: item.priority,
+        assignee: item.assignee || '',
+        details: item.details || '',
+        due_at: item.due_at || null,
+      }));
+    if (!items.length) return null;
+    return {
+      items,
+      sourceProjectId: data.sourceProjectId ?? null,
+      sourceBoardId: data.sourceBoardId ?? null,
+      copiedAt: data.copiedAt ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function setBoardCardClipboardState(payload) {
+  if (!payload?.items?.length) return;
+  boardCardClipboard = {
+    items: payload.items.map(cloneBoardCardForClipboard),
+    sourceProjectId: payload.sourceProjectId ?? null,
+    sourceBoardId: payload.sourceBoardId ?? null,
+    copiedAt: payload.copiedAt ?? null,
+  };
+  saveBoardCardClipboardToStorage();
+}
+
+async function readBoardCardsFromSystemClipboard() {
+  if (!navigator.clipboard?.readText) return null;
+  try {
+    const text = await navigator.clipboard.readText();
+    return parseBoardCardsClipboardText(text);
+  } catch {
+    return null;
+  }
+}
+
+async function tryRestoreBoardCardClipboardFromSystem() {
+  restoreBoardCardClipboard();
+  if (boardCardClipboard?.items?.length) return;
+  const parsed = await readBoardCardsFromSystemClipboard();
+  if (parsed) setBoardCardClipboardState(parsed);
+}
+
+async function resolveBoardCardsForPaste() {
+  restoreBoardCardClipboard();
+  if (boardCardClipboard?.items?.length) {
+    return boardCardClipboard.items;
+  }
+  const parsed = await readBoardCardsFromSystemClipboard();
+  if (parsed) {
+    setBoardCardClipboardState(parsed);
+    return parsed.items;
+  }
+  return null;
+}
+
+function getBoardCardPasteMenuLabel() {
+  restoreBoardCardClipboard();
+  const count = boardCardClipboard?.items?.length || 0;
+  return count > 0 ? `粘贴 (${count})` : '粘贴';
+}
 let boardsKanbanDirty = false;
 let suppressBoardCardClick = false;
 let boardCardDropTarget = null;
@@ -803,12 +929,22 @@ function registerBoardCardContextMenu() {
     const cols = board ? sortedBoardColumns(board) : [];
     const colIdx = card ? cols.findIndex((c) => c.id === card.column_id) : -1;
     const copyCount = selectedBoardCardIds.size;
+    const sel = window.getSelection?.();
+    const selectedText = (sel?.toString?.() || '').trim();
+    let hasTextSelection = false;
+    if (selectedText && sel?.rangeCount) {
+      const range = sel.getRangeAt(0);
+      hasTextSelection = cardEl.contains(range.commonAncestorContainer);
+    }
 
     const items = [{ id: 'edit', label: '编辑' }];
+    if (hasTextSelection) {
+      items.push({ id: 'copy_text', label: '复制内容' });
+    }
     if (copyCount > 0) {
       items.push({
         id: 'copy',
-        label: copyCount > 1 ? `复制 (${copyCount})` : '复制',
+        label: copyCount > 1 ? `复制卡片 (${copyCount})` : '复制卡片',
       });
     }
     if (colIdx > 0) {
@@ -818,6 +954,13 @@ function registerBoardCardContextMenu() {
       items.push({ id: 'move_column_next', label: '向后移动一列' });
     }
     items.push({ id: 'display_settings', label: '卡片配置' });
+    const deleteCount = selectedBoardCardIds.size;
+    items.push({ id: '_sep' });
+    items.push({
+      id: 'delete',
+      label: deleteCount > 1 ? `删除 (${deleteCount})` : '删除',
+      danger: true,
+    });
 
     return {
       items,
@@ -826,13 +969,60 @@ function registerBoardCardContextMenu() {
         if (action === 'edit') {
           openBoardCardModal(state.cardId);
         }
-        if (action === 'copy') copySelectedBoardCards();
+        if (action === 'copy_text') {
+          const text = (window.getSelection?.()?.toString?.() || '').trim();
+          if (text) void copyBoardCardPlainText(text);
+        }
+        if (action === 'copy') void copySelectedBoardCards();
         if (action === 'move_column_prev') moveBoardCardToAdjacentColumn(state.cardId, 'prev');
         if (action === 'move_column_next') moveBoardCardToAdjacentColumn(state.cardId, 'next');
         if (action === 'display_settings') openBoardCardDisplayModal();
+        if (action === 'delete') void deleteBoardCardsByIds([...selectedBoardCardIds]);
       },
     };
   }, 45);
+}
+
+function registerBoardDetailContextMenu() {
+  if (typeof registerAppContextHandler !== 'function') return;
+  registerAppContextHandler((e) => {
+    const panel = e.target.closest('#board-detail-body, #board-detail-fields');
+    if (!panel || !panel.closest('#page-boards')) return null;
+
+    const sel = window.getSelection?.();
+    const selectedText = (sel?.toString?.() || '').trim();
+    const items = [];
+
+    if (selectedText) {
+      items.push({ id: 'copy_text', label: '复制内容' });
+    } else {
+      const primaryId = getPrimarySelectedBoardCardId();
+      const card = primaryId ? getBoardCardById(primaryId) : null;
+      const board = getActiveBoard();
+      if (card && board && selectedBoardCardIds.size === 1) {
+        items.push({ id: 'copy_card_text', label: '复制内容' });
+      }
+    }
+
+    if (!items.length) return null;
+
+    return {
+      items,
+      onAction: (action) => {
+        if (action === 'copy_text') {
+          void copyBoardCardPlainText(selectedText);
+        }
+        if (action === 'copy_card_text') {
+          const primaryId = getPrimarySelectedBoardCardId();
+          const card = primaryId ? getBoardCardById(primaryId) : null;
+          const board = getActiveBoard();
+          if (card && board) {
+            void copyBoardCardPlainText(formatBoardCardPlainText(card, board));
+          }
+        }
+      },
+    };
+  }, 44);
 }
 
 const BOARDS_POLL_MS = 3000;
@@ -1030,7 +1220,7 @@ async function handleBoardsConflict(err) {
 
 function handleBoardCardKeydown(e) {
   const boardsPage = document.getElementById('page-boards');
-  if (!boardsPage || boardsPage.classList.contains('hidden')) return;
+  if (!boardsPage?.classList.contains('active')) return;
   if (e.target.closest('input, textarea, select, [contenteditable="true"], .monaco-editor')) return;
 
   const ctrl = e.ctrlKey || e.metaKey;
@@ -1038,7 +1228,7 @@ function handleBoardCardKeydown(e) {
   if (!selectedBoardCardIds.size) return;
 
   e.preventDefault();
-  copySelectedBoardCards();
+  void copySelectedBoardCards();
 }
 
 function bindBoardsPageEvents() {
@@ -1087,6 +1277,7 @@ function bindBoardsPageEvents() {
 
   registerBoardColumnContextMenu();
   registerBoardCardContextMenu();
+  registerBoardDetailContextMenu();
 
   document.getElementById('board-card-display-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1109,10 +1300,12 @@ function bindBoardsPageEvents() {
 
 function initBoardsPage() {
   bindBoardsPageEvents();
+  restoreBoardCardClipboard();
   loadBoardsData().then(() => {
     renderBoardTabs();
     renderKanban();
     startBoardsPolling();
+    void tryRestoreBoardCardClipboardFromSystem();
   });
 }
 
@@ -1162,9 +1355,11 @@ async function pollBoardsRevision() {
 }
 
 async function loadBoards() {
+  restoreBoardCardClipboard();
   await loadBoardsData();
   renderBoardTabs();
   renderKanban();
+  void tryRestoreBoardCardClipboardFromSystem();
 }
 
 async function loadBoardsData() {
@@ -1365,30 +1560,84 @@ function cloneBoardCardForClipboard(card) {
   };
 }
 
-function copySelectedBoardCards() {
+async function copyBoardCardPlainText(text) {
+  const value = (text || '').trim();
+  if (!value) return false;
+  let wrote = false;
+  if (typeof copyAppClipboard === 'function') {
+    wrote = await copyAppClipboard(value);
+  }
+  setBoardSyncStatus(
+    wrote ? '已复制内容到剪贴板' : '复制失败，请检查浏览器剪贴板权限',
+    wrote ? 'saved' : 'warn',
+  );
+  return wrote;
+}
+
+function formatBoardCardPlainText(card, board) {
+  if (!card) return '';
+  const lines = [
+    card.title || '',
+    `ID: ${formatCardIdDisplay(card.id)}`,
+    `阶段: ${getStageTitle(board, card.column_id)}`,
+    `优先级: ${normalizeBoardPriority(card.priority)}`,
+  ];
+  if (card.assignee) lines.push(`执行人: ${card.assignee}`);
+  if (card.due_at) lines.push(`截止: ${formatBoardDateTime(card.due_at)}`);
+  if (card.details) lines.push('', card.details);
+  return lines.join('\n').trim();
+}
+
+async function copySelectedBoardCards() {
   const board = getActiveBoard();
   if (!board || !selectedBoardCardIds.size) return 0;
 
   const items = [];
-  for (const col of sortedBoardColumns(board)) {
-    const colIds = getVisibleColumnCardIds(col.id);
-    for (const cid of colIds) {
-      if (!selectedBoardCardIds.has(cid)) continue;
-      const card = getBoardCardById(cid);
-      if (card) items.push(cloneBoardCardForClipboard(card));
-    }
+  for (const cid of selectedBoardCardIds) {
+    const card = getBoardCardById(cid);
+    if (card) items.push(cloneBoardCardForClipboard(card));
   }
 
   if (!items.length) return 0;
-  boardCardClipboard = { boardId: board.id, items };
-  return items.length;
+
+  const sourceProjectId = typeof getActiveProjectId === 'function' ? getActiveProjectId() : null;
+  const payload = buildBoardCardsClipboardPayload(items, {
+    sourceProjectId,
+    sourceBoardId: board.id,
+  });
+  setBoardCardClipboardState(payload);
+
+  let wroteSystem = false;
+  if (typeof copyAppClipboard === 'function') {
+    wroteSystem = await copyAppClipboard(JSON.stringify(payload));
+  } else if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload));
+      wroteSystem = true;
+    } catch {
+      wroteSystem = false;
+    }
+  }
+
+  const count = items.length;
+  setBoardSyncStatus(
+    wroteSystem ? `已复制 ${count} 张卡片到剪贴板` : `已复制 ${count} 张卡片（未能写入系统剪贴板）`,
+    wroteSystem ? 'saved' : 'warn',
+  );
+  return count;
 }
 
 async function pasteBoardCardsToColumn(columnId) {
   const board = getActiveBoard();
-  if (!board || !columnId || !boardCardClipboard?.items?.length) return;
-  if (boardCardClipboard.boardId !== board.id) {
-    await showAlert('只能粘贴当前看板中复制的卡片');
+  if (!board) {
+    await showAlert('当前项目没有可粘贴的看板，请先创建看板');
+    return;
+  }
+  if (!columnId) return;
+
+  const clipItems = await resolveBoardCardsForPaste();
+  if (!clipItems?.length) {
+    await showAlert('剪贴板中没有可粘贴的看板卡片');
     return;
   }
 
@@ -1398,7 +1647,7 @@ async function pasteBoardCardsToColumn(columnId) {
     const createdIds = [];
     let cards = [...(board.cards || [])];
 
-    for (const item of boardCardClipboard.items) {
+    for (const item of clipItems) {
       const cardBody = {
         title: item.title,
         column_id: columnId,
@@ -1438,7 +1687,7 @@ async function pasteBoardCardsToColumn(columnId) {
     board.cards = cards;
     setBoardCardSelection(createdIds, createdIds[createdIds.length - 1]);
     renderKanban();
-    setBoardSyncStatus('已保存', 'saved');
+    setBoardSyncStatus(`已粘贴 ${createdIds.length} 张卡片`, 'saved');
   } catch (e) {
     if (await handleBoardsConflict(e)) return;
     await showAlert(e.message || '粘贴失败');
@@ -1570,26 +1819,21 @@ function registerBoardColumnContextMenu() {
 
     const board = getActiveBoard();
     const isDefault = board && isDefaultBoardColumn(board, columnId);
-    const pasteCount = boardCardClipboard?.boardId === board?.id ? (boardCardClipboard.items?.length || 0) : 0;
 
-    const items = [];
-    if (pasteCount > 0) {
-      items.push({ id: 'paste', label: `粘贴 (${pasteCount})` });
-    }
+    const items = [{ id: 'paste', label: getBoardCardPasteMenuLabel() }];
     if (header) {
-      if (items.length) items.push({ id: '_sep' });
+      items.push({ id: '_sep' });
       items.push({ id: 'rename', label: '修改列名' });
       if (!isDefault) {
         items.push({ id: 'delete', label: '删除列', danger: true });
       }
     }
-    if (!items.length) return null;
 
     return {
       items,
       state: { columnId },
       onAction: (action, state) => {
-        if (action === 'paste') pasteBoardCardsToColumn(state.columnId);
+        if (action === 'paste') void pasteBoardCardsToColumn(state.columnId);
         if (action === 'rename') renameBoardColumn(state.columnId);
         if (action === 'delete') deleteBoardColumnInline(state.columnId);
       },
@@ -2513,6 +2757,12 @@ function fillBoardCardAssigneeOptions(users, selectedName) {
   sel.innerHTML = options.join('');
 }
 
+function setBoardCardFormActionsMode(mode) {
+  const actions = document.querySelector('.board-card-form-actions');
+  if (!actions) return;
+  actions.classList.toggle('board-card-form-actions--create', mode === 'create');
+}
+
 function openNewBoardCard(columnId) {
   const board = getActiveBoard();
   if (!board) return;
@@ -2528,6 +2778,7 @@ function openNewBoardCard(columnId) {
   document.getElementById('board-card-due').value = '';
   document.getElementById('board-card-details').value = '';
   document.getElementById('board-card-delete-btn')?.classList.add('hidden');
+  setBoardCardFormActionsMode('create');
   const err = document.getElementById('board-card-error');
   if (err) {
     err.textContent = '';
@@ -2557,6 +2808,7 @@ function openBoardCardModal(cardId) {
   document.getElementById('board-card-due').value = isoToDatetimeLocal(card.due_at);
   document.getElementById('board-card-details').value = card.details || '';
   document.getElementById('board-card-delete-btn')?.classList.remove('hidden');
+  setBoardCardFormActionsMode('edit');
   const err = document.getElementById('board-card-error');
   if (err) {
     err.textContent = '';
@@ -2668,32 +2920,50 @@ async function saveBoardCard() {
   }
 }
 
-async function deleteBoardCard() {
-  if (!editingCardId) return;
+async function deleteBoardCardsByIds(cardIds) {
   const board = getActiveBoard();
   if (!board) return;
-  if (!(await showConfirm('确定删除此卡片？', { danger: true }))) return;
+
+  const uniqueIds = [...new Set((cardIds || []).map(String))].filter((id) => getBoardCardById(id));
+  if (!uniqueIds.length) return;
+
+  const confirmMessage = uniqueIds.length > 1
+    ? `确定删除选中的 ${uniqueIds.length} 张卡片？`
+    : '确定删除此卡片？';
+  if (!(await showConfirm(confirmMessage, { danger: true }))) return;
 
   try {
-    const result = await api(`/boards/${board.id}/cards/${editingCardId}${boardsProjectQuery(`expected_revision=${encodeURIComponent(boardsRevision)}`)}`, {
-      method: 'DELETE',
-    });
-    if (result.revision != null) setBoardsRevision(result.revision);
-    board.cards = (board.cards || []).filter((c) => c.id !== editingCardId);
-    if (selectedBoardCardIds.has(String(editingCardId))) {
-      selectedBoardCardIds.delete(String(editingCardId));
-      if (selectedBoardCardIds.size === 0) {
-        boardCardSelectionAnchor = null;
-      } else if (String(boardCardSelectionAnchor) === String(editingCardId)) {
-        boardCardSelectionAnchor = getPrimarySelectedBoardCardId();
-      }
+    for (const cardId of uniqueIds) {
+      const result = await api(
+        `/boards/${board.id}/cards/${encodeURIComponent(cardId)}${boardsProjectQuery(`expected_revision=${encodeURIComponent(boardsRevision)}`)}`,
+        { method: 'DELETE' },
+      );
+      if (result.revision != null) setBoardsRevision(result.revision);
     }
+
+    const deleted = new Set(uniqueIds);
+    board.cards = (board.cards || []).filter((c) => !deleted.has(String(c.id)));
+
+    uniqueIds.forEach((id) => selectedBoardCardIds.delete(id));
+    if (selectedBoardCardIds.size === 0) {
+      boardCardSelectionAnchor = null;
+    } else if (boardCardSelectionAnchor && deleted.has(String(boardCardSelectionAnchor))) {
+      boardCardSelectionAnchor = getPrimarySelectedBoardCardId();
+    }
+
     closeBoardCardModal();
+    renderBoardDetailPanel();
     renderKanban();
+    setBoardSyncStatus('已保存', 'saved');
   } catch (e) {
     if (await handleBoardsConflict(e)) return;
     await showAlert(`删除失败: ${e.message}`);
   }
+}
+
+async function deleteBoardCard() {
+  if (!editingCardId) return;
+  await deleteBoardCardsByIds([editingCardId]);
 }
 
 if (typeof registerAppContextHandler === 'function') {

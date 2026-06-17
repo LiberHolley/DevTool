@@ -5955,6 +5955,25 @@ body.files-preview-resizing {
 
 .board-card-form-actions {
   margin-top: 4px;
+  justify-content: space-between;
+}
+
+.board-card-form-actions .btn-danger {
+  margin-left: 0;
+}
+
+.board-card-form-actions-right {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.board-card-form-actions--create {
+  justify-content: flex-end;
+}
+
+.board-card-form-actions--create .board-card-form-actions-right {
+  margin-left: 0;
 }
 
 @media (max-width: 640px) {
@@ -14130,7 +14149,7 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
 /* --- Unified UI components (tabs, modals, buttons) --- */
 
 /* 38px document tab bars — entity-tabs-* is canonical; page-specific classes are aliases */
-:is(.subtab-bar, .entity-tabs-bar, .note-tabs-bar, .board-tabs-bar, .gallery-tabs-bar) {
+:is(.subtab-bar, .entity-tabs-bar, .note-tabs-bar, .board-tabs-bar, .gallery-tabs-bar, .dbmgr-tabs-bar) {
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -14154,7 +14173,7 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   overflow: hidden;
 }
 
-:is(.subtab-list, .entity-tabs-list, .note-tabs-list, .git-repo-tabs-list, .board-tabs-list, .gallery-tabs-list, .cursor-editor-tabs) {
+:is(.subtab-list, .entity-tabs-list, .note-tabs-list, .git-repo-tabs-list, .board-tabs-list, .gallery-tabs-list, .dbmgr-tabs-list, .cursor-editor-tabs) {
   position: relative;
   display: flex;
   flex: 1;
@@ -14708,6 +14727,105 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   max-width: none;
   flex: 1;
   overflow: hidden;
+}
+
+.dbmgr-page-shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dbmgr-workspace-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.dbmgr-workspace-panel.is-disabled .dbmgr-workspace-toolbar,
+.dbmgr-workspace-panel.is-disabled .dbmgr-body {
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.42;
+}
+
+.dbmgr-workspace-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-panel);
+  flex-shrink: 0;
+}
+
+.dbmgr-workspace-toolbar-left,
+.dbmgr-workspace-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.dbmgr-driver-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dbmgr-driver-pick-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.dbmgr-driver-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.dbmgr-driver-pick-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dbmgr-driver-pick-card:hover:not(.is-unavailable) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-secondary));
+}
+
+.dbmgr-driver-pick-card.is-unavailable {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dbmgr-driver-pick-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dbmgr-driver-pick-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.dbmgr-conn-form-wrap.hidden {
+  display: none;
 }
 
 .dbmgr-shell {

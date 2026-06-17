@@ -27,15 +27,112 @@ function loadDbmgrSettings() {
 }
 
 function saveDbmgrSettings() {
+  const prev = loadDbmgrSettings();
+  const sqlByConn = { ...(prev.sqlByConn || {}) };
+  const input = document.getElementById('dbmgr-sql-input');
+  if (dbmgrActiveId && input) {
+    sqlByConn[dbmgrActiveId] = input.value || '';
+  }
   const settings = {
     activeId: dbmgrActiveId,
     activeDatabase: dbmgrActiveDatabase,
-    sql: document.getElementById('dbmgr-sql-input')?.value || '',
+    sqlByConn,
   };
   if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     uiSetGlobal('dbmgr.settings', settings);
   }
   localStorage.setItem(DBMGR_SETTINGS_KEY, JSON.stringify(settings));
+}
+
+function getDbmgrTabLabel(conn) {
+  if (!conn) return '连接';
+  return conn.name?.trim() || driverLabel(conn.driver);
+}
+
+function updateDbmgrWorkspaceState() {
+  const panel = document.getElementById('dbmgr-workspace-panel');
+  const overlay = document.getElementById('dbmgr-empty-overlay');
+  const empty = !dbmgrConnections.length || !dbmgrActiveId;
+  if (panel) panel.classList.toggle('is-disabled', empty);
+  if (overlay) overlay.classList.toggle('hidden', !empty);
+}
+
+function renderDbmgrTabs() {
+  const container = document.getElementById('dbmgr-tabs');
+  if (!container) return;
+  if (typeof sortByStoredGlobalTabOrder === 'function') {
+    dbmgrConnections = sortByStoredGlobalTabOrder(dbmgrConnections, 'dbmgr.tab_order', (c) => c.id);
+  }
+  renderEntityTabs(container, dbmgrConnections, {
+    activeId: dbmgrActiveId,
+    getLabel: (c) => getDbmgrTabLabel(c),
+    getTooltip: (c) => `${driverLabel(c.driver)}${c.host ? ` · ${c.host}` : ''}${c.database ? ` / ${c.database}` : ''}`,
+    emptyLabel: db('dbmgr.noConnections', '点击 + 添加数据库连接'),
+    scrollKey: 'scroll.dbmgr_tabs',
+    scrollScope: 'global',
+  });
+  bindEntityTabClicks(container, {
+    onSwitch: (id) => { void selectDbmgrConnection(id); },
+    onDblClick: (id) => {
+      const conn = dbmgrConnections.find((c) => c.id === id);
+      if (conn) openDbmgrConnectionModal(conn.driver, conn);
+    },
+  });
+  updateDbmgrWorkspaceState();
+}
+
+function renderDbmgrDriverPick() {
+  const grid = document.getElementById('dbmgr-driver-pick-grid');
+  if (!grid) return;
+  grid.innerHTML = dbmgrDrivers.map((d) => `
+    <button type="button" class="dbmgr-driver-pick-card${d.available ? '' : ' is-unavailable'}" data-driver="${escapeAttr(d.id)}" ${d.available ? '' : 'disabled'}>
+      <span class="dbmgr-driver-pick-name">${escapeHtml(d.name)}</span>
+      <span class="dbmgr-driver-pick-sub">${escapeHtml(d.available ? (d.package || '') : db('dbmgr.driverUnavailable', '驱动未安装'))}</span>
+    </button>`).join('');
+  grid.querySelectorAll('.dbmgr-driver-pick-card:not(.is-unavailable)').forEach((btn) => {
+    btn.addEventListener('click', () => showDbmgrConnectionForm(btn.dataset.driver));
+  });
+}
+
+function showDbmgrDriverPickStep() {
+  document.getElementById('dbmgr-driver-pick')?.classList.remove('hidden');
+  document.getElementById('dbmgr-conn-form-wrap')?.classList.add('hidden');
+  document.getElementById('dbmgr-conn-back')?.classList.add('hidden');
+  const title = document.getElementById('dbmgr-connection-modal-title');
+  if (title) title.textContent = db('dbmgr.addConnection', '添加连接');
+  renderDbmgrDriverPick();
+}
+
+function showDbmgrConnectionForm(driver, editConn = null) {
+  document.getElementById('dbmgr-driver-pick')?.classList.add('hidden');
+  document.getElementById('dbmgr-conn-form-wrap')?.classList.remove('hidden');
+  const backBtn = document.getElementById('dbmgr-conn-back');
+  const isEdit = Boolean(editConn);
+  backBtn?.classList.toggle('hidden', isEdit);
+  const title = document.getElementById('dbmgr-connection-modal-title');
+  if (title) {
+    title.textContent = isEdit
+      ? db('dbmgr.connectionModal', '连接配置')
+      : db('dbmgr.addConnection', '添加连接');
+  }
+  const modal = document.getElementById('dbmgr-connection-modal');
+  if (modal) modal.dataset.editId = editConn?.id || '';
+  document.getElementById('dbmgr-conn-name').value = editConn?.name || driverLabel(driver);
+  document.getElementById('dbmgr-conn-driver').value = editConn?.driver || driver;
+  document.getElementById('dbmgr-conn-host').value = editConn?.host || '127.0.0.1';
+  document.getElementById('dbmgr-conn-port').value = editConn?.port ?? '';
+  document.getElementById('dbmgr-conn-user').value = editConn?.username || '';
+  document.getElementById('dbmgr-conn-password').value = '';
+  document.getElementById('dbmgr-conn-database').value = editConn?.database || '';
+  document.getElementById('dbmgr-conn-sqlite-path').value = editConn?.sqlite_path || '';
+  updateDbmgrConnectionFormFields();
+}
+
+function applySqlForActiveConnection() {
+  const settings = loadDbmgrSettings();
+  const sql = (dbmgrActiveId && settings.sqlByConn?.[dbmgrActiveId]) || '';
+  const input = document.getElementById('dbmgr-sql-input');
+  if (input) input.value = sql;
 }
 
 function getActiveConnection() {
@@ -73,67 +170,19 @@ function updateSqlHint() {
 }
 
 function renderDriverQuick() {
-  const wrap = document.getElementById('dbmgr-driver-quick');
-  if (!wrap) return;
-  wrap.innerHTML = dbmgrDrivers.map((d) => `
-    <button type="button" class="dbmgr-driver-chip${d.available ? '' : ' is-unavailable'}" data-driver="${escapeAttr(d.id)}" title="${escapeAttr(d.available ? d.name : `${d.name} (${d.package || ''})`)}">
-      ${escapeHtml(d.name)}
-    </button>`).join('');
-  wrap.querySelectorAll('.dbmgr-driver-chip').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (!btn.classList.contains('is-unavailable')) openDbmgrConnectionModal(btn.dataset.driver);
-    });
-  });
-}
-
-function renderConnections() {
-  const list = document.getElementById('dbmgr-connections-list');
-  if (!list) return;
-  if (!dbmgrConnections.length) {
-    list.innerHTML = `<p class="dbmgr-empty">${escapeHtml(db('dbmgr.noConnections', '暂无连接，点击 + 或上方快捷类型添加'))}</p>`;
-    return;
-  }
-  list.innerHTML = dbmgrConnections.map((c) => `
-    <button type="button" class="dbmgr-conn-item${c.id === dbmgrActiveId ? ' active' : ''}" data-id="${escapeAttr(c.id)}">
-      <span class="dbmgr-conn-icon" aria-hidden="true">${escapeHtml(c.driver.slice(0, 2).toUpperCase())}</span>
-      <span class="dbmgr-conn-meta">
-        <span class="dbmgr-conn-name">${escapeHtml(c.name)}</span>
-        <span class="dbmgr-conn-sub">${escapeHtml(driverLabel(c.driver))}${c.database ? ` · ${escapeHtml(c.database)}` : ''}</span>
-      </span>
-      <span class="dbmgr-conn-status-dot" data-status-for="${escapeAttr(c.id)}"></span>
-    </button>`).join('');
-  list.querySelectorAll('.dbmgr-conn-item').forEach((btn) => {
-    btn.addEventListener('click', () => selectDbmgrConnection(btn.dataset.id));
-  });
-}
-
-async function refreshConnectionStatuses() {
-  await Promise.all(dbmgrConnections.map(async (c) => {
-    const dot = document.querySelector(`.dbmgr-conn-status-dot[data-status-for="${CSS.escape(c.id)}"]`);
-    if (!dot) return;
-    try {
-      const st = await api(`/dbmgr/connections/${encodeURIComponent(c.id)}/status`);
-      dot.classList.toggle('is-ok', Boolean(st.ok));
-      dot.classList.toggle('is-error', !st.ok);
-      dot.title = st.ok
-        ? `${db('dbmgr.connected', '已连接')} (${st.latency_ms ?? '—'} ms)`
-        : (st.message || db('dbmgr.disconnected', '未连接'));
-    } catch (e) {
-      dot.classList.remove('is-ok');
-      dot.classList.add('is-error');
-      dot.title = e.message;
-    }
-  }));
+  /* driver chips moved to connection modal */
 }
 
 async function selectDbmgrConnection(id) {
+  saveDbmgrSettings();
   dbmgrActiveId = id;
   dbmgrActiveDatabase = '';
   saveDbmgrSettings();
-  renderConnections();
+  renderDbmgrTabs();
   const conn = getActiveConnection();
   updateSqlHint();
   document.getElementById('dbmgr-current-db').textContent = conn?.database || '—';
+  applySqlForActiveConnection();
   await loadDbmgrTree();
   await loadDbmgrHistory();
   await loadDbmgrBackups();
@@ -147,6 +196,8 @@ async function selectDbmgrConnection(id) {
     } catch (e) {
       setDbmgrStatus(e.message, 'error');
     }
+  } else {
+    setDbmgrStatus('');
   }
 }
 
@@ -410,20 +461,19 @@ async function restoreDbmgrDatabase(file) {
   }
 }
 
-function openDbmgrConnectionModal(driver = 'mysql', editConn = null) {
+function openDbmgrConnectionModal(driver = null, editConn = null) {
   const modal = document.getElementById('dbmgr-connection-modal');
   if (!modal) return;
   modal.classList.remove('hidden');
-  modal.dataset.editId = editConn?.id || '';
-  document.getElementById('dbmgr-conn-name').value = editConn?.name || driverLabel(driver);
-  document.getElementById('dbmgr-conn-driver').value = editConn?.driver || driver;
-  document.getElementById('dbmgr-conn-host').value = editConn?.host || '127.0.0.1';
-  document.getElementById('dbmgr-conn-port').value = editConn?.port ?? '';
-  document.getElementById('dbmgr-conn-user').value = editConn?.username || '';
-  document.getElementById('dbmgr-conn-password').value = '';
-  document.getElementById('dbmgr-conn-database').value = editConn?.database || '';
-  document.getElementById('dbmgr-conn-sqlite-path').value = editConn?.sqlite_path || '';
-  updateDbmgrConnectionFormFields();
+  if (editConn) {
+    showDbmgrConnectionForm(editConn.driver, editConn);
+    return;
+  }
+  if (driver) {
+    showDbmgrConnectionForm(driver);
+    return;
+  }
+  showDbmgrDriverPickStep();
 }
 
 function closeDbmgrConnectionModal() {
@@ -468,7 +518,21 @@ async function saveDbmgrConnection() {
       dbmgrActiveId = created.id;
     }
     closeDbmgrConnectionModal();
+    const wasCreate = !editId;
     await refreshDbmgrConnections();
+    if (wasCreate && dbmgrActiveId && typeof placeNewTabAtEnd === 'function') {
+      dbmgrConnections = placeNewTabAtEnd(
+        dbmgrConnections,
+        dbmgrActiveId,
+        'dbmgr.tab_order',
+        (c) => c.id,
+        'global',
+      );
+      if (typeof saveGlobalTabOrder === 'function') {
+        saveGlobalTabOrder('dbmgr.tab_order', dbmgrConnections, (c) => c.id);
+      }
+      renderDbmgrTabs();
+    }
     if (dbmgrActiveId) await selectDbmgrConnection(dbmgrActiveId);
   } catch (e) {
     await showAlert(e.message);
@@ -489,47 +553,82 @@ async function testDbmgrConnectionModal() {
   }
 }
 
-async function deleteDbmgrConnection() {
-  const conn = getActiveConnection();
+async function deleteDbmgrConnection(connId) {
+  const id = connId || dbmgrActiveId;
+  const conn = dbmgrConnections.find((c) => c.id === id);
   if (!conn) return;
   if (!(await showConfirm(db('dbmgr.deleteConfirm', `删除连接「${conn.name}」？`), { danger: true }))) return;
   try {
     await api(`/dbmgr/connections/${encodeURIComponent(conn.id)}`, { method: 'DELETE' });
-    dbmgrActiveId = null;
-    dbmgrActiveDatabase = '';
+    const settings = loadDbmgrSettings();
+    if (settings.sqlByConn?.[conn.id]) {
+      delete settings.sqlByConn[conn.id];
+      if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+        uiSetGlobal('dbmgr.settings', settings);
+      }
+      localStorage.setItem(DBMGR_SETTINGS_KEY, JSON.stringify(settings));
+    }
+    if (dbmgrActiveId === conn.id) {
+      const remaining = dbmgrConnections.filter((c) => c.id !== conn.id);
+      dbmgrActiveId = remaining[0]?.id || null;
+      dbmgrActiveDatabase = '';
+    }
     await refreshDbmgrConnections();
-    await loadDbmgrTree();
-    await loadDbmgrHistory();
-    await loadDbmgrBackups();
+    if (dbmgrActiveId) {
+      await selectDbmgrConnection(dbmgrActiveId);
+    } else {
+      renderDbmgrTabs();
+      setDbmgrStatus('');
+      document.getElementById('dbmgr-current-db').textContent = '—';
+      await loadDbmgrTree();
+      await loadDbmgrHistory();
+      await loadDbmgrBackups();
+    }
   } catch (e) {
     await showAlert(e.message);
+  }
+}
+
+async function refreshConnectionStatuses() {
+  await refreshDbmgrConnections();
+  const conn = getActiveConnection();
+  if (!conn) return;
+  try {
+    const st = await api(`/dbmgr/connections/${encodeURIComponent(conn.id)}/status`);
+    setDbmgrStatus(
+      st.ok ? db('dbmgr.connected', '已连接') : (st.message || db('dbmgr.disconnected', '未连接')),
+      st.ok ? 'ok' : 'error',
+    );
+  } catch (e) {
+    setDbmgrStatus(e.message, 'error');
   }
 }
 
 async function refreshDbmgrConnections() {
   const data = await api('/dbmgr/connections');
   dbmgrConnections = data.connections || [];
-  renderConnections();
-  void refreshConnectionStatuses();
+  if (dbmgrActiveId && !dbmgrConnections.some((c) => c.id === dbmgrActiveId)) {
+    dbmgrActiveId = dbmgrConnections[0]?.id || null;
+    dbmgrActiveDatabase = '';
+  }
+  renderDbmgrTabs();
 }
 
 function bindDbmgrEvents() {
   if (dbmgrBound) return;
   dbmgrBound = true;
 
-  document.getElementById('dbmgr-add-connection')?.addEventListener('click', () => openDbmgrConnectionModal('mysql'));
+  document.getElementById('dbmgr-tab-add')?.addEventListener('click', () => openDbmgrConnectionModal());
   document.getElementById('dbmgr-edit-connection')?.addEventListener('click', () => {
     const conn = getActiveConnection();
     if (conn) openDbmgrConnectionModal(conn.driver, conn);
   });
-  document.getElementById('dbmgr-delete-connection')?.addEventListener('click', () => { void deleteDbmgrConnection(); });
   document.getElementById('dbmgr-test-connection')?.addEventListener('click', async () => {
     const conn = getActiveConnection();
     if (!conn) return;
     try {
       const st = await api(`/dbmgr/connections/${encodeURIComponent(conn.id)}/test`, { method: 'POST' });
       setDbmgrStatus(st.ok ? db('dbmgr.connected', '已连接') : (st.message || ''), st.ok ? 'ok' : 'error');
-      void refreshConnectionStatuses();
     } catch (e) {
       setDbmgrStatus(e.message, 'error');
     }
@@ -553,10 +652,23 @@ function bindDbmgrEvents() {
   });
 
   document.getElementById('dbmgr-conn-driver')?.addEventListener('change', updateDbmgrConnectionFormFields);
+  document.getElementById('dbmgr-conn-back')?.addEventListener('click', showDbmgrDriverPickStep);
   document.getElementById('dbmgr-conn-save')?.addEventListener('click', () => { void saveDbmgrConnection(); });
   document.getElementById('dbmgr-conn-test')?.addEventListener('click', () => { void testDbmgrConnectionModal(); });
   document.querySelectorAll('[data-close-dbmgr-modal]').forEach((el) => {
     el.addEventListener('click', closeDbmgrConnectionModal);
+  });
+
+  initTabListDragReorder(document.getElementById('dbmgr-tabs'), {
+    itemSelector: '.entity-tab',
+    getItemId: (el) => el.dataset.id,
+    onReorder: (fromId, beforeId) => {
+      dbmgrConnections = reorderById(dbmgrConnections, fromId, beforeId, (c) => c.id);
+      if (typeof saveGlobalTabOrder === 'function') {
+        saveGlobalTabOrder('dbmgr.tab_order', dbmgrConnections, (c) => c.id);
+      }
+      renderDbmgrTabs();
+    },
   });
 }
 
@@ -564,8 +676,17 @@ function applyDbmgrSettings() {
   const s = loadDbmgrSettings();
   if (s.activeId) dbmgrActiveId = s.activeId;
   if (s.activeDatabase) dbmgrActiveDatabase = s.activeDatabase;
-  const input = document.getElementById('dbmgr-sql-input');
-  if (input && s.sql) input.value = s.sql;
+  if (dbmgrActiveId && s.sql && !s.sqlByConn?.[dbmgrActiveId]) {
+    const migrated = {
+      ...s,
+      sqlByConn: { ...(s.sqlByConn || {}), [dbmgrActiveId]: s.sql },
+    };
+    if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetGlobal('dbmgr.settings', migrated);
+    }
+    localStorage.setItem(DBMGR_SETTINGS_KEY, JSON.stringify(migrated));
+  }
+  applySqlForActiveConnection();
 }
 
 async function initDbmgrPage() {
@@ -579,12 +700,14 @@ async function initDbmgrPage() {
       driverSelect.innerHTML = dbmgrDrivers.map((d) =>
         `<option value="${escapeAttr(d.id)}">${escapeHtml(d.name)}${d.available ? '' : ' (未安装)'}</option>`).join('');
     }
-    renderDriverQuick();
     await refreshDbmgrConnections();
     if (dbmgrActiveId && dbmgrConnections.some((c) => c.id === dbmgrActiveId)) {
       await selectDbmgrConnection(dbmgrActiveId);
     } else if (dbmgrConnections.length) {
       await selectDbmgrConnection(dbmgrConnections[0].id);
+    } else {
+      renderDbmgrTabs();
+      updateDbmgrWorkspaceState();
     }
     clearInterval(dbmgrStatusTimer);
     dbmgrStatusTimer = setInterval(() => { void refreshConnectionStatuses(); }, 15000);
@@ -602,3 +725,25 @@ function stopDbmgrPolling() {
 
 window.initDbmgrPage = initDbmgrPage;
 window.stopDbmgrPolling = stopDbmgrPolling;
+
+if (typeof registerAppContextHandler === 'function') {
+  registerAppContextHandler((e) => {
+    const tab = e.target.closest('.entity-tab');
+    if (!tab || !tab.closest('#page-dbmgr')) return null;
+    const connId = tab.dataset.id;
+    return {
+      items: [
+        { id: 'edit', label: db('dbmgr.edit', '编辑') },
+        { id: 'delete', label: db('dbmgr.delete', '删除'), danger: true },
+      ],
+      state: { connId },
+      onAction: (action, ctx) => {
+        if (action === 'edit') {
+          const conn = dbmgrConnections.find((c) => c.id === ctx.connId);
+          if (conn) openDbmgrConnectionModal(conn.driver, conn);
+        }
+        if (action === 'delete') void deleteDbmgrConnection(ctx.connId);
+      },
+    };
+  }, 60);
+}
