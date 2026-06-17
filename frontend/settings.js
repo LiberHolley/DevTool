@@ -288,6 +288,7 @@ function clearWallpaperThemeCache(root) {
   WALLPAPER_TEXT_THEME_VARS.forEach((name) => root.style.removeProperty(`--theme-${name}`));
   root.style.removeProperty('--theme-accent');
   root.style.removeProperty('--wp-surface-opacity');
+  root.style.removeProperty('--wp-popup-surface-opacity');
   root.style.removeProperty('--wp-dim-opacity');
   root.style.removeProperty('--wp-overlay-color');
   root.style.removeProperty('--wp-blur');
@@ -330,6 +331,7 @@ function applyWallpaperBodyLayer(active, surface = 92, effect = null) {
   if (!active) {
     body.classList.remove('app-wallpaper-active');
     body.style.removeProperty('--wp-surface-opacity');
+    body.style.removeProperty('--wp-popup-surface-opacity');
     WALLPAPER_SURFACE_THEME_VARS.forEach((name) => body.style.removeProperty(`--theme-${name}`));
     WALLPAPER_TEXT_THEME_VARS.forEach((name) => body.style.removeProperty(`--theme-${name}`));
     body.style.removeProperty('--theme-accent');
@@ -339,6 +341,7 @@ function applyWallpaperBodyLayer(active, surface = 92, effect = null) {
   cacheThemeVarsForWallpaper(body);
   body.classList.add('app-wallpaper-active');
   body.style.setProperty('--wp-surface-opacity', `${surface}%`);
+  body.style.setProperty('--wp-popup-surface-opacity', `${computePopupSurfaceOpacity(surface)}%`);
   if (effect) applyWallpaperTextContrastVars(body, effect);
 }
 
@@ -358,14 +361,20 @@ function computeWallpaperOverlayBackground(tint) {
   return `color-mix(in srgb, #fff ${t}%, var(--theme-bg-primary))`;
 }
 
+function computePopupSurfaceOpacity(surfaceOpacity) {
+  return Math.min(98, Math.max(surfaceOpacity + 42, 92));
+}
+
 function applyWallpaperOpacity(root, bg) {
   cacheThemeVarsForWallpaper(root);
   const effect = computeWallpaperEffectFromTransparency(bg.transparency ?? WALLPAPER_TRANSPARENCY_DEFAULT);
   const surface = effect.surfaceOpacity;
+  const popupSurface = computePopupSurfaceOpacity(surface);
   const blur = clampBlurPx(bg.blurPx, 0);
   const overlayOpacity = effect.overlayOpacity / 100;
   const overlayTint = effect.overlayTint;
   root.style.setProperty('--wp-surface-opacity', `${surface}%`);
+  root.style.setProperty('--wp-popup-surface-opacity', `${popupSurface}%`);
   applyWallpaperTextContrastVars(root, effect);
   root.classList.toggle('wp-text-legibility', effect.textContrastMix >= 10);
   root.style.setProperty('--wp-overlay-color', computeWallpaperOverlayBackground(overlayTint));

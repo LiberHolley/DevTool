@@ -387,11 +387,50 @@ body.app-wallpaper-active {
 }
 
 .app-root.has-wallpaper .modal-backdrop {
-  background: color-mix(in srgb, var(--theme-bg-primary) 62%, transparent);
+  background: color-mix(in srgb, var(--theme-bg-primary) 78%, transparent);
 }
 
 body.app-wallpaper-active .command-palette-backdrop {
-  background: color-mix(in srgb, var(--theme-bg-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--theme-bg-primary) 72%, transparent);
+}
+
+.app-root.has-wallpaper .user-gate {
+  background: color-mix(
+    in srgb,
+    var(--theme-bg-primary) var(--wp-popup-surface-opacity, 94%),
+    transparent
+  );
+}
+
+.app-root.has-wallpaper :is(
+  .modal-panel,
+  .command-palette-panel,
+  .user-gate-panel,
+  .locale-menu,
+  .files-context-menu,
+  .app-context-menu
+) {
+  background: color-mix(
+    in srgb,
+    var(--theme-bg-secondary) var(--wp-popup-surface-opacity, 94%),
+    transparent
+  );
+}
+
+.app-root.has-wallpaper .board-view-popover {
+  background: color-mix(
+    in srgb,
+    var(--theme-bg-primary) var(--wp-popup-surface-opacity, 94%),
+    transparent
+  );
+}
+
+.app-root.has-wallpaper .cursor-chat-picker-menu {
+  background: color-mix(
+    in srgb,
+    var(--theme-surface-panel) var(--wp-popup-surface-opacity, 94%),
+    transparent
+  );
 }
 
 .app-root.has-wallpaper .terminal-xterm-host .xterm-viewport {
@@ -7170,18 +7209,28 @@ body.code-bottom-resizing {
   height: 22px;
   padding: 0 10px;
   background: var(--accent);
-  color: var(--bg-secondary);
+  color: #fff;
   font-size: 11px;
   flex-shrink: 0;
 }
 
 :is([data-theme="contrast"]) .cursor-status-bar {
-  color: var(--bg-primary);
+  color: #000;
 }
 
 :is([data-theme="light"], [data-theme="soft"]) .cursor-status-bar {
   background: var(--accent);
   color: #fff;
+}
+
+.app-root.has-wallpaper .cursor-status-bar {
+  background: var(--theme-accent, var(--accent));
+  color: #fff;
+  border-top: 1px solid color-mix(in srgb, #000 22%, transparent);
+}
+
+.app-root.has-wallpaper :is([data-theme="contrast"]) .cursor-status-bar {
+  color: #000;
 }
 
 .cursor-status-item {
@@ -7193,7 +7242,11 @@ body.code-bottom-resizing {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  opacity: 0.9;
+  color: color-mix(in srgb, #fff 90%, transparent);
+}
+
+:is([data-theme="contrast"]) .cursor-status-root {
+  color: color-mix(in srgb, #000 82%, transparent);
 }
 
 .cursor-status-path {
@@ -12807,14 +12860,19 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
 .cursor-status-git {
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: inherit;
   font-size: 12px;
   cursor: pointer;
   padding: 0 6px;
+  border-radius: 3px;
 }
 
 .cursor-status-git:hover {
-  color: var(--accent);
+  background: color-mix(in srgb, #fff 16%, transparent);
+}
+
+:is([data-theme="contrast"]) .cursor-status-git:hover {
+  background: color-mix(in srgb, #000 10%, transparent);
 }
 
 @media (max-width: 1180px) {
