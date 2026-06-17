@@ -46,15 +46,22 @@ def ensure_user_ready() -> None:
 
 def _load_projects() -> list[dict]:
     path = _projects_file()
-    if not path.exists():
+    if not path.is_file():
         return []
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (json.JSONDecodeError, OSError):
+        return []
 
 
 def _save_projects(projects: list[dict]) -> None:
-    with open(_projects_file(), "w", encoding="utf-8") as f:
-        json.dump(projects, f, ensure_ascii=False, indent=2)
+    path = _projects_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(projects, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _load_settings() -> dict:

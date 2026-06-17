@@ -97,10 +97,6 @@ function initLaunchpadGridDragReorder(container, options = {}) {
   container.addEventListener('dragstart', (e) => {
     const tile = e.target.closest(itemSelector);
     if (!tile || !container.contains(tile)) return;
-    if (e.target.closest('.launchpad-tile-edit')) {
-      e.preventDefault();
-      return;
-    }
     dragId = getItemId(tile);
     dropBeforeId = null;
     tile.classList.add('launchpad-tile-dragging');
@@ -258,11 +254,10 @@ function launchpadTileHtml(item, { removable = false } = {}) {
         <span class="launchpad-tile-title">${escapeHtml(title)}</span>
         ${subtitle ? `<span class="launchpad-tile-sub">${escapeHtml(subtitle)}</span>` : ''}
       </button>
-      ${removable ? `<button type="button" class="launchpad-tile-edit" aria-label="${escapeAttr(lp('launchpad.editShortcut', '编辑'))}" title="${escapeAttr(lp('launchpad.editShortcut', '编辑'))}">✎</button>` : ''}
     </div>`;
 }
 
-function bindLaunchpadTileGrid(grid, onLaunch, onEdit) {
+function bindLaunchpadTileGrid(grid, onLaunch) {
   if (!grid) return;
   grid.querySelectorAll('.launchpad-tile-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -271,15 +266,6 @@ function bindLaunchpadTileGrid(grid, onLaunch, onEdit) {
       onLaunch(tile.dataset.launchId, tile.dataset.launchBuiltin === '1');
     });
   });
-  if (onEdit) {
-    grid.querySelectorAll('.launchpad-tile-edit').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const tile = btn.closest('.launchpad-tile');
-        if (tile) onEdit(tile.dataset.launchId);
-      });
-    });
-  }
   hydrateAppIcons(grid);
 }
 
@@ -288,10 +274,7 @@ function renderCustomShortcutsGrid(gridEl) {
   if (!grid) return;
   delete grid.dataset.launchpadDragBound;
 
-  const tilesHtml = customShortcuts.map((item) => launchpadTileHtml({
-    ...item,
-    subtitle: shortcutSubtitle(item),
-  }, { removable: true })).join('');
+  const tilesHtml = customShortcuts.map((item) => launchpadTileHtml(item, { removable: true })).join('');
 
   grid.innerHTML = tilesHtml + launchpadAddTileHtml(
     'launchpad-add-shortcut-btn',
@@ -302,7 +285,7 @@ function renderCustomShortcutsGrid(gridEl) {
   bindLaunchpadTileGrid(grid, (id) => {
     const item = customShortcuts.find((x) => x.id === id);
     if (item) executeLaunchAction(item);
-  }, editCustomShortcut);
+  });
 
   initLaunchpadGridDragReorder(grid, {
     getItemId: (el) => el.dataset.launchId,

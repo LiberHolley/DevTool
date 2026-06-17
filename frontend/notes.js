@@ -390,6 +390,7 @@ function renderNoteTabs() {
     activeId: activeNoteId,
     getLabel: (n) => getNoteTabTitle(n),
     emptyLabel: '点击 + 新建笔记',
+    scrollKey: 'scroll.notes_tabs',
   });
   bindEntityTabClicks(container, {
     onSwitch: (id) => switchNote(id),

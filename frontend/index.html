@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=137">
+  <link rel="stylesheet" href="styles.css?v=148">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -405,7 +405,7 @@
           </div>
           <div class="code-main-stack">
             <div id="cursor-workbench" class="cursor-workbench code-workbench-layout">
-            <aside class="cursor-sidebar code-explorer-sidebar" aria-label="资源管理器"></aside>
+            <aside class="cursor-sidebar code-explorer-sidebar" data-i18n-aria-label="code.sidebar.explorer" aria-label="文件"></aside>
             <div class="code-center-stack">
               <div class="cursor-editor-area">
                 <div class="cursor-editor-toolbar">
@@ -1048,7 +1048,7 @@
           </div>
           <div class="code-main-stack">
             <div id="knowledge-workbench" class="cursor-workbench code-workbench-layout knowledge-workbench-layout">
-              <aside class="cursor-sidebar code-explorer-sidebar" aria-label="资源管理器"></aside>
+              <aside class="cursor-sidebar code-explorer-sidebar" data-i18n-aria-label="code.sidebar.explorer" aria-label="文件"></aside>
               <div class="code-center-stack knowledge-center-stack">
                 <div class="cursor-editor-area">
                   <div class="cursor-editor-toolbar">
@@ -1631,7 +1631,7 @@
           </section>
           <section class="settings-section settings-section-divider">
             <h3 class="user-settings-block-title" data-i18n="settings.backgroundTitle">背景图片</h3>
-            <p class="form-hint settings-section-hint" data-i18n="settings.backgroundHint">选择预设或上传自定义图片作为界面背景，设置会保存到账号。</p>
+            <p class="form-hint settings-section-hint" data-i18n="settings.backgroundHint">选择预设或上传图片；选中后可调节通透度与模糊。</p>
             <div id="settings-background-grid" class="settings-background-grid"></div>
             <div id="settings-background-custom-wrap" class="settings-background-custom-wrap hidden">
               <p class="settings-background-custom-label" data-i18n="settings.backgroundCustomTitle">我的图片</p>
@@ -1640,6 +1640,24 @@
             <div class="settings-background-actions">
               <button type="button" id="settings-background-upload-btn" class="btn btn-sm" data-i18n="settings.backgroundUpload">上传图片</button>
               <input type="file" id="settings-background-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            </div>
+            <div id="settings-background-opacity-wrap" class="settings-background-opacity-wrap hidden">
+              <div class="settings-range-field">
+                <div class="settings-range-label-row">
+                  <label for="settings-background-transparency" data-i18n="settings.backgroundTransparency">界面通透度</label>
+                  <output id="settings-background-transparency-value" class="settings-range-value" for="settings-background-transparency">20%</output>
+                </div>
+                <input type="range" id="settings-background-transparency" class="settings-range-input" min="0" max="100" step="1" value="20">
+                <p class="form-hint settings-range-hint" data-i18n="settings.backgroundTransparencyHint">越高壁纸越清晰，侧栏、编辑器、终端与弹窗会更透明；系统自动叠加色调以保持文字可读。</p>
+              </div>
+              <div class="settings-range-field">
+                <div class="settings-range-label-row">
+                  <label for="settings-background-blur" data-i18n="settings.backgroundBlur">壁纸模糊</label>
+                  <output id="settings-background-blur-value" class="settings-range-value" for="settings-background-blur">0%</output>
+                </div>
+                <input type="range" id="settings-background-blur" class="settings-range-input" min="0" max="100" step="1" value="0">
+                <p class="form-hint settings-range-hint" data-i18n="settings.backgroundBlurHint">越高壁纸越模糊，可减轻背景细节带来的干扰。</p>
+              </div>
             </div>
             <p id="settings-background-msg" class="user-settings-field-msg hidden"></p>
           </section>
@@ -2266,32 +2284,32 @@
   <script src="vendor/xterm/xterm.min.js"></script>
   <script src="vendor/xterm/addon-fit.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-  <script src="app.js?v=52"></script>
+  <script src="app.js?v=53"></script>
   <script src="dialog.js?v=1"></script>
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
-  <script src="ui-state.js?v=5"></script>
-  <script src="i18n.js?v=19"></script>
+  <script src="ui-state.js?v=6"></script>
+  <script src="i18n.js?v=26"></script>
   <script src="contextmenu.js?v=3"></script>
-  <script src="settings.js?v=16"></script>
-  <script src="users.js?v=28"></script>
-  <script src="subtabs.js?v=24"></script>
-  <script src="projects.js?v=26"></script>
-  <script src="files.js?v=39"></script>
-  <script src="workspace-explorer.js?v=1"></script>
-  <script src="cursor.js?v=36"></script>
+  <script src="settings.js?v=26"></script>
+  <script src="users.js?v=30"></script>
+  <script src="subtabs.js?v=25"></script>
+  <script src="projects.js?v=27"></script>
+  <script src="files.js?v=40"></script>
+  <script src="workspace-explorer.js?v=3"></script>
+  <script src="cursor.js?v=45"></script>
   <script src="chatgpt.js?v=5"></script>
   <script src="netassist.js?v=1"></script>
-  <script src="knowledge.js?v=14"></script>
-  <script src="terminal.js?v=35"></script>
-  <script src="repos.js?v=46"></script>
-  <script src="gallery.js?v=5"></script>
+  <script src="knowledge.js?v=18"></script>
+  <script src="terminal.js?v=38"></script>
+  <script src="repos.js?v=47"></script>
+  <script src="gallery.js?v=6"></script>
   <script src="vault.js?v=19"></script>
   <script src="md-editor.js?v=2"></script>
-  <script src="notes.js?v=28"></script>
-  <script src="boards.js?v=26"></script>
+  <script src="notes.js?v=29"></script>
+  <script src="boards.js?v=27"></script>
   <script src="dashboard.js?v=8"></script>
-  <script src="apps.js?v=37"></script>
-  <script src="hotkeys.js?v=3"></script>
+  <script src="apps.js?v=39"></script>
+  <script src="hotkeys.js?v=4"></script>
 </body>
 </html>

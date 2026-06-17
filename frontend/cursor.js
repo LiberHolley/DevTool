@@ -34,6 +34,8 @@ let cursorProxyConfig = {
   gpt_only: true,
 };
 let cursorProxySaveTimer = null;
+let cursorProxyDirty = false;
+let cursorProxySaveInFlight = null;
 let cursorChatNeedsNewSession = false;
 let tabChatStore = new Map();
 let cursorChatActiveTabPath = null;
@@ -659,7 +661,7 @@ function updateCursorShellState(message) {
   if (msgEl) msgEl.textContent = message || getCursorDisabledMessage();
 }
 
-function clearAllOpenFiles() {
+function clearAllOpenFiles(options = {}) {
   for (const entry of openFiles.values()) {
     entry.model.dispose();
   }
@@ -671,6 +673,69 @@ function clearAllOpenFiles() {
   }
   renderCursorTabs();
   updateCursorStatusBar();
+  if (!options.skipPersist) saveCursorEditorTabsState();
+}
+
+function cursorPathUnderRoot(filePath, root) {
+  if (!filePath || !root) return false;
+  const norm = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const fileNorm = norm(filePath);
+  const rootNorm = norm(root);
+  return fileNorm === rootNorm || fileNorm.startsWith(`${rootNorm}/`);
+}
+
+function cursorEditorTabsStateKey(folderId = activeCursorFolderId) {
+  return `cursor.editor_tabs.${folderId || 'none'}`;
+}
+
+function saveCursorEditorTabsState(folderId = activeCursorFolderId) {
+  if (!folderId || typeof uiSetProjectScoped !== 'function') return;
+  const tabs = openTabOrder.filter((p) => openFiles.has(p));
+  const bar = document.getElementById('cursor-editor-tabs');
+  uiSetProjectScoped(cursorEditorTabsStateKey(folderId), {
+    tabs,
+    activePath: activeFilePath && tabs.includes(activeFilePath) ? activeFilePath : (tabs[tabs.length - 1] || null),
+    tabStripScrollLeft: bar?.scrollLeft || 0,
+  });
+}
+
+function loadCursorEditorTabsState(folderId = activeCursorFolderId) {
+  if (!folderId || typeof uiGetProjectScoped !== 'function') {
+    return { tabs: [], activePath: null, tabStripScrollLeft: 0 };
+  }
+  const blob = uiGetProjectScoped(cursorEditorTabsStateKey(folderId));
+  if (!blob || !Array.isArray(blob.tabs)) {
+    return { tabs: [], activePath: null, tabStripScrollLeft: 0 };
+  }
+  return {
+    tabs: blob.tabs.filter((p) => typeof p === 'string' && p),
+    activePath: typeof blob.activePath === 'string' ? blob.activePath : null,
+    tabStripScrollLeft: Number.isFinite(blob.tabStripScrollLeft) ? blob.tabStripScrollLeft : 0,
+  };
+}
+
+async function restoreCursorEditorTabs() {
+  clearAllOpenFiles({ skipPersist: true });
+  const { tabs, activePath, tabStripScrollLeft } = loadCursorEditorTabsState(activeCursorFolderId);
+  const root = workspaceRoot;
+  if (root && tabs.length) {
+    for (const path of tabs) {
+      if (!cursorPathUnderRoot(path, root)) continue;
+      await openCursorFile(path, null, { silent: true, skipPersist: true });
+    }
+    if (activePath && openFiles.has(activePath)) {
+      await openCursorFile(activePath, null, { silent: true, skipPersist: true });
+    } else if (openTabOrder.length) {
+      await openCursorFile(openTabOrder[openTabOrder.length - 1], null, { silent: true, skipPersist: true });
+    }
+  }
+  saveCursorEditorTabsState();
+  if (tabStripScrollLeft > 0) {
+    requestAnimationFrame(() => {
+      const bar = document.getElementById('cursor-editor-tabs');
+      if (bar) bar.scrollLeft = tabStripScrollLeft;
+    });
+  }
 }
 
 function loadMonaco() {
@@ -694,11 +759,178 @@ function loadMonaco() {
 
 const LIGHT_EDITOR_THEMES = new Set(['light', 'soft']);
 
+function readWallpaperSurfaceColor(cssVar, fallback, property = 'background') {
+  if (typeof resolveWallpaperCssColor === 'function') {
+    return resolveWallpaperCssColor(cssVar, fallback, property);
+  }
+  const el = typeof getWallpaperSurfaceStyleEl === 'function'
+    ? getWallpaperSurfaceStyleEl()
+    : document.documentElement;
+  const v = getComputedStyle(el).getPropertyValue(cssVar).trim();
+  return v || fallback;
+}
+
+function parseComputedColorString(colorStr) {
+  const s = (colorStr || '').trim();
+  let m = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+  if (m) {
+    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] != null ? +m[4] : 1 };
+  }
+  m = s.match(/^color\s*\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/i);
+  if (m) {
+    return {
+      r: Math.round(+m[1] * 255),
+      g: Math.round(+m[2] * 255),
+      b: Math.round(+m[3] * 255),
+      a: m[4] != null ? +m[4] : 1,
+    };
+  }
+  return null;
+}
+
+function rgbToMonacoHex(r, g, b) {
+  const hex = (n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0');
+  return `${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+function probeComputedCssColor(cssColor, property = 'color') {
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:fixed;left:-9999px;visibility:hidden;pointer-events:none';
+  if (property === 'background') probe.style.backgroundColor = cssColor;
+  else probe.style.color = cssColor;
+  document.body.appendChild(probe);
+  const style = getComputedStyle(probe);
+  const computed = property === 'background' ? style.backgroundColor : style.color;
+  document.body.removeChild(probe);
+  return computed;
+}
+
+function resolveCssColorRgb(cssColor, property = 'color') {
+  if (!cssColor) return null;
+  const parsed = parseComputedColorString(cssColor);
+  if (parsed) return parsed;
+  return parseComputedColorString(probeComputedCssColor(cssColor, property));
+}
+
+/** Monaco 仅接受不透明 #RRGGBB / RRGGBB，需解析 color(srgb … / α) 并叠到底色上 */
+function cssColorToMonacoHex(cssColor, options = {}) {
+  const { property = 'color', backdrop = null } = options;
+  const fg = resolveCssColorRgb(cssColor, property);
+  if (!fg) return property === 'background' ? '1e1e1e' : 'd4d4d4';
+  let { r, g, b, a } = fg;
+  if (a < 0.999 && backdrop) {
+    const bg = resolveCssColorRgb(backdrop, 'background') || resolveCssColorRgb(backdrop, 'color');
+    if (bg) {
+      r = Math.round(bg.r * (1 - a) + r * a);
+      g = Math.round(bg.g * (1 - a) + g * a);
+      b = Math.round(bg.b * (1 - a) + b * a);
+    }
+  }
+  return rgbToMonacoHex(r, g, b);
+}
+
+function cssColorToMonacoHash(cssColor, options = {}) {
+  return `#${cssColorToMonacoHex(cssColor, options)}`;
+}
+
+function isWallpaperTextLegibilityActive() {
+  return document.querySelector('.app-root')?.classList.contains('wp-text-legibility');
+}
+
+function getWallpaperMonacoTokenRules(isLight, editorBgHash) {
+  const fg = cssColorToMonacoHex(
+    readWallpaperSurfaceColor('--text-primary', '#d4d4d4', 'color'),
+    { property: 'color', backdrop: editorBgHash },
+  );
+  const muted = cssColorToMonacoHex(
+    readWallpaperSurfaceColor('--text-muted', '#858585', 'color'),
+    { property: 'color', backdrop: editorBgHash },
+  );
+  const secondary = cssColorToMonacoHex(
+    readWallpaperSurfaceColor('--text-secondary', '#cccccc', 'color'),
+    { property: 'color', backdrop: editorBgHash },
+  );
+  if (isLight) {
+    return [
+      { token: '', foreground: fg },
+      { token: 'comment', foreground: muted },
+      { token: 'keyword', foreground: '0000ff' },
+      { token: 'string', foreground: 'a31515' },
+      { token: 'number', foreground: '098658' },
+      { token: 'type', foreground: '267f99' },
+      { token: 'function', foreground: '795e26' },
+      { token: 'variable', foreground: fg },
+      { token: 'identifier', foreground: fg },
+    ];
+  }
+  return [
+    { token: '', foreground: fg },
+    { token: 'comment', foreground: muted },
+    { token: 'keyword', foreground: '569cd6' },
+    { token: 'string', foreground: 'ce9178' },
+    { token: 'number', foreground: 'b5cea8' },
+    { token: 'type', foreground: '4ec9b0' },
+    { token: 'function', foreground: 'dcdcaa' },
+    { token: 'variable', foreground: '9cdcfe' },
+    { token: 'identifier', foreground: secondary },
+  ];
+}
+
 function getMonacoTheme() {
   const theme = document.documentElement.getAttribute('data-theme') || 'light';
-  if (theme === 'contrast') return 'hc-black';
-  if (LIGHT_EDITOR_THEMES.has(theme)) return 'vs';
-  return 'vs-dark';
+  if (theme === 'contrast') return 'devtools-hc-black';
+  if (LIGHT_EDITOR_THEMES.has(theme)) return 'devtools-vs';
+  return 'devtools-vs-dark';
+}
+
+function syncMonacoEditorThemes() {
+  if (!window.monaco) return;
+  const theme = document.documentElement.getAttribute('data-theme') || 'light';
+  const isLight = LIGHT_EDITOR_THEMES.has(theme);
+  const legibility = isWallpaperTextLegibilityActive();
+  const editorBgRaw = readWallpaperSurfaceColor('--surface-base', '#1e1e1e', 'background');
+  const editorBg = cssColorToMonacoHash(editorBgRaw, { property: 'background', backdrop: '#181a1f' });
+  const lineHl = cssColorToMonacoHash(
+    readWallpaperSurfaceColor('--bg-hover', '#2a2d2e', 'background'),
+    { property: 'background', backdrop: editorBg },
+  );
+  const fg = cssColorToMonacoHash(
+    readWallpaperSurfaceColor('--text-primary', '#d4d4d4', 'color'),
+    { property: 'color', backdrop: editorBg },
+  );
+  const fgMuted = cssColorToMonacoHash(
+    readWallpaperSurfaceColor('--text-muted', '#858585', 'color'),
+    { property: 'color', backdrop: editorBg },
+  );
+  const tokenRules = legibility ? getWallpaperMonacoTokenRules(isLight, editorBg) : [];
+  const sharedColors = {
+    'editor.background': editorBg,
+    'editorGutter.background': editorBg,
+    'editor.lineHighlightBackground': lineHl,
+    'minimap.background': editorBg,
+    'editor.foreground': fg,
+    'editorLineNumber.foreground': fgMuted,
+    'editorLineNumber.activeForeground': fg,
+  };
+  monaco.editor.defineTheme('devtools-vs-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: tokenRules,
+    colors: sharedColors,
+  });
+  monaco.editor.defineTheme('devtools-vs', {
+    base: 'vs',
+    inherit: true,
+    rules: tokenRules,
+    colors: sharedColors,
+  });
+  monaco.editor.defineTheme('devtools-hc-black', {
+    base: 'hc-black',
+    inherit: true,
+    rules: tokenRules,
+    colors: sharedColors,
+  });
+  monaco.editor.setTheme(getMonacoTheme());
 }
 
 function getCursorEditorFontFamily() {
@@ -709,8 +941,7 @@ function getCursorEditorFontFamily() {
 }
 
 function syncCursorEditorTheme() {
-  if (!cursorEditor || !window.monaco) return;
-  monaco.editor.setTheme(getMonacoTheme());
+  syncMonacoEditorThemes();
 }
 
 function syncCursorEditorFontSize() {
@@ -904,7 +1135,6 @@ async function applyActiveCursorFolder() {
   setCursorEmptyMessage('');
   loadExpandedDirs();
   loadTabChatStoreForFolder();
-  clearAllOpenFiles();
   // 已加载新文件夹的 tabChatStore；若仍保留旧的 cursorChatActiveTabPath，
   // persistCurrentTabChatToStore 会把上一份聊天写进新 store。
   cursorChatActiveTabPath = null;
@@ -918,6 +1148,7 @@ async function applyActiveCursorFolder() {
     syncCursorEditorTheme();
     syncCursorEditorFontSize();
     await refreshCursorFileTree();
+    await restoreCursorEditorTabs();
     layoutCursorEditor();
     if (typeof syncCodeTerminalCwd === 'function') {
       syncCodeTerminalCwd(workspaceRoot);
@@ -952,12 +1183,19 @@ function renderCursorFolderTabs() {
     tab.addEventListener('click', () => switchCursorFolder(tab.dataset.id));
   });
 
+  if (typeof bindTabStripScrollPersist === 'function') {
+    bindTabStripScrollPersist(container, 'scroll.cursor_folder_tabs');
+  } else if (typeof restoreTabStripScroll === 'function') {
+    restoreTabStripScroll(container);
+  }
+
   updateCursorShellState();
 }
 
 async function switchCursorFolder(folderId) {
   if (folderId === activeCursorFolderId) return;
   saveCurrentFolderChatBeforeSwitch();
+  saveCursorEditorTabsState(activeCursorFolderId);
   activeCursorFolderId = folderId;
   saveActiveCursorFolderId();
   renderCursorFolderTabs();
@@ -1091,6 +1329,8 @@ async function submitCursorFolderAdd(e) {
 function createCursorEditor() {
   const container = document.getElementById('cursor-editor-host');
   if (!container || !window.monaco) return;
+
+  syncMonacoEditorThemes();
 
   cursorEditor = monaco.editor.create(container, {
     theme: getMonacoTheme(),
@@ -1529,7 +1769,38 @@ function buildAssistantBubbleInner(content, isGenerating = false) {
 }
 
 function buildUserBubbleInner(content) {
-  return content ? escapeHtml(content) : '';
+  if (!content) return '';
+  return `<div class="cursor-chat-user-text">${escapeHtml(content)}</div>`;
+}
+
+const CURSOR_CHAT_SCROLL_BOTTOM_THRESHOLD = 48;
+
+function getCursorChatMessagesEl() {
+  return document.getElementById('cursor-chat-messages');
+}
+
+function isCursorChatScrolledToBottom(container) {
+  if (!container) return true;
+  const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
+  return distance <= CURSOR_CHAT_SCROLL_BOTTOM_THRESHOLD;
+}
+
+function scrollCursorChatToBottom(container, force = false) {
+  const el = container || getCursorChatMessagesEl();
+  if (!el) return;
+  if (force || isCursorChatScrolledToBottom(el)) {
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function bindCursorChatMessageInteractions(container) {
+  if (!container || container.dataset.chatMsgBound === '1') return;
+  container.dataset.chatMsgBound = '1';
+  container.addEventListener('click', (e) => {
+    const bubble = e.target.closest('.cursor-chat-message.user .cursor-chat-bubble');
+    if (!bubble || !container.contains(bubble)) return;
+    bubble.classList.toggle('is-expanded');
+  });
 }
 
 function updateCursorChatThinkingUI() {
@@ -2038,7 +2309,11 @@ function openCursorSettingsModal() {
 }
 
 function closeCursorSettingsModal() {
-  document.getElementById('cursor-settings-modal')?.classList.add('hidden');
+  const modal = document.getElementById('cursor-settings-modal');
+  if (!modal) return;
+  void flushCursorProxySave().finally(() => {
+    modal.classList.add('hidden');
+  });
 }
 
 function bindCursorSettingsModalEvents() {
@@ -2065,11 +2340,31 @@ function bindCursorSettingsModalEvents() {
 let cursorAccountKeyHint = '';
 
 function scheduleCursorProxySave() {
+  cursorProxyDirty = true;
   if (cursorProxySaveTimer) clearTimeout(cursorProxySaveTimer);
   cursorProxySaveTimer = setTimeout(() => {
     cursorProxySaveTimer = null;
     persistCursorProxyConfig();
   }, 400);
+}
+
+function isCursorProxyEditing() {
+  const modal = document.getElementById('cursor-settings-modal');
+  if (modal && !modal.classList.contains('hidden')) return true;
+  return cursorProxyDirty || cursorProxySaveTimer !== null || cursorProxySaveInFlight !== null;
+}
+
+async function flushCursorProxySave() {
+  if (cursorProxySaveTimer) {
+    clearTimeout(cursorProxySaveTimer);
+    cursorProxySaveTimer = null;
+  }
+  if (!cursorProxyDirty && !cursorProxySaveInFlight) return;
+  if (cursorProxySaveInFlight) {
+    await cursorProxySaveInFlight;
+    return;
+  }
+  await persistCursorProxyConfig();
 }
 
 async function persistCursorProxyConfig() {
@@ -2087,26 +2382,36 @@ async function persistCursorProxyConfig() {
     gpt_only: gptOnlyEl.checked,
   };
 
-  try {
-    const data = await api('/cursor/proxy', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (data.proxy) {
-      cursorProxyConfig = { ...cursorProxyConfig, ...data.proxy };
-    } else {
-      cursorProxyConfig = {
-        ...cursorProxyConfig,
-        enabled: body.enabled,
-        host: body.host,
-        port: body.port,
-        gpt_only: body.gpt_only,
-      };
+  const savePromise = (async () => {
+    try {
+      const data = await api('/cursor/proxy', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (data.proxy) {
+        cursorProxyConfig = { ...data.proxy };
+      } else {
+        cursorProxyConfig = {
+          enabled: body.enabled,
+          host: body.host,
+          port: body.port,
+          gpt_only: body.gpt_only,
+        };
+      }
+      cursorProxyDirty = false;
+      syncCursorProxyUI();
+    } catch (e) {
+      cursorProxyDirty = true;
+      await showAlert(`保存代理设置失败: ${e.message || e}`);
     }
-    syncCursorProxyUI();
-  } catch {
-    /* keep local values */
+  })();
+
+  cursorProxySaveInFlight = savePromise;
+  try {
+    await savePromise;
+  } finally {
+    if (cursorProxySaveInFlight === savePromise) cursorProxySaveInFlight = null;
   }
 }
 
@@ -2163,26 +2468,31 @@ function applyCursorAccountDisconnected() {
 }
 
 async function refreshCursorAccount() {
-  cursorChatMode = getStoredCursorChatMode();
-  cursorChatModel = getStoredCursorChatModel();
   if (typeof getSessionToken === 'function' && !getSessionToken()) {
     applyCursorAccountDisconnected();
     return;
   }
+  await flushCursorProxySave();
   try {
     const data = await api('/cursor/account');
     cursorAccountConnected = Boolean(data.connected);
-    if (data.mode) cursorChatMode = data.mode;
-    if (data.model) cursorChatModel = data.model;
-    if (data.proxy) cursorProxyConfig = { ...cursorProxyConfig, ...data.proxy };
+    if (data.mode) {
+      cursorChatMode = data.mode;
+      localStorage.setItem(CURSOR_CHAT_MODE_KEY, cursorChatMode);
+    }
+    if (data.model) {
+      cursorChatModel = data.model;
+      localStorage.setItem(CURSOR_CHAT_MODEL_KEY, cursorChatModel);
+    }
+    if (data.proxy && !isCursorProxyEditing()) {
+      cursorProxyConfig = { ...data.proxy };
+    }
     cursorAccountKeyHint = data.key_hint || '';
-    localStorage.setItem(CURSOR_CHAT_MODE_KEY, cursorChatMode);
-    localStorage.setItem(CURSOR_CHAT_MODEL_KEY, cursorChatModel);
   } catch {
     cursorAccountConnected = false;
   }
   syncCursorChatPickerLabels();
-  syncCursorProxyUI();
+  if (!isCursorProxyEditing()) syncCursorProxyUI();
   syncCursorSettingsModalUI();
   updateCursorChatConnectUI();
   updateCursorChatChanges();
@@ -2246,7 +2556,8 @@ async function disconnectCursorAccount() {
   }
 }
 
-function renderCursorChatMessages() {
+function renderCursorChatMessages(options = {}) {
+  const { forceScrollBottom = false } = options;
   const container = document.getElementById('cursor-chat-messages');
   if (!container) return;
   const hasHistory = cursorChatMessages.length > 0 || cursorChatTyping;
@@ -2267,6 +2578,9 @@ function renderCursorChatMessages() {
     updateCursorChatThinkingUI();
     return;
   }
+
+  const wasAtBottom = isCursorChatScrolledToBottom(container);
+  const prevScrollTop = container.scrollTop;
 
   const html = cursorChatMessages.map((msg, index) => {
     const roleLabel = msg.role === 'user'
@@ -2297,7 +2611,11 @@ function renderCursorChatMessages() {
   }).join('');
 
   container.innerHTML = html;
-  container.scrollTop = container.scrollHeight;
+  if (forceScrollBottom || wasAtBottom) {
+    scrollCursorChatToBottom(container, true);
+  } else {
+    container.scrollTop = prevScrollTop;
+  }
   updateCursorChatThinkingUI();
 }
 
@@ -2332,7 +2650,7 @@ function updateStreamingAssistantBubble(text, tabPath) {
     bubble.setAttribute('aria-label', cursorChatThinkingLabel(false));
     bubble.innerHTML = cursorChatInlineThinkingHtml(true);
   }
-  container.scrollTop = container.scrollHeight;
+  scrollCursorChatToBottom(container);
   updateCursorChatThinkingUI();
 }
 
@@ -2447,7 +2765,7 @@ async function executeCursorChatTurn(text, tabPath) {
     cursorChatTyping = true;
     updateCursorChatConnectUI();
     updateCursorChatThinkingUI();
-    renderCursorChatMessages();
+    renderCursorChatMessages({ forceScrollBottom: true });
     renderCursorChatQueue();
     scheduleCursorContextRingRefresh();
   }
@@ -2771,6 +3089,7 @@ function bindCursorChatEvents() {
   bindCursorPromptsModalEvents();
   bindCursorContextUsageEvents();
   bindCursorSettingsModalEvents();
+  bindCursorChatMessageInteractions(document.getElementById('cursor-chat-messages'));
   syncCursorSettingsModalUI();
 
   resizer?.addEventListener('mousedown', (e) => {
@@ -3069,6 +3388,7 @@ window.loadMonaco = loadMonaco;
 window.guessLanguage = guessLanguage;
 window.getMonacoTheme = getMonacoTheme;
 window.syncCursorEditorTheme = syncCursorEditorTheme;
+window.syncMonacoEditorThemes = syncMonacoEditorThemes;
 window.openCursorSettingsModal = openCursorSettingsModal;
 window.closeCursorSettingsModal = closeCursorSettingsModal;
 
@@ -3089,7 +3409,9 @@ function highlightTreeFile(path) {
   codeExplorer?.highlightFile(path);
 }
 
-async function openCursorFile(path, reveal = null) {
+async function openCursorFile(path, reveal = null, options = {}) {
+  const silent = options.silent === true;
+  const skipPersist = options.skipPersist === true;
   if (!path || !cursorEditor) return;
 
   if (!openFiles.has(path)) {
@@ -3100,7 +3422,7 @@ async function openCursorFile(path, reveal = null) {
       openFiles.set(path, { model, dirty: false, language: lang, truncated: data.truncated });
       openTabOrder.push(path);
     } catch (err) {
-      await showAlert(`无法打开文件: ${err.message}`);
+      if (!silent) await showAlert(`无法打开文件: ${err.message}`);
       return;
     }
   }
@@ -3112,6 +3434,7 @@ async function openCursorFile(path, reveal = null) {
   updateCursorStatusBar();
   highlightTreeFile(path);
   updateCursorChatContext();
+  if (!skipPersist) saveCursorEditorTabsState();
 
   if (reveal && reveal.line) {
     const line = Number(reveal.line);
@@ -3154,6 +3477,21 @@ function renderCursorTabs() {
     });
   });
 
+  if (!bar.dataset.editorTabsScrollBound) {
+    bar.dataset.editorTabsScrollBound = '1';
+    bar.addEventListener('scroll', () => {
+      clearTimeout(bar._editorTabsScrollTimer);
+      bar._editorTabsScrollTimer = setTimeout(() => saveCursorEditorTabsState(), 200);
+    }, { passive: true });
+  }
+
+  const stored = loadCursorEditorTabsState();
+  if (stored.tabStripScrollLeft > 0) {
+    requestAnimationFrame(() => {
+      bar.scrollLeft = stored.tabStripScrollLeft;
+    });
+  }
+
   updateCursorChatChanges();
 }
 
@@ -3178,6 +3516,7 @@ async function closeCursorFile(path) {
   }
   renderCursorTabs();
   updateCursorStatusBar();
+  saveCursorEditorTabsState();
 }
 
 async function saveCursorFile(path) {
@@ -3288,6 +3627,7 @@ function bindCursorEvents() {
     onReorder: (fromId, beforeId) => {
       openTabOrder = reorderById(openTabOrder, fromId, beforeId, (p) => p);
       renderCursorTabs();
+      saveCursorEditorTabsState();
     },
   });
 }

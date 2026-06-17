@@ -82,7 +82,11 @@ function uiGetSubtabState(scope, key) {
 }
 
 function uiSetSubtabState(scope, key, data) {
-  const blob = { tabs: data.tabs || [], activeId: data.activeId ?? null };
+  const blob = {
+    tabs: data.tabs || [],
+    activeId: data.activeId ?? null,
+    scrollLeft: Number.isFinite(data.scrollLeft) ? data.scrollLeft : 0,
+  };
   if (scope === 'global') uiSetGlobal(key, blob);
   else uiSetProjectScoped(key, blob);
 }

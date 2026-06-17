@@ -27,6 +27,9 @@ class SubTabManager {
     this.renderPanelContent = options.renderPanelContent;
     this.onActivate = options.onActivate;
 
+    this._tabStripScrollLeft = 0;
+    this._scrollSaveTimer = null;
+
     this.hostEl.innerHTML = `
       <div class="subtab-shell">
         <div class="subtab-bar">
@@ -46,6 +49,14 @@ class SubTabManager {
       getItemId: (el) => el.dataset.id,
       onReorder: (fromId, beforeId) => this.reorderTabs(fromId, beforeId),
     });
+
+    this.listEl?.addEventListener('scroll', () => {
+      clearTimeout(this._scrollSaveTimer);
+      this._scrollSaveTimer = setTimeout(() => {
+        this._tabStripScrollLeft = this.listEl?.scrollLeft || 0;
+        this.saveToStorage();
+      }, 200);
+    }, { passive: true });
 
     if (typeof registerAppContextHandler === 'function') {
       registerAppContextHandler((e) => {
@@ -78,6 +89,7 @@ class SubTabManager {
       if (data) {
         this.tabs = data.tabs || [];
         this.activeId = data.activeId;
+        this._tabStripScrollLeft = Number.isFinite(data.scrollLeft) ? data.scrollLeft : 0;
         return;
       }
     }
@@ -87,9 +99,11 @@ class SubTabManager {
       const data = JSON.parse(raw);
       this.tabs = data.tabs || [];
       this.activeId = data.activeId;
+      this._tabStripScrollLeft = Number.isFinite(data.scrollLeft) ? data.scrollLeft : 0;
     } catch (e) {
       this.tabs = [];
       this.activeId = null;
+      this._tabStripScrollLeft = 0;
     }
   }
 
@@ -98,12 +112,14 @@ class SubTabManager {
       uiSetSubtabState(this.uiScope, this.uiSubtabKey, {
         tabs: this.tabs,
         activeId: this.activeId,
+        scrollLeft: this.listEl?.scrollLeft || this._tabStripScrollLeft || 0,
       });
       return;
     }
     localStorage.setItem(this.getPersistKey(), JSON.stringify({
       tabs: this.tabs,
       activeId: this.activeId,
+      scrollLeft: this.listEl?.scrollLeft || this._tabStripScrollLeft || 0,
     }));
   }
 
@@ -262,6 +278,16 @@ class SubTabManager {
     this.listEl.querySelectorAll('.subtab-item').forEach(el => {
       el.addEventListener('click', () => this.activate(el.dataset.id));
     });
+
+    this.restoreTabStripScroll();
+  }
+
+  restoreTabStripScroll() {
+    const left = this._tabStripScrollLeft || 0;
+    if (!this.listEl || left <= 0) return;
+    requestAnimationFrame(() => {
+      if (this.listEl) this.listEl.scrollLeft = left;
+    });
   }
 }
 
@@ -318,6 +344,58 @@ function saveGlobalTabOrder(orderKey, list, getId = (item) => item?.id) {
   uiSetGlobal(orderKey, list.map((item) => getId(item)));
 }
 
+const tabStripScrollTimers = new WeakMap();
+
+function readTabStripScroll(stateKey, scope = 'project') {
+  if (!stateKey) return 0;
+  let raw;
+  if (scope === 'global' && typeof uiGetGlobal === 'function') {
+    raw = uiGetGlobal(stateKey);
+  } else if (typeof uiGetProjectScoped === 'function') {
+    raw = uiGetProjectScoped(stateKey);
+  }
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function writeTabStripScroll(stateKey, scrollLeft, scope = 'project') {
+  if (!stateKey) return;
+  const left = Math.max(0, Math.round(scrollLeft || 0));
+  if (scope === 'global' && typeof uiSetGlobal === 'function') {
+    uiSetGlobal(stateKey, left);
+  } else if (typeof uiSetProjectScoped === 'function') {
+    uiSetProjectScoped(stateKey, left);
+  }
+}
+
+function bindTabStripScrollPersist(container, stateKey, scope = 'project') {
+  if (!container || !stateKey || container.dataset.scrollPersistBound === '1') return;
+  container.dataset.scrollPersistBound = '1';
+  container._tabStripScrollKey = stateKey;
+  container._tabStripScrollScope = scope;
+
+  const onScroll = () => {
+    let timer = tabStripScrollTimers.get(container);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      writeTabStripScroll(stateKey, container.scrollLeft, scope);
+    }, 200);
+    tabStripScrollTimers.set(container, timer);
+  };
+  container.addEventListener('scroll', onScroll, { passive: true });
+  container._restoreTabStripScroll = () => {
+    const left = readTabStripScroll(stateKey, scope);
+    if (left > 0) container.scrollLeft = left;
+  };
+  container._restoreTabStripScroll();
+}
+
+function restoreTabStripScroll(container) {
+  if (container?._restoreTabStripScroll) {
+    requestAnimationFrame(() => container._restoreTabStripScroll());
+  }
+}
+
 /**
  * Render entity tab strip items (boards, notes, gallery albums).
  * Tab bar shell uses .entity-tabs-bar / .entity-tabs-list / .entity-tab-add in HTML.
@@ -353,6 +431,12 @@ function renderEntityTabs(container, items, options = {}) {
     </div>
   `;
   }).join('');
+
+  if (options.scrollKey) {
+    bindTabStripScrollPersist(container, options.scrollKey, options.scrollScope || 'project');
+  } else {
+    restoreTabStripScroll(container);
+  }
 }
 
 function bindEntityTabClicks(container, options = {}) {
@@ -514,3 +598,5 @@ window.bindEntityTabClicks = bindEntityTabClicks;
 window.initTabListDragReorder = initTabListDragReorder;
 window.getTabDropTarget = getTabDropTarget;
 window.positionTabDropIndicator = positionTabDropIndicator;
+window.bindTabStripScrollPersist = bindTabStripScrollPersist;
+window.restoreTabStripScroll = restoreTabStripScroll;

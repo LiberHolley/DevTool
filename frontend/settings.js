@@ -60,16 +60,129 @@ const DEFAULT_FONT_SIZE = FONT_SIZES[Math.floor(FONT_SIZES.length / 2)].id;
 let settingsBound = false;
 let customBackgroundFiles = [];
 
+const WALLPAPER_BLUR_MAX = 24;
+const WALLPAPER_BLUR_DEFAULT = 12;
+const WALLPAPER_TRANSPARENCY_DEFAULT = 9;
+
+function isLightWallpaperTheme() {
+  const theme = document.documentElement.getAttribute('data-theme') || 'light';
+  return theme === 'light' || theme === 'soft';
+}
+
+/** 壁纸背景下高对比度文字色（实心 rgb，避免半透明发灰） */
+function getWallpaperContrastTextColors(isLight) {
+  if (isLight) {
+    return {
+      primary: 'rgb(20, 20, 20)',
+      secondary: 'rgb(38, 38, 38)',
+      muted: 'rgb(72, 72, 72)',
+    };
+  }
+  return {
+    primary: 'rgb(250, 250, 250)',
+    secondary: 'rgb(228, 228, 228)',
+    muted: 'rgb(190, 190, 190)',
+  };
+}
+
+/** 从通透度 (0=实心界面, 100=壁纸最清晰) 推导各层参数 */
+function computeWallpaperEffectFromTransparency(transparency) {
+  const t = clampOpacityPercent(transparency, WALLPAPER_TRANSPARENCY_DEFAULT) / 100;
+  const isLight = isLightWallpaperTheme();
+  const surfaceOpacity = Math.round(100 - t * 94);
+  const overlayOpacity = Math.round(8 + t * 52);
+  const overlayTint = Math.round((isLight ? 1 : -1) * t * 55);
+  // 通透度越高，文字越快切到高对比色（70% 时约 95% 混合）
+  const textContrastMix = Math.min(100, Math.round(t * 100 + t * 35));
+  const textContrast = getWallpaperContrastTextColors(isLight);
+  return {
+    surfaceOpacity,
+    overlayOpacity,
+    overlayTint,
+    textContrastMix,
+    textContrast,
+    textOpacity: 100,
+  };
+}
+
+function deriveTransparencyFromLegacy(value) {
+  if (value?.transparency != null) {
+    return clampOpacityPercent(value.transparency, WALLPAPER_TRANSPARENCY_DEFAULT);
+  }
+  const surface = clampOpacityPercent(value?.surfaceOpacity, 92);
+  return clampOpacityPercent(Math.round((100 - surface) / 0.94), WALLPAPER_TRANSPARENCY_DEFAULT);
+}
+
+function normalizeBackgroundBlur(value) {
+  if (value?.blur === false || value?.blurPx === 0) return 0;
+  if (value?.blur === true) return WALLPAPER_BLUR_DEFAULT;
+  const px = clampBlurPx(value?.blurPx, 0);
+  return px > 0 ? px : 0;
+}
+
 function normalizeBackground(value) {
-  if (!value || typeof value !== 'object') return { type: 'none' };
+  const transparency = deriveTransparencyFromLegacy(value);
+  const blurPx = normalizeBackgroundBlur(value);
+  const effect = computeWallpaperEffectFromTransparency(transparency);
+  const wallpaperFields = {
+    transparency,
+    blurPx,
+    surfaceOpacity: effect.surfaceOpacity,
+    textOpacity: effect.textOpacity,
+    overlayOpacity: effect.overlayOpacity,
+    overlayTint: effect.overlayTint,
+    dimOpacity: effect.overlayOpacity,
+  };
+  if (!value || typeof value !== 'object') {
+    return { type: 'none', ...wallpaperFields };
+  }
   if (value.type === 'preset' && value.id && BACKGROUND_PRESETS.some((p) => p.id === value.id)) {
-    return { type: 'preset', id: value.id };
+    return { type: 'preset', id: value.id, ...wallpaperFields };
   }
   if (value.type === 'custom' && value.id && typeof value.id === 'string') {
-    return { type: 'custom', id: value.id };
+    return { type: 'custom', id: value.id, ...wallpaperFields };
   }
-  return { type: 'none' };
+  return { type: 'none', ...wallpaperFields };
 }
+
+function clampOpacityPercent(value, fallback = 100) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, n));
+}
+
+function clampBlurPx(value, fallback = 0) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(WALLPAPER_BLUR_MAX, n));
+}
+
+function blurPxToPercent(blurPx) {
+  const px = clampBlurPx(blurPx, 0);
+  return Math.round((px / WALLPAPER_BLUR_MAX) * 100);
+}
+
+function blurPercentToPx(percent) {
+  const p = clampOpacityPercent(percent, 0);
+  return Math.round((p / 100) * WALLPAPER_BLUR_MAX);
+}
+
+function formatBlurPercentLabel(percent) {
+  return `${clampOpacityPercent(percent, 0)}%`;
+}
+
+function clampOverlayTint(value, fallback = 0) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(-100, Math.min(100, n));
+}
+
+const WALLPAPER_SURFACE_THEME_VARS = [
+  'bg-primary', 'bg-secondary', 'bg-tertiary', 'bg-hover',
+  'surface-panel', 'surface-base', 'surface-raised', 'surface-hover', 'surface-accent-soft',
+];
+
+const WALLPAPER_TEXT_THEME_VARS = ['text-primary', 'text-secondary', 'text-muted'];
 
 function readBackgroundSettings() {
   if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
@@ -80,15 +193,208 @@ function readBackgroundSettings() {
     const raw = localStorage.getItem(BACKGROUND_KEY);
     if (raw) return normalizeBackground(JSON.parse(raw));
   } catch { /* ignore */ }
-  return { type: 'none' };
+  return normalizeBackground({ type: 'none' });
 }
 
 function writeBackgroundSettings(bg) {
-  const normalized = normalizeBackground(bg);
+  const current = readBackgroundSettings();
+  const merged = { ...current, ...bg };
+  const normalized = normalizeBackground(merged);
   if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     uiSetGlobal('background', normalized);
   }
   localStorage.setItem(BACKGROUND_KEY, JSON.stringify(normalized));
+}
+
+function writeBackgroundOpacity(partial) {
+  writeBackgroundSettings(partial);
+  applyWallpaper();
+}
+
+function cacheThemeVarsForWallpaper(root) {
+  const htmlStyle = getComputedStyle(document.documentElement);
+  WALLPAPER_SURFACE_THEME_VARS.forEach((name) => {
+    root.style.setProperty(`--theme-${name}`, htmlStyle.getPropertyValue(`--${name}`).trim());
+  });
+  WALLPAPER_TEXT_THEME_VARS.forEach((name) => {
+    root.style.setProperty(`--theme-${name}`, htmlStyle.getPropertyValue(`--${name}`).trim());
+  });
+  root.style.setProperty('--theme-accent', htmlStyle.getPropertyValue('--accent').trim());
+}
+
+function clearWallpaperTextContrastVars(el) {
+  el.style.removeProperty('--wp-text-contrast-mix');
+  el.style.removeProperty('--wp-text-primary');
+  el.style.removeProperty('--wp-text-secondary');
+  el.style.removeProperty('--wp-text-muted');
+}
+
+let wallpaperColorProbe = null;
+
+function parseCssColorToRgb(colorStr) {
+  if (!colorStr) return null;
+  if (!wallpaperColorProbe) {
+    wallpaperColorProbe = document.createElement('span');
+    wallpaperColorProbe.style.cssText = 'position:fixed;left:-9999px;visibility:hidden;pointer-events:none';
+    document.body.appendChild(wallpaperColorProbe);
+  }
+  wallpaperColorProbe.style.color = colorStr;
+  const computed = getComputedStyle(wallpaperColorProbe).color;
+  const m = computed.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (!m) return null;
+  return { r: +m[1], g: +m[2], b: +m[3] };
+}
+
+function blendWallpaperTextColor(themeColorStr, contrastColorStr, mixPercent) {
+  const theme = parseCssColorToRgb(themeColorStr);
+  const contrast = parseCssColorToRgb(contrastColorStr);
+  if (!contrast) return contrastColorStr;
+  if (!theme || mixPercent <= 0) return themeColorStr;
+  if (mixPercent >= 100) return contrastColorStr;
+  const t = mixPercent / 100;
+  const r = Math.round(theme.r * (1 - t) + contrast.r * t);
+  const g = Math.round(theme.g * (1 - t) + contrast.g * t);
+  const b = Math.round(theme.b * (1 - t) + contrast.b * t);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function applyWallpaperTextContrastVars(el, effect) {
+  if (!effect?.textContrast) return;
+  const mix = effect.textContrastMix;
+  el.style.setProperty('--wp-text-contrast-mix', `${mix}%`);
+  const htmlStyle = getComputedStyle(document.documentElement);
+  const themePrimary = el.style.getPropertyValue('--theme-text-primary').trim()
+    || htmlStyle.getPropertyValue('--text-primary').trim();
+  const themeSecondary = el.style.getPropertyValue('--theme-text-secondary').trim()
+    || htmlStyle.getPropertyValue('--text-secondary').trim();
+  const themeMuted = el.style.getPropertyValue('--theme-text-muted').trim()
+    || htmlStyle.getPropertyValue('--text-muted').trim();
+  el.style.setProperty(
+    '--wp-text-primary',
+    blendWallpaperTextColor(themePrimary, effect.textContrast.primary, mix),
+  );
+  el.style.setProperty(
+    '--wp-text-secondary',
+    blendWallpaperTextColor(themeSecondary, effect.textContrast.secondary, mix),
+  );
+  el.style.setProperty(
+    '--wp-text-muted',
+    blendWallpaperTextColor(themeMuted, effect.textContrast.muted, mix),
+  );
+}
+
+function clearWallpaperThemeCache(root) {
+  WALLPAPER_SURFACE_THEME_VARS.forEach((name) => root.style.removeProperty(`--theme-${name}`));
+  WALLPAPER_TEXT_THEME_VARS.forEach((name) => root.style.removeProperty(`--theme-${name}`));
+  root.style.removeProperty('--theme-accent');
+  root.style.removeProperty('--wp-surface-opacity');
+  root.style.removeProperty('--wp-dim-opacity');
+  root.style.removeProperty('--wp-overlay-color');
+  root.style.removeProperty('--wp-blur');
+  clearWallpaperTextContrastVars(root);
+  root.classList.remove('has-wallpaper-blur', 'wp-text-legibility');
+  applyWallpaperBodyLayer(false);
+}
+
+function getWallpaperSurfaceStyleEl() {
+  const root = document.querySelector('.app-root');
+  if (root?.classList.contains('has-wallpaper')) {
+    return document.getElementById('app-layout') || root;
+  }
+  return document.documentElement;
+}
+
+/** 将 CSS 变量解析为 rgb/rgba（Monaco、xterm 等不支持 color-mix 字面量） */
+function resolveWallpaperCssColor(cssVar, fallback, property = 'color') {
+  const host = getWallpaperSurfaceStyleEl();
+  if (!host) return fallback;
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:fixed;left:-9999px;visibility:hidden;pointer-events:none';
+  if (property === 'background') {
+    probe.style.backgroundColor = `var(${cssVar})`;
+  } else {
+    probe.style.color = `var(${cssVar})`;
+  }
+  host.appendChild(probe);
+  const style = getComputedStyle(probe);
+  const resolved = property === 'background' ? style.backgroundColor : style.color;
+  host.removeChild(probe);
+  if (!resolved || resolved === 'transparent' || resolved === 'rgba(0, 0, 0, 0)') {
+    return fallback;
+  }
+  return resolved;
+}
+
+function applyWallpaperBodyLayer(active, surface = 92, effect = null) {
+  const body = document.body;
+  if (!active) {
+    body.classList.remove('app-wallpaper-active');
+    body.style.removeProperty('--wp-surface-opacity');
+    WALLPAPER_SURFACE_THEME_VARS.forEach((name) => body.style.removeProperty(`--theme-${name}`));
+    WALLPAPER_TEXT_THEME_VARS.forEach((name) => body.style.removeProperty(`--theme-${name}`));
+    body.style.removeProperty('--theme-accent');
+    clearWallpaperTextContrastVars(body);
+    return;
+  }
+  cacheThemeVarsForWallpaper(body);
+  body.classList.add('app-wallpaper-active');
+  body.style.setProperty('--wp-surface-opacity', `${surface}%`);
+  if (effect) applyWallpaperTextContrastVars(body, effect);
+}
+
+function syncWallpaperDependentSurfaces() {
+  requestAnimationFrame(() => {
+    if (typeof syncMonacoEditorThemes === 'function') syncMonacoEditorThemes();
+    if (typeof applyTerminalThemes === 'function') applyTerminalThemes();
+  });
+}
+
+function computeWallpaperOverlayBackground(tint) {
+  const t = clampOverlayTint(tint, 0);
+  if (t === 0) return 'var(--theme-bg-primary)';
+  if (t < 0) {
+    return `color-mix(in srgb, #000 ${Math.abs(t)}%, var(--theme-bg-primary))`;
+  }
+  return `color-mix(in srgb, #fff ${t}%, var(--theme-bg-primary))`;
+}
+
+function applyWallpaperOpacity(root, bg) {
+  cacheThemeVarsForWallpaper(root);
+  const effect = computeWallpaperEffectFromTransparency(bg.transparency ?? WALLPAPER_TRANSPARENCY_DEFAULT);
+  const surface = effect.surfaceOpacity;
+  const blur = clampBlurPx(bg.blurPx, 0);
+  const overlayOpacity = effect.overlayOpacity / 100;
+  const overlayTint = effect.overlayTint;
+  root.style.setProperty('--wp-surface-opacity', `${surface}%`);
+  applyWallpaperTextContrastVars(root, effect);
+  root.classList.toggle('wp-text-legibility', effect.textContrastMix >= 10);
+  root.style.setProperty('--wp-overlay-color', computeWallpaperOverlayBackground(overlayTint));
+  root.style.setProperty('--wp-dim-opacity', String(overlayOpacity));
+  root.style.setProperty('--wp-blur', `${blur}px`);
+  root.classList.toggle('has-wallpaper-blur', blur > 0);
+  applyWallpaperBodyLayer(true, surface, effect);
+  syncWallpaperDependentSurfaces();
+}
+
+function syncBackgroundOpacityWrapVisibility() {
+  const wrap = document.getElementById('settings-background-opacity-wrap');
+  const bg = readBackgroundSettings();
+  if (wrap) wrap.classList.toggle('hidden', bg.type === 'none');
+}
+
+function syncBackgroundOpacityControls() {
+  const bg = readBackgroundSettings();
+  const transparencyEl = document.getElementById('settings-background-transparency');
+  const blurEl = document.getElementById('settings-background-blur');
+  const transparencyOut = document.getElementById('settings-background-transparency-value');
+  const blurOut = document.getElementById('settings-background-blur-value');
+  const transparency = deriveTransparencyFromLegacy(bg);
+  const blurPercent = blurPxToPercent(bg.blurPx);
+  if (transparencyEl) transparencyEl.value = String(transparency);
+  if (blurEl) blurEl.value = String(blurPercent);
+  if (transparencyOut) transparencyOut.textContent = `${transparency}%`;
+  if (blurOut) blurOut.textContent = formatBlurPercentLabel(blurPercent);
+  syncBackgroundOpacityWrapVisibility();
 }
 
 function buildBackgroundImageUrl(bg) {
@@ -116,12 +422,17 @@ function applyWallpaper() {
   const url = buildBackgroundImageUrl(bg);
   if (!url) {
     root.classList.remove('has-wallpaper');
+    clearWallpaperThemeCache(root);
     el.style.backgroundImage = '';
+    syncBackgroundOpacityWrapVisibility();
+    syncWallpaperDependentSurfaces();
     return;
   }
 
   root.classList.add('has-wallpaper');
   el.style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`;
+  applyWallpaperOpacity(root, bg);
+  syncBackgroundOpacityWrapVisibility();
 }
 
 function showBackgroundMsg(message, type = 'error') {
@@ -253,6 +564,7 @@ function renderBackgroundGrid() {
       customGrid.innerHTML = '';
     }
   }
+  syncBackgroundOpacityControls();
 }
 
 async function syncBackgroundPanel() {
@@ -263,6 +575,7 @@ async function syncBackgroundPanel() {
     applyWallpaper();
   }
   renderBackgroundGrid();
+  syncBackgroundOpacityControls();
   showBackgroundMsg('');
 }
 
@@ -756,6 +1069,20 @@ function bindSettingsEvents() {
     if (file) uploadBackgroundFile(file);
   });
 
+  document.getElementById('settings-background-transparency')?.addEventListener('input', (e) => {
+    const v = clampOpacityPercent(e.target.value, WALLPAPER_TRANSPARENCY_DEFAULT);
+    const out = document.getElementById('settings-background-transparency-value');
+    if (out) out.textContent = `${v}%`;
+    writeBackgroundOpacity({ transparency: v });
+  });
+
+  document.getElementById('settings-background-blur')?.addEventListener('input', (e) => {
+    const percent = clampOpacityPercent(e.target.value, 0);
+    const out = document.getElementById('settings-background-blur-value');
+    if (out) out.textContent = formatBlurPercentLabel(percent);
+    writeBackgroundOpacity({ blurPx: blurPercentToPx(percent) });
+  });
+
   document.getElementById('settings-clear-cache-btn')?.addEventListener('click', clearUiCache);
   document.getElementById('settings-backup-save-btn')?.addEventListener('click', saveBackupSettings);
   document.getElementById('settings-backup-run-btn')?.addEventListener('click', runBackupNow);
@@ -776,9 +1103,12 @@ document.addEventListener('localechange', () => {
   populateFontSizeSelect();
   renderThemeGrid();
   renderBackgroundGrid();
+  syncBackgroundOpacityControls();
 });
 
 applyPreferences();
 bindSettingsEvents();
 
 window.applyWallpaper = applyWallpaper;
+window.getWallpaperSurfaceStyleEl = getWallpaperSurfaceStyleEl;
+window.resolveWallpaperCssColor = resolveWallpaperCssColor;

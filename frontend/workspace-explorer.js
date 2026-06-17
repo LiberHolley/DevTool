@@ -2,7 +2,7 @@
 
 const WORKSPACE_EXPLORER_HTML = `
   <div class="code-sidebar-tabbar" role="tablist" aria-label="侧边栏">
-    <button type="button" class="code-sidebar-tab active" data-ws-sidebar-tab="explorer" role="tab" aria-selected="true" data-i18n="code.sidebar.explorer">资源管理器</button>
+    <button type="button" class="code-sidebar-tab active" data-ws-sidebar-tab="explorer" role="tab" aria-selected="true" data-i18n="code.sidebar.explorer">文件</button>
     <button type="button" class="code-sidebar-tab" data-ws-sidebar-tab="search" role="tab" aria-selected="false" data-i18n="code.sidebar.search">搜索</button>
   </div>
   <div class="code-sidebar-panel ws-explorer-panel" data-ws-panel="explorer" role="tabpanel">
@@ -395,7 +395,14 @@ class WorkspaceExplorer {
 
   async createFile() {
     const root = this.getWorkspaceRoot();
-    if (!root) return;
+    if (!root) {
+      if (this.config.onNoWorkspace) {
+        await this.config.onNoWorkspace();
+      } else {
+        await showAlert(wsT('code.explorer.noWorkspace', '请先选择或创建工作区'));
+      }
+      return;
+    }
     const name = await showPrompt('', '', { title: '新文件', message: '新文件名' });
     if (!name?.trim()) return;
     const parent = this.createParentPath();
@@ -416,7 +423,14 @@ class WorkspaceExplorer {
 
   async createFolder() {
     const root = this.getWorkspaceRoot();
-    if (!root) return;
+    if (!root) {
+      if (this.config.onNoWorkspace) {
+        await this.config.onNoWorkspace();
+      } else {
+        await showAlert(wsT('code.explorer.noWorkspace', '请先选择或创建工作区'));
+      }
+      return;
+    }
     const name = await showPrompt('', '', { title: '新文件夹', message: '新文件夹名称' });
     if (!name?.trim()) return;
     const parent = this.createParentPath();

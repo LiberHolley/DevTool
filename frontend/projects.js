@@ -17,6 +17,7 @@ async function initProjects() {
   bindProjectEvents();
   renderProjectColorPicker();
   await whenUserSessionReady();
+  await loadProjects();
 }
 
 /** 等待项目加载完成后再访问 Git 等页面 */

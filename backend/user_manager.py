@@ -45,6 +45,7 @@ ACCOUNT_DELETION_GRACE_DAYS = 7
 
 _PASSWORD_PREFIX = "pbkdf2_sha256"
 _session_lock = threading.Lock()
+_registry_lock = threading.Lock()
 _sessions: dict[str, dict[str, Any]] = {}
 SESSIONS_FILE: Optional[Path] = None
 _deletion_scheduler_started = False
@@ -60,23 +61,63 @@ def init(data_root: Path) -> None:
     _load_sessions_from_disk()
 
 
-def _load_registry() -> dict:
-    if not REGISTRY_FILE or not REGISTRY_FILE.exists():
+def _parse_registry_payload(raw: str) -> dict:
+    text = (raw or "").strip()
+    if not text:
         return {"users": []}
-    with open(REGISTRY_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    if "users" not in data:
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        return {"users": []}
+    users = data.get("users")
+    if not isinstance(users, list):
         data["users"] = []
     return data
 
 
-def _save_registry(registry: dict) -> None:
+def _atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _load_registry_unlocked() -> dict:
+    if not REGISTRY_FILE or not REGISTRY_FILE.is_file():
+        return {"users": []}
+    try:
+        return _parse_registry_payload(REGISTRY_FILE.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        backup = REGISTRY_FILE.with_suffix(".json.bak")
+        if backup.is_file():
+            try:
+                data = _parse_registry_payload(backup.read_text(encoding="utf-8"))
+                _atomic_write_json(REGISTRY_FILE, {"users": data.get("users", [])})
+                return data
+            except (json.JSONDecodeError, OSError):
+                pass
+        return {"users": []}
+
+
+def _load_registry() -> dict:
+    with _registry_lock:
+        return _load_registry_unlocked()
+
+
+def _save_registry_unlocked(registry: dict) -> None:
     if not REGISTRY_FILE:
         raise RuntimeError("user_manager not initialized")
-    USERS_ROOT.mkdir(parents=True, exist_ok=True)
     payload = {"users": registry.get("users", [])}
-    with open(REGISTRY_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    if REGISTRY_FILE.is_file():
+        try:
+            shutil.copy2(REGISTRY_FILE, REGISTRY_FILE.with_suffix(".json.bak"))
+        except OSError:
+            pass
+    _atomic_write_json(REGISTRY_FILE, payload)
+
+
+def _save_registry(registry: dict) -> None:
+    with _registry_lock:
+        _save_registry_unlocked(registry)
 
 
 def _find_user(registry: dict, user_id: str) -> Optional[dict]:
@@ -385,8 +426,7 @@ def _persist_sessions() -> None:
     with _session_lock:
         snapshot = dict(_sessions)
     try:
-        with open(SESSIONS_FILE, "w", encoding="utf-8") as f:
-            json.dump({"sessions": snapshot}, f, ensure_ascii=False, indent=2)
+        _atomic_write_json(SESSIONS_FILE, {"sessions": snapshot})
     except OSError:
         pass
 

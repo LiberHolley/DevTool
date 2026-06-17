@@ -498,3 +498,5 @@ document.addEventListener('localechange', () => {
 });
 
 initHotkeys();
+
+if (typeof initUserGate === 'function') initUserGate();

@@ -1185,6 +1185,7 @@ function renderBoardTabs() {
     activeId: activeBoardId,
     getLabel: (b) => b.title || '未命名看板',
     emptyLabel: '点击 + 新建看板',
+    scrollKey: 'scroll.boards_tabs',
   });
   bindEntityTabClicks(container, {
     onSwitch: (id) => switchBoard(id),

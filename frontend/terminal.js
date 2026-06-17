@@ -267,15 +267,23 @@ class TerminalPtyClient {
   }
 
   getXtermTheme() {
-    const s = getComputedStyle(document.documentElement);
-    const pick = (name, fallback) => {
+    const resolve = typeof resolveWallpaperCssColor === 'function'
+      ? resolveWallpaperCssColor
+      : null;
+    const styleEl = typeof getWallpaperSurfaceStyleEl === 'function'
+      ? getWallpaperSurfaceStyleEl()
+      : document.documentElement;
+    const s = getComputedStyle(styleEl);
+    const pick = (name, fallback, property = 'color') => {
+      if (resolve) return resolve(name, fallback, property);
       const v = s.getPropertyValue(name).trim();
       return v || fallback;
     };
-    const bg = pick('--terminal-bg', pick('--surface-base', '#0f1117'));
+    const bg = pick('--terminal-bg', pick('--surface-base', '#0f1117', 'background'), 'background');
+    const fg = pick('--text-primary', pick('--terminal-fg', '#f0f6fc'), 'color');
     return {
       background: bg,
-      foreground: pick('--terminal-fg', '#f0f6fc'),
+      foreground: fg,
       cursor: pick('--terminal-cursor', pick('--accent', '#58a6ff')),
       cursorAccent: bg,
       selectionBackground: pick('--terminal-selection', '#3a4048'),

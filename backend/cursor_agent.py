@@ -29,6 +29,7 @@ _pepper_path: Optional[Path] = None
 _pepper_lock = threading.Lock()
 _active_chat_lock = threading.Lock()
 _active_chats: dict[str, dict[str, Any]] = {}
+_config_lock = threading.RLock()
 
 CURSOR_API_BASE = "https://api.cursor.com"
 CURSOR_HTTP_TIMEOUT = 30.0
@@ -171,24 +172,26 @@ def _key_hint(api_key: str) -> str:
 
 def _load_config(user_id: str) -> dict[str, Any]:
     path = get_user_data_dir() / _CONFIG_NAME
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
+    with _config_lock:
+        if not path.is_file():
             return {}
-        data.pop("sessions", None)
-        return data
-    except (json.JSONDecodeError, OSError):
-        return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return {}
+            data.pop("sessions", None)
+            return data
+        except (json.JSONDecodeError, OSError):
+            return {}
 
 
 def _save_config(user_id: str, data: dict[str, Any]) -> None:
     path = get_user_data_dir() / _CONFIG_NAME
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = dict(data)
-    payload.pop("sessions", None)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _config_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = dict(data)
+        payload.pop("sessions", None)
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _session_store_key(cwd: str) -> str:
@@ -841,13 +844,8 @@ def _sync_cursor_user_settings_for_agent(proxy_cfg: Mapping[str, Any]) -> None:
     if _proxy_enabled(proxy_cfg):
         settings.update(_proxy_user_settings_payload(proxy_cfg))
     else:
-        if settings.get("http.proxy") == proxy_url:
-            settings.pop("http.proxy", None)
-            settings.pop("http.proxySupport", None)
-            settings.pop("http.proxyStrictSSL", None)
-        existing = settings.get("cursor.proxy")
-        if isinstance(existing, dict):
-            existing["enabled"] = False
+        for key in ("http.proxy", "http.proxySupport", "http.proxyStrictSSL", "cursor.proxy"):
+            settings.pop(key, None)
     _write_cursor_user_settings(settings)
 
 
@@ -971,11 +969,10 @@ def set_proxy_config(
         proxy_cfg["gpt_only"] = bool(gpt_only)
     cfg["proxy"] = proxy_cfg
     _save_config(user_id, cfg)
-    if proxy_cfg.get("enabled"):
-        try:
-            _sync_cursor_proxy_to_user_settings(proxy_cfg)
-        except OSError as exc:
-            logger.warning("Failed to sync Cursor proxy settings: %s", exc)
+    try:
+        _sync_cursor_proxy_to_user_settings(proxy_cfg)
+    except OSError as exc:
+        logger.warning("Failed to sync Cursor proxy settings: %s", exc)
     return get_account_status()
 
 

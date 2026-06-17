@@ -1010,14 +1010,21 @@ function renderGateLoginSelect(users, isLocal = true) {
 async function enterUserSession(userHint) {
   hideUserGate();
   hideSetPasswordGate();
-  setSidebarUserName(null);
+  const hintName = userHint?.name || (typeof getActiveUserName === 'function' ? getActiveUserName() : '');
+  setSidebarUserName(hintName || null);
   if (typeof loadUiState === 'function') await loadUiState();
   if (typeof applyUserLocale === 'function') {
     await applyUserLocale(userHint);
   } else if (typeof syncLocaleFromUiState === 'function') {
     syncLocaleFromUiState();
   }
-  if (typeof applyPreferences === 'function') applyPreferences();
+  if (typeof applyPreferences === 'function') {
+    try {
+      applyPreferences();
+    } catch (e) {
+      console.error('应用偏好设置失败:', e);
+    }
+  }
   if (typeof applySidebarFromUiState === 'function') applySidebarFromUiState();
   if (typeof loadProjects === 'function') await loadProjects();
   if (typeof restoreActivePage === 'function') await restoreActivePage();
@@ -1638,4 +1645,3 @@ function bindUserDeleteAccountModal() {
 }
 
 bindUsersPageEvents();
-initUserGate();

@@ -558,12 +558,14 @@ async function api(path, options = {}) {
     }
     const isVaultAuthPath = path.startsWith('/vault/');
     const isGalleryAuthPath = path.startsWith('/gallery/');
+    const isCursorAuthPath = path.startsWith('/cursor/');
     if (
       res.status === 401
       && !path.startsWith('/users/login')
       && !path.startsWith('/users/import')
       && !isVaultAuthPath
       && !isGalleryAuthPath
+      && !isCursorAuthPath
     ) {
       if (token) setSessionToken(null);
       const gate = document.getElementById('user-gate');

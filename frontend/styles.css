@@ -295,6 +295,13 @@ pre,
 
 .app-root.has-wallpaper .app-wallpaper {
   opacity: 1;
+  filter: blur(var(--wp-blur, 0px));
+  transform: scale(1);
+  transition: opacity 0.3s ease, filter 0.25s ease, transform 0.25s ease;
+}
+
+.app-root.has-wallpaper.has-wallpaper-blur .app-wallpaper {
+  transform: scale(1.08);
 }
 
 .app-root.has-wallpaper::after {
@@ -303,8 +310,118 @@ pre,
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: var(--bg-primary);
-  opacity: 0.68;
+  background: var(--wp-overlay-color, var(--theme-bg-primary, var(--bg-primary)));
+  opacity: var(--wp-dim-opacity, 0);
+  transition: opacity 0.25s ease, background 0.25s ease;
+}
+
+.app-root.has-wallpaper,
+body.app-wallpaper-active {
+  --bg-primary: color-mix(in srgb, var(--theme-bg-primary) var(--wp-surface-opacity, 92%), transparent);
+  --bg-secondary: color-mix(in srgb, var(--theme-bg-secondary) var(--wp-surface-opacity, 92%), transparent);
+  --bg-tertiary: color-mix(in srgb, var(--theme-bg-tertiary) var(--wp-surface-opacity, 92%), transparent);
+  --bg-hover: color-mix(in srgb, var(--theme-bg-hover) var(--wp-surface-opacity, 92%), transparent);
+  --surface-panel: color-mix(in srgb, var(--theme-surface-panel) var(--wp-surface-opacity, 92%), transparent);
+  --surface-base: color-mix(in srgb, var(--theme-surface-base) var(--wp-surface-opacity, 92%), transparent);
+  --surface-raised: color-mix(in srgb, var(--theme-surface-raised) var(--wp-surface-opacity, 92%), transparent);
+  --surface-hover: color-mix(in srgb, var(--theme-surface-hover) var(--wp-surface-opacity, 92%), transparent);
+  --surface-accent-soft: color-mix(in srgb, var(--theme-surface-accent-soft) var(--wp-surface-opacity, 92%), transparent);
+  --terminal-bg: var(--surface-base);
+  --terminal-fg: var(--text-primary);
+  --text-primary: var(--wp-text-primary, var(--theme-text-primary));
+  --text-secondary: var(--wp-text-secondary, var(--theme-text-secondary));
+  --text-muted: var(--wp-text-muted, var(--theme-text-muted));
+}
+
+.app-root.has-wallpaper.wp-text-legibility {
+  color: var(--text-primary);
+}
+
+.app-root.has-wallpaper.wp-text-legibility .nav-item.active {
+  color: var(--text-primary);
+}
+
+.app-root.has-wallpaper.wp-text-legibility .nav-item.active .nav-icon {
+  color: var(--accent);
+}
+
+.app-root.has-wallpaper.wp-text-legibility :is(
+  .subtab-item.active,
+  .entity-tab.active,
+  .note-tab.active,
+  .git-repo-tab.active,
+  .git-file-tab.active,
+  .cursor-editor-tab.active,
+  .code-sidebar-tab.active
+) {
+  color: var(--text-primary);
+}
+
+.app-root.has-wallpaper.wp-text-legibility .cursor-tree-chevron,
+.app-root.has-wallpaper.wp-text-legibility .git-diff-file-toggle {
+  color: var(--text-muted);
+}
+
+.app-root.has-wallpaper.wp-text-legibility .cursor-sidebar-action,
+.app-root.has-wallpaper.wp-text-legibility .repo-tab-add,
+.app-root.has-wallpaper.wp-text-legibility .ws-new-file-btn,
+.app-root.has-wallpaper.wp-text-legibility .ws-new-folder-btn,
+.app-root.has-wallpaper.wp-text-legibility .ws-refresh-tree-btn {
+  color: var(--text-primary);
+}
+
+.app-root.has-wallpaper.wp-text-legibility .form-hint,
+.app-root.has-wallpaper.wp-text-legibility .settings-range-hint,
+.app-root.has-wallpaper.wp-text-legibility .settings-section-hint {
+  color: var(--text-muted);
+}
+
+.code-explorer-sidebar.workspace-explorer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+body.app-wallpaper-active {
+  color: var(--text-primary);
+}
+
+.app-root.has-wallpaper .modal-backdrop {
+  background: color-mix(in srgb, var(--theme-bg-primary) 62%, transparent);
+}
+
+body.app-wallpaper-active .command-palette-backdrop {
+  background: color-mix(in srgb, var(--theme-bg-primary) 55%, transparent);
+}
+
+.app-root.has-wallpaper .terminal-xterm-host .xterm-viewport {
+  background-color: transparent !important;
+}
+
+.app-root.has-wallpaper .app :is(
+  .nav-icon,
+  .logo-icon,
+  .logo-action-icon,
+  .logo-action-glyph,
+  .sidebar-user-icon,
+  .project-color-dot
+) {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+.app-root.has-wallpaper.wp-text-legibility .app :is(
+  .nav-icon,
+  .logo-icon,
+  .logo-action-icon,
+  .logo-action-glyph,
+  .sidebar-user-icon
+) {
+  color: var(--text-primary);
+}
+
+.app-root.has-wallpaper .nav-item.active .nav-icon {
+  color: var(--theme-accent, var(--accent));
 }
 
 .app-root > .remote-access-banner,
@@ -1213,6 +1330,75 @@ pre,
 .settings-background-delete:hover {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, var(--surface-overlay));
+}
+
+.settings-background-opacity-wrap {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-range-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-range-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-range-label-row label {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.settings-range-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 3ch;
+  text-align: right;
+}
+
+.settings-range-input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.settings-range-tint-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-range-tint-row .settings-range-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-range-tint-end {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 14px;
+  text-align: center;
+}
+
+.settings-range-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.settings-range-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .settings-section-hint {
@@ -6234,8 +6420,17 @@ body.code-bottom-resizing {
   flex-shrink: 0;
 }
 
-.cursor-shell.is-disabled .cursor-workbench {
+.cursor-shell.is-disabled .code-center-stack,
+.cursor-shell.is-disabled .knowledge-center-stack {
   pointer-events: none;
+  user-select: none;
+  opacity: 0.45;
+}
+
+.cursor-workbench.is-empty .code-center-stack,
+.cursor-workbench.is-empty .knowledge-center-stack {
+  pointer-events: none;
+  user-select: none;
   opacity: 0.45;
 }
 
@@ -6266,8 +6461,14 @@ body.code-bottom-resizing {
 }
 
 .cursor-workbench.is-empty {
-  opacity: 0.45;
-  pointer-events: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cursor-workbench.is-empty .code-explorer-sidebar,
+.cursor-workbench.is-empty .code-explorer-sidebar.workspace-explorer {
+  pointer-events: auto;
+  opacity: 1;
 }
 
 .cursor-activity-bar {
@@ -6345,9 +6546,15 @@ body.code-bottom-resizing {
 .cursor-sidebar-action {
   border: none;
   background: transparent;
-  color: inherit;
+  color: var(--text-secondary);
   cursor: pointer;
-  font-size: 14px;
+  font-size: 16px;
+  line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -6375,6 +6582,15 @@ body.code-bottom-resizing {
   flex-shrink: 0;
   height: var(--tab-strip-height);
   min-height: var(--tab-strip-height);
+  overflow: hidden;
+}
+
+.code-sidebar-tabbar .code-sidebar-tab {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  text-align: center;
+  justify-content: center;
 }
 
 .code-sidebar-panel {
@@ -6849,56 +7065,33 @@ body.code-bottom-resizing {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  background: var(--surface-raised);
+  min-height: var(--tab-strip-height);
+  height: var(--tab-strip-height);
+  background: var(--bg-tertiary);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   padding-right: 8px;
-}
-
-:is([data-theme="light"], [data-theme="soft"]) .cursor-editor-toolbar {
-  background: var(--surface-raised);
-  border-bottom-color: var(--border);
+  overflow: hidden;
 }
 
 .cursor-editor-tabs {
   position: relative;
   display: flex;
   flex: 1;
+  align-items: center;
   min-width: 0;
   overflow-x: auto;
-  height: 36px;
+  overflow-y: hidden;
+  height: 100%;
   scrollbar-width: thin;
 }
 
 .cursor-tabs-empty {
-  padding: 0 12px;
-  font-size: 0.86em;
+  padding: 0 14px;
+  font-size: 12px;
   color: var(--text-muted);
-  line-height: 36px;
-}
-
-.cursor-editor-tab {
-  display: flex;
-  align-items: center;
-  height: 36px;
-  max-width: 200px;
-  background: var(--surface-raised);
-  border-right: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.cursor-editor-tab.active {
-  background: var(--surface-base);
-}
-
-:is([data-theme="light"], [data-theme="soft"]) .cursor-editor-tab {
-  background: var(--surface-raised);
-  border-right-color: var(--border);
-}
-
-:is([data-theme="light"], [data-theme="soft"]) .cursor-editor-tab.active {
-  background: var(--surface-base);
+  line-height: var(--tab-strip-height);
+  white-space: nowrap;
 }
 
 .cursor-editor-tab-btn {
@@ -6907,22 +7100,20 @@ body.code-bottom-resizing {
   gap: 4px;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: inherit;
   cursor: pointer;
-  padding: 0 8px;
-  max-width: 170px;
-  font-size: 13px;
-}
-
-.cursor-editor-tab.active .cursor-editor-tab-btn {
-  color: var(--text-primary);
-}
-
-:is([data-theme="light"], [data-theme="soft"]) .cursor-editor-tab.active .cursor-editor-tab-btn {
-  color: var(--text-primary);
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
 }
 
 .cursor-tab-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6931,6 +7122,7 @@ body.code-bottom-resizing {
 .cursor-tab-dirty {
   color: var(--text-secondary);
   font-size: 10px;
+  flex-shrink: 0;
 }
 
 .cursor-editor-tab-close {
@@ -7231,6 +7423,23 @@ body.cursor-chat-resizing {
   max-width: 100%;
 }
 
+.cursor-chat-message-role {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--surface-panel);
+  padding: 4px 4px 6px;
+  margin: 0;
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.cursor-chat-message.user .cursor-chat-message-role {
+  text-align: right;
+}
+
 .cursor-chat-message.user {
   align-self: flex-end;
   max-width: 92%;
@@ -7241,10 +7450,21 @@ body.cursor-chat-resizing {
   max-width: 100%;
 }
 
-.cursor-chat-message-role {
-  font-size: 11px;
-  color: var(--text-muted);
-  padding: 0 4px;
+.cursor-chat-user-text {
+  white-space: pre-wrap;
+}
+
+.cursor-chat-message.user .cursor-chat-bubble:not(:hover):not(.is-expanded) .cursor-chat-user-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.cursor-chat-message.user .cursor-chat-bubble:hover,
+.cursor-chat-message.user .cursor-chat-bubble.is-expanded {
+  position: relative;
+  z-index: 3;
 }
 
 .cursor-chat-bubble {
@@ -10828,33 +11048,6 @@ body.cursor-chat-resizing {
   overflow: hidden;
 }
 
-.launchpad-tile-edit {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 999px;
-  background: var(--surface-overlay);
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.12s, color 0.12s, background 0.12s;
-}
-
-.launchpad-tile-custom:hover .launchpad-tile-edit,
-.launchpad-tile-edit:focus-visible {
-  opacity: 1;
-}
-
-.launchpad-tile-edit:hover {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface-overlay));
-}
-
 .launchpad-shortcut-command {
   min-height: 72px;
   resize: vertical;
@@ -13207,7 +13400,7 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   overflow: hidden;
 }
 
-:is(.subtab-list, .entity-tabs-list, .note-tabs-list, .git-repo-tabs-list, .board-tabs-list, .gallery-tabs-list) {
+:is(.subtab-list, .entity-tabs-list, .note-tabs-list, .git-repo-tabs-list, .board-tabs-list, .gallery-tabs-list, .cursor-editor-tabs) {
   position: relative;
   display: flex;
   flex: 1;
@@ -13219,7 +13412,7 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   scrollbar-width: thin;
 }
 
-:is(.subtab-item, .entity-tab, .note-tab, .git-repo-tab, .git-file-tab) {
+:is(.subtab-item, .entity-tab, .note-tab, .git-repo-tab, .git-file-tab, .cursor-editor-tab, .code-sidebar-tab) {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -13239,53 +13432,18 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   transition: background 0.1s, color 0.1s;
 }
 
-:is(.subtab-item, .entity-tab, .note-tab, .git-repo-tab, .git-file-tab):hover {
+:is(.subtab-item, .entity-tab, .note-tab, .git-repo-tab, .git-file-tab, .cursor-editor-tab, .code-sidebar-tab):hover {
   color: var(--text-primary);
   background: var(--bg-hover);
 }
 
-:is(.subtab-item, .entity-tab, .note-tab, .git-repo-tab, .git-file-tab).active {
+:is(.subtab-item, .entity-tab, .note-tab, .git-repo-tab, .git-file-tab, .cursor-editor-tab, .code-sidebar-tab).active {
   background: var(--bg-secondary);
   color: var(--text-primary);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-.code-sidebar-tab {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  height: var(--tab-strip-height);
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background 0.1s, color 0.1s;
-  flex: 1;
-  min-width: 0;
-  max-width: none;
-  gap: 0;
-  padding: 0 10px;
-  border-right: none;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  white-space: normal;
-  flex-shrink: 1;
-}
-
-.code-sidebar-tab:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-.code-sidebar-tab.active {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  box-shadow: inset 0 -2px 0 var(--accent);
-}
-
-:is(.subtab-title, .entity-tab-name, .note-tab-name, .git-repo-tab-name, .git-file-tab-name) {
+:is(.subtab-title, .entity-tab-name, .note-tab-name, .git-repo-tab-name, .git-file-tab-name, .cursor-tab-name) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -13308,6 +13466,11 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 2;
   transition: color 0.1s, background 0.1s;
 }
 
@@ -13316,7 +13479,7 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   color: var(--accent);
 }
 
-:is(.subtab-list-empty, .entity-tabs-empty, .note-tabs-empty, .repo-tabs-empty, .git-repo-tabs-empty, .board-tabs-empty, .gallery-tabs-empty, .git-file-tabs-empty, .git-file-tabs-loading) {
+:is(.subtab-list-empty, .entity-tabs-empty, .note-tabs-empty, .repo-tabs-empty, .git-repo-tabs-empty, .board-tabs-empty, .gallery-tabs-empty, .git-file-tabs-empty, .git-file-tabs-loading, .cursor-tabs-empty) {
   padding: 0 14px;
   font-size: 12px;
   color: var(--text-muted);

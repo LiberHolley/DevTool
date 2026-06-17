@@ -1378,6 +1378,17 @@ function renderFilesPanel(tab, panelEl) {
 
   applyFilesViewMode(panelEl, tab.viewMode);
   bindFilesPreviewChrome(panelEl);
+  const listWrap = panelEl.querySelector('.files-list-wrap');
+  if (listWrap && !listWrap.dataset.scrollPersistBound) {
+    listWrap.dataset.scrollPersistBound = '1';
+    listWrap.addEventListener('scroll', () => {
+      clearTimeout(listWrap._filesScrollTimer);
+      listWrap._filesScrollTimer = setTimeout(() => {
+        tab.listScrollTop = listWrap.scrollTop || 0;
+        persistFilesTab(tab);
+      }, 200);
+    }, { passive: true });
+  }
   loadFilesInPanel(tab, panelEl, tab.path || '');
 }
 
@@ -1528,6 +1539,9 @@ function renderFilesBreadcrumb(tab, panelEl, currentPath) {
 function persistFilesTab(tab) {
   ensureTabRootPath(tab);
   ensureTabTitle(tab);
+  const panelEl = filesTabManager?.panelsEl?.querySelector(`[data-id="${tab.id}"]`);
+  const wrap = panelEl?.querySelector('.files-list-wrap');
+  if (wrap) tab.listScrollTop = wrap.scrollTop || 0;
   filesTabManager.updateTab(tab.id, {
     path: tab.path,
     rootPath: tab.rootPath,
@@ -1536,6 +1550,7 @@ function persistFilesTab(tab) {
     historyIndex: tab.historyIndex,
     viewMode: tab.viewMode,
     selectedPath: tab.selectedPath,
+    listScrollTop: tab.listScrollTop || 0,
   });
 }
 
@@ -1704,6 +1719,12 @@ async function loadFilesInPanel(tab, panelEl, path) {
       bindFilesMasonryResize(panelEl);
     }
     loadFileThumbnails(panelEl, viewMode, data.entries);
+    const wrap = panelEl.querySelector('.files-list-wrap');
+    if (wrap && Number.isFinite(tab.listScrollTop) && tab.listScrollTop > 0) {
+      requestAnimationFrame(() => {
+        wrap.scrollTop = tab.listScrollTop;
+      });
+    }
   } catch (e) {
     list.innerHTML = `<div class="loading">错误: ${escapeHtml(e.message)}</div>`;
     renderFilesBreadcrumb(tab, panelEl, path);

@@ -670,6 +670,8 @@ function renderGalleryTabs() {
     getLabel: (album) => album.name,
     getTooltip: (album) => album.root_path || '',
     emptyLabel: gl('gallery.noAlbums', '暂无图库，点击 + 添加'),
+    scrollKey: 'scroll.gallery_tabs',
+    scrollScope: 'global',
   });
   bindEntityTabClicks(tabsEl, {
     onSwitch: (id) => switchGalleryAlbum(id),

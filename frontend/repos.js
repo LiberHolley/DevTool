@@ -491,6 +491,12 @@ function renderRepoTabs() {
     tab.addEventListener('click', () => switchRepo(tab.dataset.id));
   });
 
+  if (typeof bindTabStripScrollPersist === 'function') {
+    bindTabStripScrollPersist(container, 'scroll.repos_tabs');
+  } else if (typeof restoreTabStripScroll === 'function') {
+    restoreTabStripScroll(container);
+  }
+
   updateGitShellState();
 }
 
