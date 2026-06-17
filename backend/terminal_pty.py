@@ -318,7 +318,7 @@ async def pump_pty_output(
     if backlog:
         await send_bytes(backlog)
 
-    coalesce_s = 0.008
+    coalesce_s = 0.012
     ended = False
 
     while not ended:

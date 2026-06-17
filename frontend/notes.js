@@ -4,6 +4,7 @@ let notes = [];
 let activeNoteId = null;
 let saveTimer = null;
 let notesPageBound = false;
+let notesMdSyncDispose = null;
 let notePreviewOpen = false;
 
 const NOTE_PREVIEW_STORAGE_KEY = 'devtools_note_preview_open';
@@ -141,7 +142,7 @@ function parseTableAlignments(separatorLine) {
   });
 }
 
-function renderMarkdownTable(tableLines) {
+function renderMarkdownTable(tableLines, startLine = 0) {
   const headerCells = parseTableCells(tableLines[0]);
   if (!headerCells.length) return '';
   const alignments = parseTableAlignments(tableLines[1]);
@@ -161,7 +162,7 @@ function renderMarkdownTable(tableLines) {
     return `<tr>${tds}</tr>`;
   }).join('');
 
-  return `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+  return `<div class="md-table-wrap" data-md-line="${startLine}"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
 }
 
 function renderMarkdown(text) {
@@ -171,6 +172,7 @@ function renderMarkdown(text) {
   let html = '';
   let inCode = false;
   let codeBuf = [];
+  let codeStartLine = 0;
   let inList = null;
 
   const closeList = () => {
@@ -187,9 +189,10 @@ function renderMarkdown(text) {
         closeList();
         inCode = true;
         codeBuf = [];
+        codeStartLine = i;
       } else {
         inCode = false;
-        html += `<pre class="md-pre"><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`;
+        html += `<pre class="md-pre" data-md-line="${codeStartLine}"><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`;
       }
       continue;
     }
@@ -207,7 +210,7 @@ function renderMarkdown(text) {
         tableLines.push(lines[j]);
         j++;
       }
-      html += renderMarkdownTable(tableLines);
+      html += renderMarkdownTable(tableLines, i);
       i = j - 1;
       continue;
     }
@@ -220,39 +223,39 @@ function renderMarkdown(text) {
     const h3 = line.match(/^### (.+)$/);
     const h2 = line.match(/^## (.+)$/);
     const h1 = line.match(/^# (.+)$/);
-    if (h3) { closeList(); html += `<h3>${inlineMarkdown(h3[1])}</h3>`; continue; }
-    if (h2) { closeList(); html += `<h2>${inlineMarkdown(h2[1])}</h2>`; continue; }
-    if (h1) { closeList(); html += `<h1>${inlineMarkdown(h1[1])}</h1>`; continue; }
+    if (h3) { closeList(); html += `<h3 data-md-line="${i}">${inlineMarkdown(h3[1])}</h3>`; continue; }
+    if (h2) { closeList(); html += `<h2 data-md-line="${i}">${inlineMarkdown(h2[1])}</h2>`; continue; }
+    if (h1) { closeList(); html += `<h1 data-md-line="${i}">${inlineMarkdown(h1[1])}</h1>`; continue; }
 
     const bq = line.match(/^>\s?(.*)$/);
-    if (bq) { closeList(); html += `<blockquote class="md-quote">${inlineMarkdown(bq[1])}</blockquote>`; continue; }
+    if (bq) { closeList(); html += `<blockquote class="md-quote" data-md-line="${i}">${inlineMarkdown(bq[1])}</blockquote>`; continue; }
 
     const ul = line.match(/^[-*]\s+(.*)$/);
     if (ul) {
       if (inList !== 'ul') { closeList(); html += '<ul class="md-list">'; inList = 'ul'; }
-      html += `<li>${inlineMarkdown(ul[1])}</li>`;
+      html += `<li data-md-line="${i}">${inlineMarkdown(ul[1])}</li>`;
       continue;
     }
 
     const ol = line.match(/^\d+\.\s+(.*)$/);
     if (ol) {
       if (inList !== 'ol') { closeList(); html += '<ol class="md-list">'; inList = 'ol'; }
-      html += `<li>${inlineMarkdown(ol[1])}</li>`;
+      html += `<li data-md-line="${i}">${inlineMarkdown(ol[1])}</li>`;
       continue;
     }
 
     if (/^---+$/.test(line.trim())) {
       closeList();
-      html += '<hr class="md-hr"/>';
+      html += `<hr class="md-hr" data-md-line="${i}"/>`;
       continue;
     }
 
     closeList();
-    html += `<p>${inlineMarkdown(line)}</p>`;
+    html += `<p data-md-line="${i}">${inlineMarkdown(line)}</p>`;
   }
 
   if (inCode) {
-    html += `<pre class="md-pre"><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`;
+    html += `<pre class="md-pre" data-md-line="${codeStartLine}"><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`;
   }
   closeList();
   return html;
@@ -264,6 +267,21 @@ function updateNotePreview() {
   const contentEl = document.getElementById('note-content');
   if (!previewEl || !contentEl) return;
   previewEl.innerHTML = renderMarkdown(contentEl.value);
+  if (typeof syncMarkdownPreviewFromEditor === 'function' && typeof textareaMarkdownScrollSide === 'function') {
+    syncMarkdownPreviewFromEditor(textareaMarkdownScrollSide(contentEl), previewEl);
+  }
+}
+
+function ensureNotesMdSyncScroll() {
+  const contentEl = document.getElementById('note-content');
+  const previewEl = document.getElementById('note-preview');
+  if (!contentEl || !previewEl || notesMdSyncDispose) return;
+  if (typeof bindMarkdownSplitSyncScroll !== 'function' || typeof textareaMarkdownScrollSide !== 'function') return;
+  notesMdSyncDispose = bindMarkdownSplitSyncScroll({
+    editorSide: textareaMarkdownScrollSide(contentEl),
+    previewEl,
+    isEnabled: () => notePreviewOpen,
+  });
 }
 
 function bindNotesPageEvents() {
@@ -293,6 +311,8 @@ function bindNotesPageEvents() {
   document.getElementById('note-preview-toggle').addEventListener('click', () => {
     setNotePreviewOpen(!notePreviewOpen);
   });
+
+  ensureNotesMdSyncScroll();
 
   setNotePreviewOpen(getNotePreviewOpenStored());
 

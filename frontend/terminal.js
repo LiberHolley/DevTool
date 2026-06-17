@@ -105,6 +105,92 @@ function mergeUint8Arrays(chunks) {
   return out;
 }
 
+function parseCssRgbColor(colorStr) {
+  const s = (colorStr || '').trim();
+  const m = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+  if (!m) return null;
+  return { r: +m[1], g: +m[2], b: +m[3], a: m[4] != null ? +m[4] : 1 };
+}
+
+/** xterm / WebGL 需要不透明底色，壁纸通透时避免半透明合成拖慢绘制 */
+function toOpaqueTerminalColor(colorStr, backdrop = 'rgb(15, 17, 23)') {
+  const fg = parseCssRgbColor(colorStr);
+  if (!fg) return colorStr || backdrop;
+  if (fg.a >= 0.999) return `rgb(${fg.r}, ${fg.g}, ${fg.b})`;
+  const bg = parseCssRgbColor(backdrop) || { r: 15, g: 17, b: 23, a: 1 };
+  const r = Math.round(bg.r * (1 - fg.a) + fg.r * fg.a);
+  const g = Math.round(bg.g * (1 - fg.a) + fg.g * fg.a);
+  const b = Math.round(bg.b * (1 - fg.a) + fg.b * fg.a);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function isWallpaperActiveForTerminal() {
+  return document.querySelector('.app-root')?.classList.contains('has-wallpaper');
+}
+
+let sharedXtermThemeCache = { key: '', theme: null };
+
+function getXtermThemeCacheKey() {
+  const root = document.querySelector('.app-root');
+  const wp = root?.classList.contains('has-wallpaper') ? '1' : '0';
+  const leg = root?.classList.contains('wp-text-legibility') ? '1' : '0';
+  const theme = document.documentElement.getAttribute('data-theme') || 'light';
+  const surface = root?.style.getPropertyValue('--wp-surface-opacity').trim() || '';
+  return `${theme}|${wp}|${leg}|${surface}`;
+}
+
+function buildSharedXtermTheme() {
+  const key = getXtermThemeCacheKey();
+  if (sharedXtermThemeCache.key === key && sharedXtermThemeCache.theme) {
+    return sharedXtermThemeCache.theme;
+  }
+
+  const resolve = typeof resolveWallpaperCssColor === 'function'
+    ? resolveWallpaperCssColor
+    : null;
+  const styleEl = typeof getWallpaperSurfaceStyleEl === 'function'
+    ? getWallpaperSurfaceStyleEl()
+    : document.documentElement;
+  const s = getComputedStyle(styleEl);
+  const pick = (name, fallback, property = 'color') => {
+    if (resolve) return resolve(name, fallback, property);
+    const v = s.getPropertyValue(name).trim();
+    return v || fallback;
+  };
+
+  const backdrop = pick('--theme-bg-primary', pick('--bg-primary', '#0f1117', 'background'), 'background');
+  const bgRaw = pick('--terminal-bg', pick('--surface-base', '#0f1117', 'background'), 'background');
+  const bg = toOpaqueTerminalColor(bgRaw, backdrop);
+  const fg = pick('--text-primary', pick('--terminal-fg', '#f0f6fc'), 'color');
+
+  const theme = {
+    background: bg,
+    foreground: fg,
+    cursor: pick('--terminal-cursor', pick('--accent', '#58a6ff')),
+    cursorAccent: bg,
+    selectionBackground: pick('--terminal-selection', '#3a4048'),
+    black: pick('--terminal-ansi-black', '#484f58'),
+    red: pick('--terminal-ansi-red', '#ff7b72'),
+    green: pick('--terminal-ansi-green', '#3fb950'),
+    yellow: pick('--terminal-ansi-yellow', '#e3b341'),
+    blue: pick('--terminal-ansi-blue', '#79c0ff'),
+    magenta: pick('--terminal-ansi-magenta', '#d2a8ff'),
+    cyan: pick('--terminal-ansi-cyan', '#56d4dd'),
+    white: pick('--terminal-ansi-white', '#f0f6fc'),
+    brightBlack: pick('--terminal-ansi-bright-black', '#8b949e'),
+    brightRed: pick('--terminal-ansi-bright-red', '#ffa198'),
+    brightGreen: pick('--terminal-ansi-bright-green', '#56d364'),
+    brightYellow: pick('--terminal-ansi-bright-yellow', '#f0cc66'),
+    brightBlue: pick('--terminal-ansi-bright-blue', '#a5d6ff'),
+    brightMagenta: pick('--terminal-ansi-bright-magenta', '#e6c8ff'),
+    brightCyan: pick('--terminal-ansi-bright-cyan', '#7ee8f0'),
+    brightWhite: pick('--terminal-ansi-bright-white', '#ffffff'),
+  };
+
+  sharedXtermThemeCache = { key, theme };
+  return theme;
+}
+
 let terminalTabManager = null;
 let terminalPageInitialized = false;
 let terminalPersistOverride = null;
@@ -223,12 +309,13 @@ class TerminalPtyClient {
 
     this.term = new TerminalCtor({
       cursorBlink: true,
+      allowTransparency: false,
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim()
         || 'Consolas, monospace',
       fontSize: 13,
       lineHeight: 1.2,
-      theme: this.getXtermTheme(),
-      scrollback: 3000,
+      theme: buildSharedXtermTheme(),
+      scrollback: 2000,
       smoothScrollDuration: 0,
       windowsMode: /Windows/i.test(navigator.userAgent),
     });
@@ -241,7 +328,8 @@ class TerminalPtyClient {
 
     this.term.open(host);
 
-    const WebglCtor = getWebglAddonConstructor();
+    const useWebgl = !isWallpaperActiveForTerminal();
+    const WebglCtor = useWebgl ? getWebglAddonConstructor() : null;
     if (WebglCtor) {
       try {
         this.webglAddon = new WebglCtor();
@@ -267,43 +355,7 @@ class TerminalPtyClient {
   }
 
   getXtermTheme() {
-    const resolve = typeof resolveWallpaperCssColor === 'function'
-      ? resolveWallpaperCssColor
-      : null;
-    const styleEl = typeof getWallpaperSurfaceStyleEl === 'function'
-      ? getWallpaperSurfaceStyleEl()
-      : document.documentElement;
-    const s = getComputedStyle(styleEl);
-    const pick = (name, fallback, property = 'color') => {
-      if (resolve) return resolve(name, fallback, property);
-      const v = s.getPropertyValue(name).trim();
-      return v || fallback;
-    };
-    const bg = pick('--terminal-bg', pick('--surface-base', '#0f1117', 'background'), 'background');
-    const fg = pick('--text-primary', pick('--terminal-fg', '#f0f6fc'), 'color');
-    return {
-      background: bg,
-      foreground: fg,
-      cursor: pick('--terminal-cursor', pick('--accent', '#58a6ff')),
-      cursorAccent: bg,
-      selectionBackground: pick('--terminal-selection', '#3a4048'),
-      black: pick('--terminal-ansi-black', '#484f58'),
-      red: pick('--terminal-ansi-red', '#ff7b72'),
-      green: pick('--terminal-ansi-green', '#3fb950'),
-      yellow: pick('--terminal-ansi-yellow', '#e3b341'),
-      blue: pick('--terminal-ansi-blue', '#79c0ff'),
-      magenta: pick('--terminal-ansi-magenta', '#d2a8ff'),
-      cyan: pick('--terminal-ansi-cyan', '#56d4dd'),
-      white: pick('--terminal-ansi-white', '#f0f6fc'),
-      brightBlack: pick('--terminal-ansi-bright-black', '#8b949e'),
-      brightRed: pick('--terminal-ansi-bright-red', '#ffa198'),
-      brightGreen: pick('--terminal-ansi-bright-green', '#56d364'),
-      brightYellow: pick('--terminal-ansi-bright-yellow', '#f0cc66'),
-      brightBlue: pick('--terminal-ansi-bright-blue', '#a5d6ff'),
-      brightMagenta: pick('--terminal-ansi-bright-magenta', '#e6c8ff'),
-      brightCyan: pick('--terminal-ansi-bright-cyan', '#7ee8f0'),
-      brightWhite: pick('--terminal-ansi-bright-white', '#ffffff'),
-    };
+    return buildSharedXtermTheme();
   }
 
   connect() {
@@ -379,9 +431,25 @@ class TerminalPtyClient {
     if (!data || !data.length) return;
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     this._outputChunks.push(bytes);
-    if (!this._outputRaf) {
-      this._outputRaf = requestAnimationFrame(() => this.flushOutput());
+
+    let pendingBytes = 0;
+    for (let i = 0; i < this._outputChunks.length; i += 1) {
+      pendingBytes += this._outputChunks[i].length;
     }
+
+    // 大块输出（如 cat / 日志）合并到下一帧，避免卡顿
+    if (pendingBytes > 8192) {
+      if (!this._outputRaf) {
+        this._outputRaf = requestAnimationFrame(() => this.flushOutput());
+      }
+      return;
+    }
+
+    if (this._outputRaf) {
+      cancelAnimationFrame(this._outputRaf);
+      this._outputRaf = 0;
+    }
+    this.flushOutput();
   }
 
   flushOutput() {
@@ -547,12 +615,7 @@ class TerminalPtyClient {
 
   applyTheme() {
     if (!this.term) return;
-    this.term.options.theme = this.getXtermTheme();
-    try {
-      this.term.refresh(0, this.term.rows - 1);
-    } catch {
-      /* panel hidden */
-    }
+    this.term.options.theme = buildSharedXtermTheme();
   }
 }
 

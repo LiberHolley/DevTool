@@ -433,6 +433,14 @@ body.app-wallpaper-active .command-palette-backdrop {
   );
 }
 
+.app-root.has-wallpaper .terminal-xterm-host {
+  background: color-mix(
+    in srgb,
+    var(--theme-surface-base, var(--surface-base)) var(--wp-surface-opacity, 92%),
+    transparent
+  );
+}
+
 .app-root.has-wallpaper .terminal-xterm-host .xterm-viewport {
   background-color: transparent !important;
 }
@@ -3541,6 +3549,7 @@ body.app-wallpaper-active .command-palette-backdrop {
   min-height: 0;
   padding: 4px 6px 6px;
   overflow: hidden;
+  background: var(--terminal-bg, var(--surface-base));
 }
 
 .terminal-xterm-host .xterm {

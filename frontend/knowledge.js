@@ -14,6 +14,7 @@ let knowledgePreviewOpen = false;
 let knowledgeEditor = null;
 let knowledgeEditorReady = false;
 let knowledgeExplorer = null;
+let knowledgeMdSyncDispose = null;
 
 const KNOWLEDGE_PREVIEW_KEY = 'devtools_knowledge_preview_open';
 const KNOWLEDGE_ACTIVE_BASE_KEY = 'devtools_active_knowledge_base';
@@ -411,6 +412,9 @@ function updateKnowledgePreview() {
   } else {
     previewEl.textContent = text;
   }
+  if (typeof syncMarkdownPreviewFromEditor === 'function' && knowledgeEditor && typeof monacoMarkdownScrollSide === 'function') {
+    syncMarkdownPreviewFromEditor(monacoMarkdownScrollSide(knowledgeEditor), previewEl);
+  }
 }
 
 function updateKnowledgeStatusBar() {
@@ -461,6 +465,17 @@ function layoutKnowledgeEditor() {
   if (knowledgeEditor) knowledgeEditor.layout();
 }
 
+function ensureKnowledgeMdSyncScroll() {
+  const previewEl = document.getElementById('knowledge-preview');
+  if (!knowledgeEditor || !previewEl || knowledgeMdSyncDispose) return;
+  if (typeof bindMarkdownSplitSyncScroll !== 'function' || typeof monacoMarkdownScrollSide !== 'function') return;
+  knowledgeMdSyncDispose = bindMarkdownSplitSyncScroll({
+    editorSide: monacoMarkdownScrollSide(knowledgeEditor),
+    previewEl,
+    isEnabled: () => knowledgePreviewOpen,
+  });
+}
+
 function createKnowledgeEditor() {
   const host = document.getElementById('knowledge-monaco-host');
   if (!host || !window.monaco || knowledgeEditor) return;
@@ -498,6 +513,8 @@ function createKnowledgeEditor() {
 
   knowledgeEditor.onDidChangeCursorPosition(() => updateKnowledgeStatusBar());
 
+  ensureKnowledgeMdSyncScroll();
+
   window.addEventListener('resize', layoutKnowledgeEditor);
   knowledgeEditorReady = true;
 }
@@ -508,6 +525,7 @@ async function ensureKnowledgeEditor() {
   }
   await loadMonaco();
   if (!knowledgeEditor) createKnowledgeEditor();
+  else ensureKnowledgeMdSyncScroll();
   syncKnowledgeEditorTheme();
   syncKnowledgeEditorFontSize();
   layoutKnowledgeEditor();
