@@ -81,9 +81,15 @@ function uiGetSubtabState(scope, key) {
   return blob && Array.isArray(blob.tabs) ? blob : null;
 }
 
+function stripSubtabRuntimeFields(tab) {
+  if (!tab || typeof tab !== 'object') return tab;
+  const { _manager, ...rest } = tab;
+  return rest;
+}
+
 function uiSetSubtabState(scope, key, data) {
   const blob = {
-    tabs: data.tabs || [],
+    tabs: (data.tabs || []).map(stripSubtabRuntimeFields),
     activeId: data.activeId ?? null,
     scrollLeft: Number.isFinite(data.scrollLeft) ? data.scrollLeft : 0,
   };
@@ -105,7 +111,7 @@ async function persistUiStateNow() {
       body: JSON.stringify({
         global: uiState.global,
         projects: uiState.projects,
-      }),
+      }, (key, value) => (key === '_manager' ? undefined : value)),
     });
   } catch (e) {
     console.warn('保存界面状态失败', e);

@@ -16,6 +16,7 @@ _NAV_PAGES = [
     {"id": "page:code", "type": "page", "page": "code", "title": "Code"},
     {"id": "page:repos", "type": "page", "page": "repos", "title": "代码仓库"},
     {"id": "page:chatgpt", "type": "page", "page": "chatgpt", "title": "ChatGPT"},
+    {"id": "page:dbmgr", "type": "page", "page": "dbmgr", "title": "数据库管理"},
     {"id": "page:netassist", "type": "page", "page": "netassist", "title": "网络助手"},
     {"id": "page:everything", "type": "page", "page": "everything", "title": "Everything"},
     {"id": "page:computer", "type": "page", "page": "computer", "title": "此电脑"},

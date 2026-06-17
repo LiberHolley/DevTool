@@ -41,6 +41,7 @@ let filesTabManager = null;
 let computerTabManager = null;
 let filesPageInitialized = false;
 const THIS_PC_PATH = '__THIS_PC__';
+const RECYCLE_BIN_PATH = '__RECYCLE_BIN__';
 const filesPreviewBlobUrls = new Map();
 const filesThumbBlobUrls = new Map();
 const filesThumbObservers = new Map();
@@ -175,8 +176,17 @@ function getTabManager(tab) {
 function getParentPathForTab(tab, path) {
   if (isComputerTab(tab)) {
     if (!path || path === THIS_PC_PATH) return '';
+    if (path === RECYCLE_BIN_PATH) return THIS_PC_PATH;
     const normalized = path.replace(/[/\\]+$/, '');
     if (/^[A-Za-z]:\\?$/.test(normalized)) return THIS_PC_PATH;
+    if (/\\?\$Recycle\.Bin\\/i.test(normalized)) {
+      const parts = normalized.split(/[/\\]/).filter(Boolean);
+      const recycleIdx = parts.findIndex((part) => part.toLowerCase() === '$recycle.bin');
+      if (recycleIdx >= 0) {
+        const underSid = parts.slice(recycleIdx + 2);
+        if (underSid.length <= 1) return RECYCLE_BIN_PATH;
+      }
+    }
     return getParentPath(path);
   }
   return getParentPath(path);
@@ -189,6 +199,34 @@ function buildPathSegmentsForTab(tab, fullPath) {
       return [{ label, path: THIS_PC_PATH }];
     }
     const rootLabel = typeof t === 'function' ? t('computer.thisPc', '此电脑') : '此电脑';
+    if (fullPath === RECYCLE_BIN_PATH) {
+      const recycleLabel = typeof t === 'function' ? t('computer.recycleBin', '回收站') : '回收站';
+      return [
+        { label: rootLabel, path: THIS_PC_PATH },
+        { label: recycleLabel, path: RECYCLE_BIN_PATH },
+      ];
+    }
+    const normalized = fullPath.replace(/[/\\]+$/, '');
+    if (/\\?\$Recycle\.Bin\\/i.test(normalized)) {
+      const recycleLabel = typeof t === 'function' ? t('computer.recycleBin', '回收站') : '回收站';
+      const parts = normalized.split(/[/\\]/).filter(Boolean);
+      const recycleIdx = parts.findIndex((part) => part.toLowerCase() === '$recycle.bin');
+      const underSid = recycleIdx >= 0 ? parts.slice(recycleIdx + 2) : [];
+      if (underSid.length <= 1) {
+        const name = underSid[0] || recycleLabel;
+        if (underSid.length === 0) {
+          return [
+            { label: rootLabel, path: THIS_PC_PATH },
+            { label: recycleLabel, path: RECYCLE_BIN_PATH },
+          ];
+        }
+        return [
+          { label: rootLabel, path: THIS_PC_PATH },
+          { label: recycleLabel, path: RECYCLE_BIN_PATH },
+          { label: name, path: fullPath },
+        ];
+      }
+    }
     return [{ label: rootLabel, path: THIS_PC_PATH }, ...buildPathSegments(fullPath)];
   }
   return buildPathSegments(fullPath);
@@ -249,8 +287,16 @@ function fileExtension(name) {
   return name.slice(name.lastIndexOf('.')).toLowerCase();
 }
 
+function getFileDisplayName(entry) {
+  if (entry.kind === 'recycle_bin') {
+    return typeof t === 'function' ? t('computer.recycleBin', '回收站') : '回收站';
+  }
+  return entry.name;
+}
+
 function getFileGlyph(entry) {
   if (entry.bitlocker_locked) return '🔒';
+  if (entry.kind === 'recycle_bin') return '🗑️';
   if (entry.kind === 'drive') return '💽';
   if (entry.is_dir) return '📁';
   const ext = fileExtension(entry.name);
@@ -566,6 +612,12 @@ function isDriveBitLockerLocked(entry) {
 function getFileTypeLabel(entry) {
   if (isDriveBitLockerLocked(entry)) {
     return typeof t === 'function' ? t('computer.driveBitLockerLocked', 'BitLocker 已锁定') : 'BitLocker 已锁定';
+  }
+  if (entry.kind === 'recycle_bin') {
+    return typeof t === 'function' ? t('computer.recycleBin', '回收站') : '回收站';
+  }
+  if (entry.kind === 'recycle_item') {
+    return typeof t === 'function' ? t('computer.recycleItem', '已删除项') : '已删除项';
   }
   if (entry.kind === 'drive') return typeof t === 'function' ? t('computer.drive', '驱动器') : '驱动器';
   if (entry.is_dir) return '文件夹';
@@ -1682,7 +1734,7 @@ function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
         <img class="file-thumb-img" alt="" hidden>
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}">${glyph}</span>
       </div>
-      <span class="file-col file-col-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
+      <span class="file-col file-col-name" title="${escapeAttr(getFileDisplayName(entry))}">${escapeHtml(getFileDisplayName(entry))}${lockedTag}</span>
       <span class="file-col file-col-type">${escapeHtml(typeLabel)}</span>
       <span class="file-col file-col-size">${escapeHtml(size)}</span>
       <span class="file-col file-col-date">${escapeHtml(date)}</span>
@@ -1694,7 +1746,7 @@ function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
       <div class="file-thumb-wrap file-type-thumb-md" aria-hidden="true">
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}">${glyph}</span>
       </div>
-      <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
+      <span class="file-name" title="${escapeAttr(getFileDisplayName(entry))}">${escapeHtml(getFileDisplayName(entry))}${lockedTag}</span>
     </div>`;
   }
 
@@ -1705,7 +1757,7 @@ function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
         <img class="file-thumb-img" alt="" hidden>
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}${visual ? ' file-masonry-placeholder' : ''}">${visual ? '' : glyph}</span>
       </div>
-      <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
+      <span class="file-name" title="${escapeAttr(getFileDisplayName(entry))}">${escapeHtml(getFileDisplayName(entry))}${lockedTag}</span>
     </div>`;
   }
 
@@ -1714,7 +1766,7 @@ function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
       <img class="file-thumb-img" alt="" hidden>
       <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}">${glyph}</span>
     </div>
-    <span class="file-name" title="${escapeAttr(entry.name)}">${escapeHtml(entry.name)}${lockedTag}</span>
+    <span class="file-name" title="${escapeAttr(getFileDisplayName(entry))}">${escapeHtml(getFileDisplayName(entry))}${lockedTag}</span>
   </div>`;
 }
 
@@ -1786,7 +1838,10 @@ async function loadFilesInPanel(tab, panelEl, path) {
     applyFilesViewMode(panelEl, tab.viewMode || getFilesViewMode());
 
     if (data.entries.length === 0) {
-      list.innerHTML = `<div class="loading">${isComputerTab(tab) && data.path === THIS_PC_PATH ? '未检测到磁盘' : '空目录'}</div>`;
+      const emptyMsg = isComputerTab(tab) && data.path === RECYCLE_BIN_PATH
+        ? (typeof t === 'function' ? t('computer.recycleBinEmpty', '回收站是空的') : '回收站是空的')
+        : (isComputerTab(tab) && data.path === THIS_PC_PATH ? '未检测到磁盘' : '空目录');
+      list.innerHTML = `<div class="loading">${emptyMsg}</div>`;
       return;
     }
 

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional, Union
 
-from fastapi import FastAPI, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, Query
+from fastapi import FastAPI, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, Query, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -32,6 +32,8 @@ import file_preview
 import icon_util
 import system_stats
 import task_manager
+import dbmanager
+import system_tools
 import vault_manager
 import gallery_manager
 import user_manager
@@ -604,7 +606,7 @@ def health(request: Request):
         "status": "ok",
         "version": app_config.get_version(),
         "app_name": app_config.get_app_name(),
-        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist", "everything", "taskmgr"],
+        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist", "everything", "taskmgr", "dbmgr"],
         "active_user": active,
         "requires_login": not user_id,
         "lan": lan_access.get_status(),
@@ -726,6 +728,182 @@ def taskmgr_users():
 @app.post("/api/taskmgr/processes/{pid}/terminate")
 def taskmgr_terminate_process(pid: int, force: bool = Query(False)):
     return task_manager.terminate_process(pid, force=force)
+
+
+class DbConnectionBody(BaseModel):
+    name: str = ""
+    driver: str = Field(..., alias="type")
+    host: str = "127.0.0.1"
+    port: Optional[int] = None
+    username: str = ""
+    password: str = ""
+    database: str = ""
+    sqlite_path: str = ""
+
+    model_config = {"populate_by_name": True}
+
+
+class DbConnectionUpdate(BaseModel):
+    name: Optional[str] = None
+    driver: Optional[str] = Field(None, alias="type")
+    host: Optional[str] = None
+    port: Optional[int] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+    database: Optional[str] = None
+    sqlite_path: Optional[str] = None
+
+    model_config = {"populate_by_name": True}
+
+
+class DbQueryBody(BaseModel):
+    database: str = ""
+    sql: str = ""
+    limit: int = 500
+
+
+class DbBackupBody(BaseModel):
+    database: str = ""
+
+
+class SystemEnvSetBody(BaseModel):
+    scope: str = "user"
+    name: str
+    value: str = ""
+
+
+class SystemEnvDeleteBody(BaseModel):
+    scope: str = "user"
+    name: str
+
+
+SYSTEM_ENV_MUTATION_ENABLED = False
+
+
+def _assert_system_env_mutation_allowed() -> None:
+    if not SYSTEM_ENV_MUTATION_ENABLED:
+        raise HTTPException(403, "环境变量修改功能已暂时关闭")
+
+
+@app.get("/api/system/env")
+def system_list_env(scope: str = Query("user")):
+    if not SYSTEM_ENV_MUTATION_ENABLED:
+        raise HTTPException(403, "环境变量管理功能已暂时关闭")
+    try:
+        return system_tools.list_env_vars(scope)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/system/env")
+def system_set_env(body: SystemEnvSetBody):
+    _assert_system_env_mutation_allowed()
+    try:
+        return system_tools.set_env_var(body.scope, body.name, body.value)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/system/env")
+def system_delete_env(body: SystemEnvDeleteBody):
+    _assert_system_env_mutation_allowed()
+    try:
+        return system_tools.delete_env_var(body.scope, body.name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/system/lan/scan")
+def system_lan_scan(
+    ping_sweep: bool = Query(True),
+    resolve_names: bool = Query(False),
+):
+    try:
+        return system_tools.discover_lan_devices(
+            ping_sweep=ping_sweep,
+            resolve_names=resolve_names,
+        )
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+
+
+@app.get("/api/dbmgr/drivers")
+def dbmgr_drivers():
+    return {"drivers": dbmanager.list_drivers()}
+
+
+@app.get("/api/dbmgr/connections")
+def dbmgr_list_connections():
+    return {"connections": dbmanager.list_connections()}
+
+
+@app.post("/api/dbmgr/connections")
+def dbmgr_create_connection(body: DbConnectionBody):
+    return dbmanager.create_connection(body.model_dump(by_alias=False))
+
+
+@app.put("/api/dbmgr/connections/{conn_id}")
+def dbmgr_update_connection(conn_id: str, body: DbConnectionUpdate):
+    data = {k: v for k, v in body.model_dump(by_alias=False).items() if v is not None}
+    return dbmanager.update_connection(conn_id, data)
+
+
+@app.delete("/api/dbmgr/connections/{conn_id}")
+def dbmgr_delete_connection(conn_id: str):
+    return dbmanager.delete_connection(conn_id)
+
+
+@app.post("/api/dbmgr/connections/{conn_id}/test")
+def dbmgr_test_connection(conn_id: str):
+    return dbmanager.test_connection(conn_id)
+
+
+@app.get("/api/dbmgr/connections/{conn_id}/status")
+def dbmgr_connection_status(conn_id: str):
+    return dbmanager.connection_status(conn_id)
+
+
+@app.get("/api/dbmgr/connections/{conn_id}/databases")
+def dbmgr_list_databases(conn_id: str):
+    return dbmanager.list_databases(conn_id)
+
+
+@app.get("/api/dbmgr/connections/{conn_id}/tables")
+def dbmgr_list_tables(conn_id: str, database: str = Query("")):
+    return dbmanager.list_tables(conn_id, database)
+
+
+@app.post("/api/dbmgr/connections/{conn_id}/query")
+def dbmgr_execute_query(conn_id: str, body: DbQueryBody):
+    return dbmanager.execute_query(conn_id, body.database, body.sql, body.limit)
+
+
+@app.get("/api/dbmgr/history")
+def dbmgr_query_history(connection_id: Optional[str] = Query(None), limit: int = Query(30, ge=1, le=80)):
+    return dbmanager.list_query_history(connection_id, limit)
+
+
+@app.get("/api/dbmgr/connections/{conn_id}/backups")
+def dbmgr_list_backups(conn_id: str):
+    return dbmanager.list_backups(conn_id)
+
+
+@app.post("/api/dbmgr/connections/{conn_id}/backup")
+def dbmgr_backup(conn_id: str, body: DbBackupBody):
+    return dbmanager.backup_database(conn_id, body.database)
+
+
+@app.post("/api/dbmgr/connections/{conn_id}/restore")
+async def dbmgr_restore(
+    conn_id: str,
+    database: str = Query(""),
+    file: UploadFile = File(...),
+):
+    return await dbmanager.restore_database(conn_id, database, file)
 
 
 # --- User accounts ---

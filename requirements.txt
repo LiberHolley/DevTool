@@ -1,5 +1,6 @@
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
+python-multipart>=0.0.9
 cryptography>=43.0.0
 cursor-sdk>=0.1.0
 httpx>=0.27.0
@@ -13,3 +14,7 @@ striprtf>=0.0.26
 odfpy>=1.4.1
 ebooklib>=0.18
 psutil>=5.9.0
+pymysql>=1.1.0
+psycopg2-binary>=2.9.9
+redis>=5.0.0
+pymongo>=4.6.0

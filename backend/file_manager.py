@@ -1,5 +1,6 @@
 """File shell operations: open, clipboard, recycle bin, properties."""
 
+import json
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ import request_scope
 from system_stats import _normalize_mount, _windows_bitlocker_locked_mounts
 
 THIS_PC = "__THIS_PC__"
+RECYCLE_BIN = "__RECYCLE_BIN__"
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".tif", ".tiff", ".avif",
@@ -707,6 +709,112 @@ def list_drives() -> list[dict[str, Any]]:
     return entries
 
 
+def _recycle_bin_shell_entry() -> dict[str, Any]:
+    return {
+        "name": "回收站",
+        "path": RECYCLE_BIN,
+        "is_dir": True,
+        "kind": "recycle_bin",
+        "modified": None,
+    }
+
+
+def _this_pc_entries() -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    if sys.platform == "win32":
+        entries.append(_recycle_bin_shell_entry())
+    entries.extend(list_drives())
+    return entries
+
+
+def list_recycle_bin_entries() -> list[dict[str, Any]]:
+    if sys.platform != "win32":
+        return []
+    script = (
+        "$shell = New-Object -ComObject Shell.Application; "
+        "$bin = $shell.Namespace(10); "
+        "$items = @($bin.Items()); "
+        "$result = foreach ($item in $items) { "
+        "[PSCustomObject]@{ "
+        "name = [string]$item.Name; "
+        "path = [string]$item.Path; "
+        "size = [int64]$item.Size; "
+        "is_dir = [bool]$item.IsFolder "
+        "} }; "
+        "$result | ConvertTo-Json -Compress"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or str(exc)).strip()
+        raise HTTPException(500, f"读取回收站失败: {detail}")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "读取回收站超时")
+
+    raw = (proc.stdout or "").strip()
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        raise HTTPException(500, "回收站数据解析失败")
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return []
+
+    entries: list[dict[str, Any]] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = (item.get("name") or "").strip()
+        path = (item.get("path") or "").strip()
+        if not name or not path:
+            continue
+        is_dir = bool(item.get("is_dir"))
+        size_raw = item.get("size")
+        try:
+            size = int(size_raw) if size_raw is not None and not is_dir else None
+        except (TypeError, ValueError):
+            size = None
+        entries.append(
+            {
+                "name": name,
+                "path": path,
+                "is_dir": is_dir,
+                "kind": "recycle_item",
+                "size": size,
+                "modified": None,
+            }
+        )
+    entries.sort(key=lambda row: (not row["is_dir"], row["name"].lower()))
+    return entries
+
+
+def _recycle_bin_parent(path_str: str) -> str:
+    normalized = path_str.replace("/", "\\").rstrip("\\")
+    if not re.search(r"(?i)\\$Recycle\.Bin\\", normalized):
+        return RECYCLE_BIN
+    match = re.match(r"^([A-Za-z]:\\$Recycle\.Bin\\[^\\]+)(?:\\(.+))?$", normalized, re.I)
+    if not match:
+        return RECYCLE_BIN
+    tail = match.group(2)
+    if not tail:
+        return RECYCLE_BIN
+    tail_parts = [part for part in tail.split("\\") if part]
+    if len(tail_parts) <= 1:
+        return RECYCLE_BIN
+    return str(Path(normalized).parent)
+
+
 def browse_computer(path: str) -> dict[str, Any]:
     normalized = (path or "").strip()
     if not normalized or normalized == THIS_PC:
@@ -714,11 +822,19 @@ def browse_computer(path: str) -> dict[str, Any]:
             "path": THIS_PC,
             "parent": None,
             "kind": "this_pc",
-            "entries": list_drives(),
+            "entries": _this_pc_entries(),
         }
 
-    target = request_scope.assert_user_scoped_path(normalized)
+    if normalized == RECYCLE_BIN:
+        return {
+            "path": RECYCLE_BIN,
+            "parent": THIS_PC,
+            "kind": "recycle_bin",
+            "entries": list_recycle_bin_entries(),
+        }
+
     _assert_drive_accessible(normalized)
+    target = request_scope.assert_user_scoped_path(normalized)
     if not target.exists():
         raise HTTPException(404, f"路径不存在: {target}")
     if not target.is_dir():
@@ -727,6 +843,8 @@ def browse_computer(path: str) -> dict[str, Any]:
     path_str = str(target).replace("/", "\\")
     if re.match(r"^[A-Za-z]:\\?$", path_str.rstrip("\\") + "\\"):
         parent = THIS_PC
+    elif re.search(r"(?i)\\$Recycle\.Bin\\", path_str):
+        parent = _recycle_bin_parent(path_str)
     else:
         parent = str(target.parent) if target.parent != target else None
 

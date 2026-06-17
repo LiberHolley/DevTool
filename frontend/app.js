@@ -4,7 +4,7 @@ const LAST_USER_ID_KEY = 'devtools_last_user_id';
 const DEVICE_LOGIN_USERS_KEY = 'devtools_device_login_users';
 const DEVICE_LOGIN_USERS_MAX = 30;
 
-const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'everything', 'computer', 'taskmgr', 'knowledge'];
+const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'dbmgr', 'netassist', 'everything', 'computer', 'taskmgr', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
@@ -257,6 +257,7 @@ function switchPage(name, options = {}) {
   if (isMobileLayout()) setSidebarCollapsed(true);
 
   if (name !== 'taskmgr' && typeof stopTaskmgrPolling === 'function') stopTaskmgrPolling();
+  if (name !== 'dbmgr' && typeof stopDbmgrPolling === 'function') stopDbmgrPolling();
   if (name === 'dashboard') {
     if (typeof startSystemStatsPolling === 'function') startSystemStatsPolling();
     if (typeof startPresencePolling === 'function') startPresencePolling();
@@ -273,6 +274,7 @@ function switchPage(name, options = {}) {
   if (name === 'code') initCodePage();
   if (name === 'chatgpt') initChatGptPage();
   if (name === 'netassist') initNetAssistPage();
+  if (name === 'dbmgr') initDbmgrPage();
   if (name === 'everything') initEverythingPage();
   if (name === 'computer') initComputerPage();
   if (name === 'taskmgr') initTaskmgrPage();
@@ -493,7 +495,7 @@ document.getElementById('guide-toggle-btn')?.addEventListener('click', () => swi
 
 function updateSidebarNavTitles() {
   const app = document.getElementById('app-layout');
-  const iconOnly = app?.classList.contains('sidebar-collapsed') && !isMobileLayout();
+  const iconOnly = app?.classList.contains('sidebar-collapsed');
   document.querySelectorAll('#main-nav .nav-item, .global-bar .nav-item, .personal-bar .nav-item').forEach((btn) => {
     const labelEl = btn.querySelector('.nav-item-label')
       || btn.querySelector('.nav-icon')?.nextElementSibling;
@@ -563,7 +565,7 @@ function initSidebarToggle() {
     const app = document.getElementById('app-layout');
     if (!app) return;
     if (isMobileLayout()) {
-      setSidebarCollapsed(true);
+      setSidebarCollapsed(!app.classList.contains('sidebar-collapsed'));
       return;
     }
     setSidebarCollapsed(!app.classList.contains('sidebar-collapsed'));

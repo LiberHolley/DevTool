@@ -1,5 +1,14 @@
 // --- 子布局 Tab 管理（页面顶部横向标签） ---
 
+const SUBTAB_RUNTIME_TAB_KEYS = ['_manager'];
+
+function serializeSubtabTab(tab) {
+  if (!tab || typeof tab !== 'object') return tab;
+  const out = { ...tab };
+  for (const key of SUBTAB_RUNTIME_TAB_KEYS) delete out[key];
+  return out;
+}
+
 function generateTabId() {
   return `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -87,7 +96,7 @@ class SubTabManager {
     if (typeof uiGetSubtabState === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
       const data = uiGetSubtabState(this.uiScope, this.uiSubtabKey);
       if (data) {
-        this.tabs = data.tabs || [];
+        this.tabs = (data.tabs || []).map(serializeSubtabTab);
         this.activeId = data.activeId;
         this._tabStripScrollLeft = Number.isFinite(data.scrollLeft) ? data.scrollLeft : 0;
         return;
@@ -97,7 +106,7 @@ class SubTabManager {
       const raw = localStorage.getItem(this.getPersistKey());
       if (!raw) return;
       const data = JSON.parse(raw);
-      this.tabs = data.tabs || [];
+      this.tabs = (data.tabs || []).map(serializeSubtabTab);
       this.activeId = data.activeId;
       this._tabStripScrollLeft = Number.isFinite(data.scrollLeft) ? data.scrollLeft : 0;
     } catch (e) {
@@ -108,19 +117,16 @@ class SubTabManager {
   }
 
   saveToStorage() {
-    if (typeof uiSetSubtabState === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
-      uiSetSubtabState(this.uiScope, this.uiSubtabKey, {
-        tabs: this.tabs,
-        activeId: this.activeId,
-        scrollLeft: this.listEl?.scrollLeft || this._tabStripScrollLeft || 0,
-      });
-      return;
-    }
-    localStorage.setItem(this.getPersistKey(), JSON.stringify({
-      tabs: this.tabs,
+    const payload = {
+      tabs: this.tabs.map(serializeSubtabTab),
       activeId: this.activeId,
       scrollLeft: this.listEl?.scrollLeft || this._tabStripScrollLeft || 0,
-    }));
+    };
+    if (typeof uiSetSubtabState === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+      uiSetSubtabState(this.uiScope, this.uiSubtabKey, payload);
+      return;
+    }
+    localStorage.setItem(this.getPersistKey(), JSON.stringify(payload));
   }
 
   async init(defaultTab) {

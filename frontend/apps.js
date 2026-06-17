@@ -30,6 +30,7 @@ function initApps() {
   bindAppsEvents();
   bindLaunchpadEvents();
   initLaunchpadHoverPreview();
+  if (typeof initSystemTools === 'function') initSystemTools();
 }
 
 let launchpadHoverCloseTimer = null;
@@ -71,6 +72,10 @@ function ensureLaunchpadHoverPanel() {
           </div>
         </header>
         <div class="launchpad-body">
+          <section class="launchpad-section">
+            <h3 class="launchpad-section-title">${escapeHtml(lp('launchpad.systemTitle', '系统'))}</h3>
+            <div id="launchpad-hover-system-grid" class="launchpad-grid"></div>
+          </section>
           <section class="launchpad-section">
             <h3 class="launchpad-section-title">${escapeHtml(lp('launchpad.appsTitle', '我的软件'))}</h3>
             <div id="launchpad-hover-apps-grid" class="launchpad-grid">
@@ -159,6 +164,9 @@ async function ensureLaunchpadHoverData() {
 }
 
 function renderLaunchpadHoverGrids() {
+  if (typeof renderSystemGrid === 'function') {
+    renderSystemGrid(document.getElementById('launchpad-hover-system-grid'), { preview: true });
+  }
   renderAppsGrid({
     gridEl: document.getElementById('launchpad-hover-apps-grid'),
     preview: true,
@@ -380,6 +388,9 @@ async function loadApps() {
   }
 
   renderCustomShortcutsGrid(customGrid);
+  if (typeof renderSystemGrid === 'function') {
+    renderSystemGrid(document.getElementById('launchpad-system-grid'));
+  }
   refreshLaunchpadHoverPanel();
 }
 
@@ -405,6 +416,8 @@ function launchpadIconGlyph(icon) {
     command: '$>',
     ps1: 'PS',
     bat: 'BAT',
+    env: 'ENV',
+    lan: 'LAN',
     custom: '★',
   };
   return map[icon] || map.custom;
