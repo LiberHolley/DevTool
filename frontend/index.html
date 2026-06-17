@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=126">
+  <link rel="stylesheet" href="styles.css?v=128">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -681,9 +681,10 @@
                 </div>
                 <div class="git-diff-toolbar">
                   <button type="button" class="btn btn-sm git-fold-all-btn" id="git-fold-all-btn">折叠全部</button>
+                  <button type="button" class="btn btn-sm git-collapse-files-btn hidden" id="git-collapse-files-btn">收起列表</button>
                   <div class="git-diff-toolbar-right">
-                    <button id="repo-stage-all" class="btn btn-sm">暂存全部</button>
                     <button id="repo-discard-all" class="btn btn-sm btn-danger-outline">丢弃全部</button>
+                    <button id="repo-stage-all" class="btn btn-sm">暂存全部</button>
                   </div>
                 </div>
               </div>
@@ -707,12 +708,6 @@
           </div>
         </header>
         <div class="launchpad-body">
-          <section class="launchpad-section">
-            <h2 class="launchpad-section-title" data-i18n="launchpad.quickTitle">快捷启动</h2>
-            <div id="launchpad-quick-grid" class="launchpad-grid">
-              <div class="loading">加载中...</div>
-            </div>
-          </section>
           <section class="launchpad-section">
             <div class="launchpad-section-head">
               <h2 class="launchpad-section-title" data-i18n="launchpad.appsTitle">我的软件</h2>
@@ -2262,14 +2257,14 @@
   <script src="netassist.js?v=1"></script>
   <script src="knowledge.js?v=11"></script>
   <script src="terminal.js?v=35"></script>
-  <script src="repos.js?v=42"></script>
+  <script src="repos.js?v=46"></script>
   <script src="gallery.js?v=4"></script>
   <script src="vault.js?v=19"></script>
   <script src="md-editor.js?v=2"></script>
-  <script src="notes.js?v=27"></script>
+  <script src="notes.js?v=28"></script>
   <script src="boards.js?v=24"></script>
   <script src="dashboard.js?v=6"></script>
-  <script src="apps.js?v=34"></script>
+  <script src="apps.js?v=35"></script>
   <script src="hotkeys.js?v=3"></script>
 </body>
 </html>

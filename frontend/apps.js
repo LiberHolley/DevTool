@@ -1,4 +1,4 @@
-// --- 启动台：快捷启动、软件与自定义按钮 ---
+// --- 启动台：软件与自定义按钮 ---
 
 let savedApps = [];
 let installedApps = [];
@@ -7,64 +7,6 @@ let customShortcuts = [];
 let editingShortcutId = null;
 let searchDebounce = null;
 const appIconBlobCache = new Map();
-
-const LAUNCHPAD_BUILTIN = [
-  {
-    id: 'builtin-terminal',
-    kind: 'terminal',
-    titleKey: 'launchpad.builtinTerminal',
-    title: '项目终端',
-    subtitleKey: 'launchpad.builtinTerminalDesc',
-    subtitle: '项目工作目录',
-    target: '',
-    icon: 'terminal',
-    builtin: true,
-  },
-  {
-    id: 'builtin-code',
-    kind: 'page',
-    titleKey: 'launchpad.builtinCode',
-    title: '代码工作区',
-    subtitleKey: 'launchpad.builtinCodeDesc',
-    subtitle: '编辑器与终端',
-    target: 'code',
-    icon: 'code',
-    builtin: true,
-  },
-  {
-    id: 'builtin-files',
-    kind: 'page',
-    titleKey: 'launchpad.builtinFiles',
-    title: '文件',
-    subtitleKey: 'launchpad.builtinFilesDesc',
-    subtitle: '浏览项目文件',
-    target: 'files',
-    icon: 'files',
-    builtin: true,
-  },
-  {
-    id: 'builtin-repos',
-    kind: 'page',
-    titleKey: 'launchpad.builtinRepos',
-    title: '代码仓库',
-    subtitleKey: 'launchpad.builtinReposDesc',
-    subtitle: 'Git 与提交',
-    target: 'repos',
-    icon: 'repos',
-    builtin: true,
-  },
-  {
-    id: 'builtin-project-folder',
-    kind: 'path',
-    titleKey: 'launchpad.builtinProjectFolder',
-    title: '项目文件夹',
-    subtitleKey: 'launchpad.builtinProjectFolderDesc',
-    subtitle: '系统资源管理器',
-    target: '__project__',
-    icon: 'folder',
-    builtin: true,
-  },
-];
 
 function lp(textKey, fallback, vars) {
   return typeof t === 'function' ? t(textKey, vars) : fallback;
@@ -113,13 +55,6 @@ function bindAppsEvents() {
   });
   document.getElementById('apps-rescan')?.addEventListener('click', rescanInstalled);
   document.getElementById('apps-manual-add')?.addEventListener('click', addManualApp);
-}
-
-function getOrderedBuiltins() {
-  if (typeof sortByStoredTabOrder === 'function') {
-    return sortByStoredTabOrder(LAUNCHPAD_BUILTIN, 'launchpad.builtin_order', (b) => b.id);
-  }
-  return LAUNCHPAD_BUILTIN;
 }
 
 function initLaunchpadGridDragReorder(container, options = {}) {
@@ -253,14 +188,11 @@ function newShortcutId() {
 }
 
 async function loadApps() {
-  const quickGrid = document.getElementById('launchpad-quick-grid');
   const appsGrid = document.getElementById('apps-grid');
   const customGrid = document.getElementById('launchpad-custom-grid');
-  if (quickGrid) quickGrid.innerHTML = '<div class="loading">加载中...</div>';
   if (appsGrid) appsGrid.innerHTML = '<div class="loading">加载中...</div>';
 
   loadCustomShortcuts();
-  renderLaunchpadQuickGrid();
 
   try {
     savedApps = await api(`/apps${appsProjectQuery()}`);
@@ -349,31 +281,6 @@ function bindLaunchpadTileGrid(grid, onLaunch, onEdit) {
     });
   }
   hydrateAppIcons(grid);
-}
-
-function renderLaunchpadQuickGrid() {
-  const grid = document.getElementById('launchpad-quick-grid');
-  if (!grid) return;
-  delete grid.dataset.launchpadDragBound;
-  const items = getOrderedBuiltins();
-  grid.innerHTML = items.map((item) => launchpadTileHtml(item)).join('');
-  bindLaunchpadTileGrid(grid, (id) => {
-    const item = LAUNCHPAD_BUILTIN.find((x) => x.id === id);
-    if (item) executeLaunchAction(item);
-  });
-  initLaunchpadGridDragReorder(grid, {
-    getItemId: (el) => el.dataset.launchId,
-    onReorder: (fromId, toId) => {
-      const ordered = getOrderedBuiltins();
-      const next = typeof reorderById === 'function'
-        ? reorderById(ordered, fromId, toId, (b) => b.id)
-        : ordered;
-      if (typeof saveTabOrder === 'function') {
-        saveTabOrder('launchpad.builtin_order', next, (b) => b.id);
-      }
-      renderLaunchpadQuickGrid();
-    },
-  });
 }
 
 function renderCustomShortcutsGrid(gridEl) {

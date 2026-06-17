@@ -113,6 +113,57 @@ function inlineMarkdown(text) {
   return out;
 }
 
+function isTableRow(line) {
+  const trimmed = line.trim();
+  return trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 1;
+}
+
+function isTableSeparator(line) {
+  if (!isTableRow(line)) return false;
+  return parseTableCells(line).every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function parseTableCells(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|')) return [];
+  const inner = trimmed.endsWith('|') ? trimmed.slice(1, -1) : trimmed.slice(1);
+  return inner.split('|').map((cell) => cell.trim());
+}
+
+function parseTableAlignments(separatorLine) {
+  return parseTableCells(separatorLine).map((cell) => {
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return '';
+  });
+}
+
+function renderMarkdownTable(tableLines) {
+  const headerCells = parseTableCells(tableLines[0]);
+  if (!headerCells.length) return '';
+  const alignments = parseTableAlignments(tableLines[1]);
+  const bodyLines = tableLines.slice(2);
+
+  const thHtml = headerCells.map((cell, idx) => {
+    const align = alignments[idx] ? ` style="text-align:${alignments[idx]}"` : '';
+    return `<th${align}>${inlineMarkdown(cell)}</th>`;
+  }).join('');
+
+  const rowsHtml = bodyLines.map((rowLine) => {
+    const cells = parseTableCells(rowLine);
+    const tds = headerCells.map((_, idx) => {
+      const align = alignments[idx] ? ` style="text-align:${alignments[idx]}"` : '';
+      return `<td${align}>${inlineMarkdown(cells[idx] || '')}</td>`;
+    }).join('');
+    return `<tr>${tds}</tr>`;
+  }).join('');
+
+  return `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+}
+
 function renderMarkdown(text) {
   if (!text) return '';
 
@@ -129,7 +180,8 @@ function renderMarkdown(text) {
     }
   };
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (line.startsWith('```')) {
       if (!inCode) {
         closeList();
@@ -144,6 +196,19 @@ function renderMarkdown(text) {
 
     if (inCode) {
       codeBuf.push(line);
+      continue;
+    }
+
+    if (isTableRow(line) && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      closeList();
+      const tableLines = [];
+      let j = i;
+      while (j < lines.length && isTableRow(lines[j])) {
+        tableLines.push(lines[j]);
+        j++;
+      }
+      html += renderMarkdownTable(tableLines);
+      i = j - 1;
       continue;
     }
 
