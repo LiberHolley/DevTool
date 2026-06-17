@@ -740,11 +740,21 @@ function shouldConfirmExit() {
   return readUiBool(CONFIRM_EXIT_KEY, 'confirm_exit', true);
 }
 
-function openSettingsModal(tab = 'account') {
+const VALID_SETTINGS_TABS = ['account', 'appearance', 'global', 'shortcuts', 'about'];
+
+function getStoredSettingsTab() {
+  if (typeof uiGetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const tab = uiGetGlobal('settings_active_tab');
+    if (VALID_SETTINGS_TABS.includes(tab)) return tab;
+  }
+  return 'account';
+}
+
+function openSettingsModal(tab) {
   const modal = document.getElementById('settings-modal');
   if (!modal) return;
   modal.classList.remove('hidden');
-  switchSettingsTab(tab);
+  switchSettingsTab(tab && VALID_SETTINGS_TABS.includes(tab) ? tab : getStoredSettingsTab());
 }
 
 function closeSettingsModal() {
@@ -752,6 +762,8 @@ function closeSettingsModal() {
 }
 
 function switchSettingsTab(tab) {
+  if (!VALID_SETTINGS_TABS.includes(tab)) tab = 'account';
+
   document.querySelectorAll('.settings-tab').forEach(btn => {
     const active = btn.dataset.settingsTab === tab;
     btn.classList.toggle('active', active);
@@ -764,8 +776,13 @@ function switchSettingsTab(tab) {
     panel.classList.toggle('active', id === tab);
   });
 
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('settings_active_tab', tab);
+  }
+
   if (tab === 'account' && typeof loadUserSettingsData === 'function') {
     loadUserSettingsData();
+    refreshAccountCacheSettingsPanel();
   }
   if (tab === 'appearance') {
     syncAppearanceControls();
@@ -822,13 +839,16 @@ function syncAppearanceControls() {
 }
 
 function refreshGlobalSettingsPanel() {
-  const restoreEl = document.getElementById('settings-restore-page');
   const confirmEl = document.getElementById('settings-confirm-exit');
 
-  if (restoreEl) restoreEl.checked = shouldRestoreActivePage();
   if (confirmEl) confirmEl.checked = shouldConfirmExit();
   loadBackupSettings();
   loadLanSettings();
+}
+
+function refreshAccountCacheSettingsPanel() {
+  const restoreEl = document.getElementById('settings-restore-page');
+  if (restoreEl) restoreEl.checked = shouldRestoreActivePage();
 }
 
 async function loadBackupSettings() {
@@ -999,7 +1019,10 @@ async function refreshAboutPanel() {
 }
 
 async function clearUiCache() {
-  if (!(await showConfirm('确定清除界面缓存？\n将重置记住的页面、子标签等界面状态，不会删除账号与项目数据。'))) return;
+  const confirmMsg = typeof t === 'function'
+    ? t('settings.clearCacheConfirm')
+    : '确定清除界面缓存？\n将重置记住的页面、子标签、编辑器已打开文件、设置上次标签等界面状态，不会删除账号与项目数据。';
+  if (!(await showConfirm(confirmMsg))) return;
 
   const preserve = new Set([
     THEME_KEY, FONT_SIZE_KEY, FONT_UI_KEY, FONT_MONO_KEY,
@@ -1022,7 +1045,7 @@ async function clearUiCache() {
     resetUiStateOnServer();
   }
 
-  await showAlert('界面缓存已清除，刷新页面后生效。');
+  await showAlert(typeof t === 'function' ? t('settings.clearCacheDone') : '界面缓存已清除，刷新页面后生效。');
 }
 
 function bindSettingsEvents() {

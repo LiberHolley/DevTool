@@ -1201,7 +1201,7 @@ function bindUsersPageEvents() {
   bindUserImportModal();
 
   document.getElementById('sidebar-user-btn')?.addEventListener('click', () => {
-    if (typeof openSettingsModal === 'function') openSettingsModal('account');
+    if (typeof openSettingsModal === 'function') openSettingsModal();
   });
 
   document.getElementById('user-logout-btn').addEventListener('click', logoutCurrentUser);
@@ -1298,7 +1298,7 @@ async function switchToUser(userId, userName) {
 }
 
 function openUserSettingsModal() {
-  if (typeof openSettingsModal === 'function') openSettingsModal('account');
+  if (typeof openSettingsModal === 'function') openSettingsModal();
 }
 
 function closeUserSettingsModal() {

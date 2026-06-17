@@ -1573,8 +1573,15 @@
               <button type="button" id="user-export-open-btn" class="btn btn-sm">导出配置…</button>
               <button type="button" id="user-import-open-btn" class="btn btn-sm">导入配置…</button>
             </div>
-            <p class="form-hint user-settings-backup-hint">清除浏览器中记住的页面、子标签等界面状态（不影响账号与项目数据）。</p>
-            <button type="button" id="settings-clear-cache-btn" class="btn btn-sm">清除界面缓存</button>
+          </section>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title" data-i18n="settings.uiCacheTitle">界面缓存</h3>
+            <p class="form-hint user-settings-backup-hint" data-i18n="settings.uiCacheHint">自动记住上次打开的主页面、各模块子标签、工作台文件夹与编辑器文件标签、本设置面板上次标签等；清除后需重新打开。</p>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-restore-page" checked>
+              <span data-i18n="settings.restorePage">启动时恢复上次打开的主页面</span>
+            </label>
+            <button type="button" id="settings-clear-cache-btn" class="btn btn-sm" data-i18n="settings.clearCacheBtn">清除界面缓存</button>
           </section>
           <section class="user-settings-block user-settings-block-divider user-settings-danger-zone">
             <h3 class="user-settings-block-title" data-i18n="settings.deleteAccountTitle">注销账号</h3>
@@ -1668,12 +1675,8 @@
           <section class="settings-section">
             <h3 class="user-settings-block-title">界面行为</h3>
             <label class="settings-check-row">
-              <input type="checkbox" id="settings-restore-page" checked>
-              <span>启动时恢复上次打开的页面</span>
-            </label>
-            <label class="settings-check-row">
               <input type="checkbox" id="settings-confirm-exit" checked>
-              <span>退出登录前确认</span>
+              <span data-i18n="settings.confirmExit">退出登录前确认</span>
             </label>
           </section>
           <section class="settings-section settings-section-divider">
@@ -2289,10 +2292,10 @@
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
   <script src="ui-state.js?v=6"></script>
-  <script src="i18n.js?v=27"></script>
+  <script src="i18n.js?v=28"></script>
   <script src="contextmenu.js?v=3"></script>
-  <script src="settings.js?v=27"></script>
-  <script src="users.js?v=30"></script>
+  <script src="settings.js?v=28"></script>
+  <script src="users.js?v=31"></script>
   <script src="subtabs.js?v=25"></script>
   <script src="projects.js?v=27"></script>
   <script src="files.js?v=40"></script>
