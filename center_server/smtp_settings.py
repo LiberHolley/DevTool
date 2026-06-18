@@ -30,6 +30,8 @@ _DEFAULTS = {
     "imap_host": "",
     "imap_port": 993,
     "imap_use_ssl": True,
+    "feedback_daily_limit": 10,
+    "feedback_to": "",
 }
 
 
@@ -63,6 +65,8 @@ def get_admin_settings() -> dict:
         "imap_host": (s.get("imap_host") or "").strip(),
         "imap_port": int(s.get("imap_port") or 993),
         "imap_use_ssl": bool(s.get("imap_use_ssl", True)),
+        "feedback_daily_limit": int(s.get("feedback_daily_limit") or 10),
+        "feedback_to": (s.get("feedback_to") or "").strip(),
     }
     base.update(get_imap_admin_info(s))
     return base
@@ -75,9 +79,18 @@ def update_settings(payload: dict) -> dict:
         if key in payload:
             current[key] = bool(payload[key])
 
-    for key in ("host", "user", "from_address", "imap_host"):
+    for key in ("host", "user", "from_address", "imap_host", "feedback_to"):
         if key in payload:
             current[key] = (payload[key] or "").strip()
+
+    if "feedback_daily_limit" in payload:
+        try:
+            limit = int(payload["feedback_daily_limit"])
+        except (TypeError, ValueError):
+            raise ValueError("反馈每日上限无效")
+        if limit < 1 or limit > 100:
+            raise ValueError("反馈每日上限须在 1–100 之间")
+        current["feedback_daily_limit"] = limit
 
     if "port" in payload:
         try:

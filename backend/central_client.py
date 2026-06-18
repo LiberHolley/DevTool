@@ -157,6 +157,31 @@ async def get_notifications() -> dict:
     return await _request("GET", "/api/v1/notifications")
 
 
+async def get_feedback_status(sender_id: str) -> dict:
+    from urllib.parse import quote
+    sid = quote((sender_id or "").strip())
+    return await _request("GET", f"/api/v1/feedback/status?sender_id={sid}")
+
+
+async def send_feedback(
+    *,
+    sender_id: str,
+    sender_name: str,
+    sender_email: str,
+    message: str,
+) -> dict:
+    return await _request(
+        "POST",
+        "/api/v1/feedback",
+        json={
+            "sender_id": sender_id,
+            "sender_name": sender_name,
+            "sender_email": sender_email,
+            "message": message,
+        },
+    )
+
+
 def raise_http(exc: CentralServerError) -> None:
     code = exc.status_code if 400 <= exc.status_code < 600 else 502
     raise HTTPException(code, exc.message)

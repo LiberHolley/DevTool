@@ -1570,6 +1570,43 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   line-height: 1.45;
 }
 
+.settings-feedback-section {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.feedback-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.feedback-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.feedback-textarea {
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+}
+
+.feedback-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.feedback-quota-hint.is-error,
+.feedback-status.is-error {
+  color: var(--danger, #e5484d);
+}
+
+.feedback-status:not(.is-error):not(.hidden) {
+  color: var(--success, #30a46c);
+}
+
 .settings-theme-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -2482,6 +2519,11 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
 .main.main--no-project > .page {
   visibility: hidden;
   pointer-events: none;
+}
+
+.main.main--no-project > .page.active {
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .main.main--no-project .project-empty-state {
@@ -11372,6 +11414,19 @@ body.cursor-chat-resizing {
   color: var(--text-muted);
 }
 
+.launchpad-section-disabled .launchpad-grid {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.launchpad-section-disabled .launchpad-section-title {
+  opacity: 0.72;
+}
+
+.launchpad-locked-hint {
+  margin: 0;
+}
+
 .launchpad-grid {
   display: flex;
   flex-wrap: wrap;
@@ -14893,11 +14948,24 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   position: relative;
 }
 
-.dbmgr-workspace-panel.is-disabled .dbmgr-workspace-toolbar,
-.dbmgr-workspace-panel.is-disabled .dbmgr-body {
-  pointer-events: none;
-  user-select: none;
-  opacity: 0.42;
+.dbmgr-workspace-panel.is-empty .dbmgr-workspace-toolbar,
+.dbmgr-workspace-panel.is-empty .dbmgr-body,
+.dbmgr-workspace-panel.is-connection-modal-open .dbmgr-workspace-toolbar,
+.dbmgr-workspace-panel.is-connection-modal-open .dbmgr-body,
+.dbmgr-workspace-panel.is-connection-modal-open .dbmgr-empty-overlay {
+  display: none;
+}
+
+.dbmgr-workspace-panel.is-empty .dbmgr-empty-overlay {
+  background: var(--bg-primary);
+}
+
+#dbmgr-connection-modal .modal-backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+:is([data-theme="light"], [data-theme="soft"]) #dbmgr-connection-modal .modal-backdrop {
+  background: rgba(246, 248, 250, 0.72);
 }
 
 .dbmgr-workspace-toolbar {

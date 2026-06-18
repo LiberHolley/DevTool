@@ -19,6 +19,30 @@ function getActiveProjectCwd() {
   return '';
 }
 
+function isLaunchpadProjectEnabled() {
+  return typeof hasActiveProjects === 'function' ? hasActiveProjects() : true;
+}
+
+function launchpadProjectLockedHint() {
+  return lp('launchpad.requiresProject', '需要先创建项目后才能使用');
+}
+
+function syncLaunchpadProjectSections() {
+  const enabled = isLaunchpadProjectEnabled();
+  document.querySelectorAll('.launchpad-section-project').forEach((el) => {
+    el.classList.toggle('launchpad-section-disabled', !enabled);
+    el.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+  });
+  document.querySelector('#page-apps .launchpad-shell')?.classList.toggle('launchpad-project-locked', !enabled);
+  launchpadHoverPanelEl?.querySelector('.launchpad-hover-shell')
+    ?.classList.toggle('launchpad-project-locked', !enabled);
+}
+
+function renderLaunchpadProjectLockedGrid(grid) {
+  if (!grid) return;
+  grid.innerHTML = `<p class="launchpad-empty-hint launchpad-locked-hint">${escapeHtml(launchpadProjectLockedHint())}</p>`;
+}
+
 function getScriptDirectory(scriptPath) {
   const p = (scriptPath || '').trim();
   if (!p) return '';
@@ -76,13 +100,13 @@ function ensureLaunchpadHoverPanel() {
             <h3 class="launchpad-section-title">${escapeHtml(lp('launchpad.systemTitle', '系统'))}</h3>
             <div id="launchpad-hover-system-grid" class="launchpad-grid"></div>
           </section>
-          <section class="launchpad-section">
+          <section class="launchpad-section launchpad-section-project">
             <h3 class="launchpad-section-title">${escapeHtml(lp('launchpad.appsTitle', '我的软件'))}</h3>
             <div id="launchpad-hover-apps-grid" class="launchpad-grid">
               <div class="loading">${escapeHtml(lp('common.loading', '加载中...'))}</div>
             </div>
           </section>
-          <section class="launchpad-section">
+          <section class="launchpad-section launchpad-section-project">
             <h3 class="launchpad-section-title">${escapeHtml(lp('launchpad.customTitle', '自定义按钮'))}</h3>
             <div id="launchpad-hover-custom-grid" class="launchpad-grid"></div>
           </section>
@@ -142,6 +166,12 @@ function hideLaunchpadHoverPanel() {
 
 async function ensureLaunchpadHoverData() {
   loadCustomShortcuts();
+  syncLaunchpadProjectSections();
+  if (!isLaunchpadProjectEnabled()) {
+    launchpadHoverDataLoaded = true;
+    renderLaunchpadHoverGrids();
+    return;
+  }
   if (launchpadHoverDataLoaded) {
     renderLaunchpadHoverGrids();
     return;
@@ -164,8 +194,14 @@ async function ensureLaunchpadHoverData() {
 }
 
 function renderLaunchpadHoverGrids() {
+  syncLaunchpadProjectSections();
   if (typeof renderSystemGrid === 'function') {
     renderSystemGrid(document.getElementById('launchpad-hover-system-grid'), { preview: true });
+  }
+  if (!isLaunchpadProjectEnabled()) {
+    renderLaunchpadProjectLockedGrid(document.getElementById('launchpad-hover-apps-grid'));
+    renderLaunchpadProjectLockedGrid(document.getElementById('launchpad-hover-custom-grid'));
+    return;
   }
   renderAppsGrid({
     gridEl: document.getElementById('launchpad-hover-apps-grid'),
@@ -180,7 +216,6 @@ function refreshLaunchpadHoverPanel() {
 }
 
 async function showLaunchpadHoverPanel() {
-  if (typeof hasActiveProjects === 'function' && !hasActiveProjects()) return;
   if (typeof isMobileLayout === 'function' && isMobileLayout()) return;
   if (isLaunchpadPageActive()) return;
 
@@ -373,6 +408,20 @@ function newShortcutId() {
 async function loadApps() {
   const appsGrid = document.getElementById('apps-grid');
   const customGrid = document.getElementById('launchpad-custom-grid');
+  syncLaunchpadProjectSections();
+
+  if (typeof renderSystemGrid === 'function') {
+    renderSystemGrid(document.getElementById('launchpad-system-grid'));
+  }
+
+  if (!isLaunchpadProjectEnabled()) {
+    launchpadHoverDataLoaded = true;
+    renderLaunchpadProjectLockedGrid(appsGrid);
+    renderLaunchpadProjectLockedGrid(customGrid);
+    refreshLaunchpadHoverPanel();
+    return;
+  }
+
   if (appsGrid) appsGrid.innerHTML = '<div class="loading">加载中...</div>';
 
   loadCustomShortcuts();
@@ -389,9 +438,6 @@ async function loadApps() {
   }
 
   renderCustomShortcutsGrid(customGrid);
-  if (typeof renderSystemGrid === 'function') {
-    renderSystemGrid(document.getElementById('launchpad-system-grid'));
-  }
   refreshLaunchpadHoverPanel();
 }
 
@@ -468,6 +514,10 @@ function renderCustomShortcutsGrid(gridEl, options = {}) {
   const grid = gridEl || document.getElementById('launchpad-custom-grid');
   if (!grid) return;
   const preview = options.preview === true;
+  if (!isLaunchpadProjectEnabled()) {
+    renderLaunchpadProjectLockedGrid(grid);
+    return;
+  }
   delete grid.dataset.launchpadDragBound;
 
   const tilesHtml = customShortcuts.map((item) => launchpadTileHtml(item, { removable: !preview })).join('');
@@ -679,6 +729,10 @@ async function launchScript(path, kind, cwd, args, closePrevious = false) {
 }
 
 function openLaunchpadShortcutModal() {
+  if (!isLaunchpadProjectEnabled()) {
+    void showAlert(launchpadProjectLockedHint());
+    return;
+  }
   editingShortcutId = null;
   const modal = document.getElementById('launchpad-shortcut-modal');
   if (!modal) return;
@@ -975,6 +1029,10 @@ function renderAppsGrid(options = {}) {
   const { gridEl, preview = false } = options;
   const grid = gridEl || document.getElementById('apps-grid');
   if (!grid) return;
+  if (!isLaunchpadProjectEnabled()) {
+    renderLaunchpadProjectLockedGrid(grid);
+    return;
+  }
   delete grid.dataset.launchpadDragBound;
 
   const cardsHtml = savedApps.map((app) => `
@@ -1024,6 +1082,10 @@ function renderAppsGrid(options = {}) {
 }
 
 async function launchApp(appId) {
+  if (!isLaunchpadProjectEnabled()) {
+    await showAlert(launchpadProjectLockedHint());
+    return;
+  }
   try {
     await api(`/apps/${appId}/launch${appsProjectQuery()}`, { method: 'POST' });
   } catch (e) {
@@ -1032,6 +1094,10 @@ async function launchApp(appId) {
 }
 
 function openAppsModal() {
+  if (!isLaunchpadProjectEnabled()) {
+    void showAlert(launchpadProjectLockedHint());
+    return;
+  }
   document.getElementById('apps-modal').classList.remove('hidden');
   document.getElementById('apps-search').value = '';
   manualPickPath = null;

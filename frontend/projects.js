@@ -5,8 +5,12 @@ const PRESET_COLORS = [
   '#bc8cff', '#39d353', '#ff7b72', '#79c0ff',
 ];
 
-/** 依赖当前项目的侧边栏页面（不含密码库等全局功能） */
-const PROJECT_PAGES = ['dashboard', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes'];
+/** 依赖当前项目的侧边栏页面（不含启动台、概览、使用指南及密码库等全局功能） */
+const PROJECT_PAGES = ['terminal', 'files', 'code', 'repos', 'boards', 'notes'];
+
+function isPageAllowedWithoutProject(pageId) {
+  return Boolean(pageId) && !isProjectRequiredPage(pageId);
+}
 
 let projects = [];
 let activeProject = null;
@@ -99,38 +103,40 @@ function syncProjectNavDisabled(noProjects) {
     if (btn.draggable) btn.draggable = !disable;
   });
 
-  const logoBtn = document.getElementById('sidebar-logo-btn');
-  if (logoBtn) {
-    logoBtn.disabled = disable;
-    logoBtn.classList.toggle('nav-item-disabled', disable);
-    logoBtn.setAttribute('aria-disabled', disable ? 'true' : 'false');
-  }
-
   if (disable && typeof hideLaunchpadHoverPanel === 'function') {
     hideLaunchpadHoverPanel();
   }
 }
 
+function getActiveMainPageId() {
+  const activePage = document.querySelector('.main > .page.active');
+  return activePage?.id?.replace('page-', '') || '';
+}
+
 function ensureNoProjectMainView() {
+  if (isPageAllowedWithoutProject(getActiveMainPageId())) return;
+
   document.querySelectorAll('.main > .page').forEach((page) => page.classList.remove('active'));
-  document.querySelectorAll('#main-nav .nav-item[data-page]').forEach((btn) => {
+  document.querySelectorAll('.nav-item[data-page]').forEach((btn) => {
     if (isProjectRequiredPage(btn.dataset.page)) btn.classList.remove('active');
   });
   document.getElementById('sidebar-logo-btn')?.classList.remove('active');
+  document.getElementById('guide-toggle-btn')?.classList.remove('active');
 }
 
 function syncProjectRequiredUi() {
   const noProjects = projects.length === 0;
   const emptyEl = document.getElementById('project-empty-state');
   const mainEl = document.querySelector('.main');
+  const onAllowedPage = isPageAllowedWithoutProject(getActiveMainPageId());
 
   syncProjectNavDisabled(noProjects);
 
-  if (emptyEl) emptyEl.classList.toggle('hidden', !noProjects);
+  if (emptyEl) emptyEl.classList.toggle('hidden', !noProjects || onAllowedPage);
   if (mainEl) mainEl.classList.toggle('main--no-project', noProjects);
 
   if (noProjects) {
-    ensureNoProjectMainView();
+    if (!onAllowedPage) ensureNoProjectMainView();
     return;
   }
 
@@ -415,5 +421,6 @@ projectsReady.then(() => {
 
 window.hasActiveProjects = hasActiveProjects;
 window.isProjectRequiredPage = isProjectRequiredPage;
+window.isPageAllowedWithoutProject = isPageAllowedWithoutProject;
 window.syncProjectRequiredUi = syncProjectRequiredUi;
 window.loadProjects = loadProjects;

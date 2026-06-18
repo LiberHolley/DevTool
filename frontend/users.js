@@ -1188,6 +1188,7 @@ async function enterUserSession(userHint) {
   if (typeof checkHealth === 'function') checkHealth();
   if (typeof refreshVaultStatus === 'function') refreshVaultStatus();
   if (typeof refreshGalleryStatus === 'function') refreshGalleryStatus();
+  if (typeof loadFeedbackStatus === 'function') loadFeedbackStatus();
   markUserSessionReady();
 }
 

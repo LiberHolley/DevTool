@@ -919,6 +919,7 @@ function switchSettingsTab(tab) {
   }
   if (tab === 'about') {
     refreshAboutPanel();
+    if (typeof refreshFeedbackPanel === 'function') refreshFeedbackPanel();
   }
 }
 

@@ -53,8 +53,16 @@ function updateDbmgrWorkspaceState() {
   const panel = document.getElementById('dbmgr-workspace-panel');
   const overlay = document.getElementById('dbmgr-empty-overlay');
   const empty = !dbmgrConnections.length || !dbmgrActiveId;
-  if (panel) panel.classList.toggle('is-disabled', empty);
-  if (overlay) overlay.classList.toggle('hidden', !empty);
+  const modalOpen = document.getElementById('dbmgr-connection-modal')?.classList.contains('hidden') === false;
+  const showEmpty = empty && !modalOpen;
+  if (panel) panel.classList.toggle('is-empty', showEmpty);
+  if (overlay) overlay.classList.toggle('hidden', !showEmpty);
+}
+
+function setDbmgrConnectionModalOpen(open) {
+  const panel = document.getElementById('dbmgr-workspace-panel');
+  if (panel) panel.classList.toggle('is-connection-modal-open', open);
+  updateDbmgrWorkspaceState();
 }
 
 function renderDbmgrTabs() {
@@ -465,6 +473,7 @@ function openDbmgrConnectionModal(driver = null, editConn = null) {
   const modal = document.getElementById('dbmgr-connection-modal');
   if (!modal) return;
   modal.classList.remove('hidden');
+  setDbmgrConnectionModalOpen(true);
   if (editConn) {
     showDbmgrConnectionForm(editConn.driver, editConn);
     return;
@@ -478,6 +487,7 @@ function openDbmgrConnectionModal(driver = null, editConn = null) {
 
 function closeDbmgrConnectionModal() {
   document.getElementById('dbmgr-connection-modal')?.classList.add('hidden');
+  setDbmgrConnectionModalOpen(false);
 }
 
 function updateDbmgrConnectionFormFields() {

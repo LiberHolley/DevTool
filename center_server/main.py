@@ -223,6 +223,44 @@ def get_messages(authorization: Optional[str] = Header(None), limit: int = 50):
     return {"messages": stores.list_user_messages(user["id"], limit=min(limit, 200))}
 
 
+# --- 用户反馈 ---
+
+import feedback as feedback_service
+
+
+class FeedbackBody(BaseModel):
+    sender_id: str
+    sender_name: str = ""
+    sender_email: str = ""
+    message: str
+
+
+@app.get("/api/v1/feedback/config")
+def feedback_config():
+    return feedback_service.get_public_config()
+
+
+@app.get("/api/v1/feedback/status")
+def feedback_status(sender_id: str = ""):
+    sender_id = (sender_id or "").strip()
+    if not sender_id:
+        raise HTTPException(400, "sender_id 必填")
+    return feedback_service.get_sender_status(sender_id)
+
+
+@app.post("/api/v1/feedback")
+def feedback_submit(body: FeedbackBody):
+    try:
+        return feedback_service.submit_feedback(
+            sender_id=body.sender_id,
+            sender_name=body.sender_name,
+            sender_email=body.sender_email,
+            message=body.message,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 # --- 管理后台 API ---
 
 class AdminLoginBody(BaseModel):
@@ -261,6 +299,8 @@ class SmtpSettingsBody(BaseModel):
     imap_host: Optional[str] = None
     imap_port: Optional[int] = None
     imap_use_ssl: Optional[bool] = None
+    feedback_daily_limit: Optional[int] = None
+    feedback_to: Optional[str] = None
 
 
 class SmtpTestBody(BaseModel):

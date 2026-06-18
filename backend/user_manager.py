@@ -944,7 +944,34 @@ def require_online_user(user_id: str) -> dict:
     return user
 
 
-def login_user(
+async def _assert_online_account_can_login(user: dict) -> None:
+    """在线账号登录前向中心服务器确认未被禁用或注销。"""
+    if not _is_online_account(user):
+        return
+
+    import central_client
+    from central_client import CentralServerError
+
+    central_user_id = (user.get("central_user_id") or "").strip()
+    if not central_user_id:
+        raise HTTPException(400, "在线账号缺少中心绑定信息")
+
+    try:
+        central_user = await central_client.lookup_central_user(user_id=central_user_id)
+    except CentralServerError as exc:
+        code = exc.status_code if 400 <= exc.status_code < 600 else 502
+        raise HTTPException(code, exc.message)
+
+    if not central_user:
+        raise HTTPException(403, "中心账号不存在或已注销")
+    status = central_user.get("status") or "active"
+    if status == "disabled":
+        raise HTTPException(403, "账号已被禁用")
+    if status == "deleted":
+        raise HTTPException(403, "账号已注销")
+
+
+async def login_user(
     user_id: str,
     password: str,
     revoke_token: Optional[str] = None,
@@ -979,6 +1006,7 @@ def login_user(
         raise HTTPException(404, "账号不存在")
 
     _check_user_password(user, password or "")
+    await _assert_online_account_can_login(user)
 
     revoke_session(revoke_token)
     if revoke_others:

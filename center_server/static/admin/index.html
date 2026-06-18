@@ -113,6 +113,11 @@
           <label class="check-row"><input type="checkbox" id="smtp-imap-ssl" checked> IMAP 使用 SSL（993 端口通常勾选）</label>
           <p id="smtp-imap-hint" class="hint"></p>
 
+          <h3 class="form-subtitle">用户反馈</h3>
+          <p class="hint">DevTool 客户端通过 SMTP 发送用户反馈；每位用户每天最多可发送指定条数。</p>
+          <label>每日发送上限<input type="number" id="smtp-feedback-daily-limit" class="input" min="1" max="100" value="10"></label>
+          <label>反馈收件邮箱<input type="text" id="smtp-feedback-to" class="input" placeholder="留空则使用上方登录邮箱"></label>
+
           <p id="smtp-msg" class="msg hidden"></p>
           <div class="form-actions row">
             <button type="submit" class="btn btn-primary">保存配置</button>

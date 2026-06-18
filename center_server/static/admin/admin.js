@@ -229,6 +229,10 @@ async function loadSmtp() {
       imapHint.textContent = '请填写 SMTP 服务器与登录邮箱，或手动指定 IMAP 服务器。';
     }
   }
+  const feedbackLimitEl = document.getElementById('smtp-feedback-daily-limit');
+  if (feedbackLimitEl) feedbackLimitEl.value = data.feedback_daily_limit ?? 10;
+  const feedbackToEl = document.getElementById('smtp-feedback-to');
+  if (feedbackToEl) feedbackToEl.value = data.feedback_to || '';
   const pwdHint = document.getElementById('smtp-password-hint');
   if (pwdHint) {
     pwdHint.classList.toggle('hidden', !data.password_configured);
@@ -415,6 +419,8 @@ document.getElementById('smtp-form').addEventListener('submit', async (e) => {
     imap_host: document.getElementById('smtp-imap-host')?.value?.trim() || '',
     imap_port: parseInt(document.getElementById('smtp-imap-port')?.value, 10) || 993,
     imap_use_ssl: document.getElementById('smtp-imap-ssl')?.checked !== false,
+    feedback_daily_limit: parseInt(document.getElementById('smtp-feedback-daily-limit')?.value, 10) || 10,
+    feedback_to: document.getElementById('smtp-feedback-to')?.value?.trim() || '',
   };
   if (password) payload.password = password;
   try {

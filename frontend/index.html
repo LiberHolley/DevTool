@@ -717,7 +717,7 @@
             </div>
             <div id="launchpad-system-grid" class="launchpad-grid"></div>
           </section>
-          <section class="launchpad-section">
+          <section class="launchpad-section launchpad-section-project">
             <div class="launchpad-section-head">
               <h2 class="launchpad-section-title" data-i18n="launchpad.appsTitle">我的软件</h2>
             </div>
@@ -725,7 +725,7 @@
               <div class="loading">加载中...</div>
             </div>
           </section>
-          <section class="launchpad-section">
+          <section class="launchpad-section launchpad-section-project">
             <h2 class="launchpad-section-title" data-i18n="launchpad.customTitle">自定义按钮</h2>
             <p class="launchpad-section-hint" data-i18n="launchpad.customHint">可将指定目录终端、程序或页面保存为一键启动按钮；拖动图标可调整顺序</p>
             <div id="launchpad-custom-grid" class="launchpad-grid"></div>
@@ -2122,6 +2122,19 @@
               </div>
             </dl>
           </section>
+          <section class="settings-section settings-feedback-section">
+            <h3 class="user-settings-block-title" data-i18n="feedback.title">意见反馈</h3>
+            <p class="form-hint settings-section-hint" data-i18n="feedback.hint">向开发团队发送问题、建议或体验反馈，将通过中心服务器邮箱转发。</p>
+            <p id="feedback-quota-hint" class="form-hint feedback-quota-hint">—</p>
+            <form id="feedback-form" class="feedback-form">
+              <label class="feedback-label" for="feedback-message" data-i18n="feedback.messageLabel">反馈内容</label>
+              <textarea id="feedback-message" class="input feedback-textarea" rows="6" maxlength="8000" data-i18n-placeholder="feedback.messagePlaceholder" placeholder="请描述你遇到的问题或建议…"></textarea>
+              <div class="feedback-actions">
+                <button type="submit" id="feedback-submit-btn" class="btn btn-primary" data-i18n="feedback.send">发送反馈</button>
+              </div>
+              <p id="feedback-status" class="form-hint feedback-status hidden" role="status" aria-live="polite"></p>
+            </form>
+          </section>
         </div>
       </div>
     </div>
@@ -2769,7 +2782,7 @@
   <script src="vendor/xterm/xterm.min.js"></script>
   <script src="vendor/xterm/addon-fit.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-  <script src="app.js?v=58"></script>
+  <script src="app.js?v=59"></script>
   <script src="dialog.js?v=1"></script>
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
@@ -2779,12 +2792,12 @@
   <script src="settings.js?v=29"></script>
   <script src="users.js?v=31"></script>
   <script src="subtabs.js?v=27"></script>
-  <script src="projects.js?v=27"></script>
+  <script src="projects.js?v=30"></script>
   <script src="files.js?v=42"></script>
   <script src="workspace-explorer.js?v=3"></script>
   <script src="cursor.js?v=48"></script>
   <script src="chatgpt.js?v=5"></script>
-  <script src="dbmgr.js?v=2"></script>
+  <script src="dbmgr.js?v=4"></script>
   <script src="netassist.js?v=1"></script>
   <script src="everything.js?v=4"></script>
   <script src="computer.js?v=1"></script>
@@ -2799,9 +2812,10 @@
   <script src="md-sync-scroll.js?v=1"></script>
   <script src="boards.js?v=30"></script>
   <script src="central.js?v=1"></script>
+  <script src="feedback.js?v=1"></script>
   <script src="dashboard.js?v=8"></script>
   <script src="system.js?v=2"></script>
-  <script src="apps.js?v=40"></script>
+  <script src="apps.js?v=41"></script>
   <script src="hotkeys.js?v=4"></script>
 </body>
 </html>

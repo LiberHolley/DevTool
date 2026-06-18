@@ -302,6 +302,20 @@ function switchPage(name, options = {}) {
 
 async function restoreActivePage() {
   if (typeof hasActiveProjects === 'function' && !hasActiveProjects()) {
+    const page = shouldRestoreActivePage() ? getStoredActivePage() : null;
+    if (
+      page
+      && typeof isProjectRequiredPage === 'function'
+      && !isProjectRequiredPage(page)
+    ) {
+      if (page === 'vault' || page === 'gallery') {
+        switchPage('dashboard', { persist: false });
+        await refreshVaultStatusForRestore();
+      } else {
+        switchPage(page, { persist: false });
+      }
+      return;
+    }
     if (typeof syncProjectRequiredUi === 'function') syncProjectRequiredUi();
     return;
   }

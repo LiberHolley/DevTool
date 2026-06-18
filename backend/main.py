@@ -1096,9 +1096,53 @@ async def central_notifications():
         central_client.raise_http(exc)
 
 
+class FeedbackSubmitBody(BaseModel):
+    message: str = ""
+
+
+def _feedback_sender_id(user: dict) -> str:
+    return (user.get("central_user_id") or user.get("id") or "").strip()
+
+
+@app.get("/api/feedback/status")
+async def feedback_status(request: Request):
+    token = _session_token_from_request(request)
+    session_uid = user_manager.validate_session_token(token)
+    user = user_manager.get_public_user_by_id(session_uid)
+    if not user:
+        raise HTTPException(404, "账号不存在")
+    sender_id = _feedback_sender_id(user)
+    try:
+        return await central_client.get_feedback_status(sender_id)
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
+
+
+@app.post("/api/feedback")
+async def feedback_send(body: FeedbackSubmitBody, request: Request):
+    token = _session_token_from_request(request)
+    session_uid = user_manager.validate_session_token(token)
+    user = user_manager.get_public_user_by_id(session_uid)
+    if not user:
+        raise HTTPException(404, "账号不存在")
+    message = (body.message or "").strip()
+    if not message:
+        raise HTTPException(400, "反馈内容不能为空")
+    sender_id = _feedback_sender_id(user)
+    try:
+        return await central_client.send_feedback(
+            sender_id=sender_id,
+            sender_name=user.get("name") or "",
+            sender_email=user.get("email") or "",
+            message=message,
+        )
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
+
+
 @app.post("/api/users/login")
-def login_user(body: UserLogin):
-    return user_manager.login_user(
+async def login_user(body: UserLogin):
+    return await user_manager.login_user(
         body.user_id,
         body.password,
         revoke_token=body.revoke_token,
@@ -1937,9 +1981,9 @@ def files_new(body: FileCreateBody):
 
 
 @app.put("/api/users/active/{user_id}")
-def switch_user(user_id: str, body: UserPassword, request: Request):
+async def switch_user(user_id: str, body: UserPassword, request: Request):
     token = _session_token_from_request(request)
-    return user_manager.login_user(user_id, body.password, revoke_token=token)
+    return await user_manager.login_user(user_id, body.password, revoke_token=token)
 
 
 @app.get("/api/notes")
