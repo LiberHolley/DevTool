@@ -47,6 +47,8 @@ import search_service
 import data_layout
 import write_guard
 import locale_utils
+import central_client
+from central_client import CentralServerError
 from terminal_cwd import apply_cd_prefix
 from shell_exec import run_shell_command, describe_shell
 from terminal_pty import (
@@ -83,6 +85,8 @@ def _is_public_api(path: str, method: str) -> bool:
     if path == "/api/users/login" and method == "POST":
         return True
     if path == "/api/users/import" and method == "POST":
+        return True
+    if path.startswith("/api/central/") and method in ("GET", "POST"):
         return True
     return False
 
@@ -468,6 +472,19 @@ class UserCreate(BaseModel):
     password: str
 
 
+class CentralRegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class CentralRegisterConfirm(BaseModel):
+    name: str
+    email: str
+    password: str
+    code: str
+
+
 class UserUpdate(BaseModel):
     name: str
 
@@ -516,9 +533,10 @@ class UserExport(BaseModel):
     include_global: bool = True
 
 
-class AccountDeletionSchedule(BaseModel):
+class AccountDeletionRequest(BaseModel):
     password: str = ""
     vault_password: str = ""
+    gallery_password: str = ""
 
 
 class VaultVerifyPassword(BaseModel):
@@ -996,8 +1014,86 @@ def delete_my_background(filename: str):
 
 @app.post("/api/users")
 def create_user(body: UserCreate, request: Request):
+    raise HTTPException(400, "请使用邮箱注册账户")
+
+
+@app.get("/api/central/status")
+async def central_status():
+    return await central_client.get_status()
+
+
+@app.get("/api/central/nickname/check")
+async def central_nickname_check(name: str = ""):
+    name = (name or "").strip()
+    if not name:
+        raise HTTPException(400, "请输入昵称")
+    user_manager.check_online_nickname_for_register(name)
+    try:
+        await central_client.check_nickname(name)
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
+    return {"available": True}
+
+
+@app.get("/api/central/email/check")
+async def central_email_check(email: str = ""):
+    email = (email or "").strip()
+    if not email:
+        raise HTTPException(400, "请输入邮箱")
+    try:
+        await central_client.check_email(email)
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
+    await user_manager.reconcile_stale_online_bindings(email)
+    return {"available": True}
+
+
+@app.post("/api/central/register/request")
+async def central_register_request(body: CentralRegisterRequest):
+    try:
+        await central_client.check_email(body.email)
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
+    await user_manager.reconcile_stale_online_bindings(body.email)
+    try:
+        return await central_client.register_request(body.email, body.name, body.password)
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
+
+
+@app.post("/api/central/register/confirm")
+async def central_register_confirm(body: CentralRegisterConfirm, request: Request):
+    try:
+        central_res = await central_client.register_confirm(body.email, body.code)
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
+
+    central_user = central_res.get("user") or {}
+    central_id = central_user.get("id")
+    if not central_id:
+        raise HTTPException(502, "中心服务器未返回用户 ID")
+
+    await user_manager.reconcile_stale_online_bindings(
+        body.email,
+        central_user_id=central_id,
+    )
+
     locale, _ = locale_utils.detect_locale_from_request(request)
-    return user_manager.create_user(body.name, body.password, default_locale=locale)
+    return user_manager.create_online_user(
+        body.name,
+        body.password,
+        email=body.email,
+        central_user_id=central_id,
+        default_locale=locale,
+    )
+
+
+@app.get("/api/central/notifications")
+async def central_notifications():
+    try:
+        return await central_client.get_notifications()
+    except CentralServerError as exc:
+        central_client.raise_http(exc)
 
 
 @app.post("/api/users/login")
@@ -1079,13 +1175,21 @@ def verify_my_password(body: UserPassword):
     return {"ok": True}
 
 
-@app.post("/api/users/me/schedule-deletion")
-def schedule_my_account_deletion(body: AccountDeletionSchedule):
+@app.post("/api/users/me/delete-account")
+async def delete_my_account(body: AccountDeletionRequest):
     session_uid = request_scope.get_user_id()
-    user = user_manager.schedule_account_deletion(
-        session_uid, body.password, body.vault_password,
+    return await user_manager.delete_my_account(
+        session_uid,
+        body.password,
+        body.vault_password,
+        body.gallery_password,
     )
-    return {"ok": True, "user": user}
+
+
+@app.post("/api/users/me/schedule-deletion")
+async def schedule_my_account_deletion(body: AccountDeletionRequest):
+    """已废弃，请使用 delete-account。"""
+    raise HTTPException(400, "账号注销已改为立即执行，请更新客户端")
 
 
 @app.post("/api/users/me/cancel-deletion")
@@ -2517,6 +2621,11 @@ def vault_change_master(body: VaultChangeMaster, token: str = Header(alias="X-Va
 @app.get("/api/gallery/status")
 def gallery_status(x_gallery_token: Optional[str] = Header(None, alias="X-Gallery-Token")):
     return gallery_manager.get_status(x_gallery_token)
+
+
+@app.post("/api/gallery/verify-password")
+def gallery_verify_password(body: GalleryUnlock):
+    return gallery_manager.verify_master_password(body.master_password)
 
 
 @app.post("/api/gallery/setup")

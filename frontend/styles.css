@@ -2202,6 +2202,20 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   display: none;
 }
 
+/* 登录门控 (z-index: 2000) 之上显示的弹窗 */
+.modal.modal-over-gate {
+  z-index: 2500;
+}
+
+.modal.modal-over-gate .modal-backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.modal.modal-over-gate .modal-panel {
+  background: var(--bg-primary);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+}
+
 .app.user-gate-hidden {
   visibility: hidden;
   pointer-events: none;
@@ -2351,6 +2365,52 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
 
 .user-gate-section.hidden {
   display: none;
+}
+
+.user-gate-subtabs {
+  margin-bottom: 0.75rem;
+}
+
+.user-gate-subtabs .user-gate-tab {
+  font-size: 12px;
+  padding: 0.4rem 0.65rem;
+}
+
+.central-notifications {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.central-notifications.hidden {
+  display: none;
+}
+
+.central-notice {
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.central-notice-update {
+  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.central-notice-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.online-verify-code-input {
+  font-size: 1.35rem;
+  letter-spacing: 0.35em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 #user-gate-login-empty {

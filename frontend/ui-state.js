@@ -336,11 +336,17 @@ function syncGlobalPrefsToLocalStorage() {
   ];
   for (const [lsKey, uiPath] of stringKeys) {
     const v = uiGetGlobal(uiPath);
-    if (v !== undefined && v !== null && v !== '') localStorage.setItem(lsKey, String(v));
+    if (v !== undefined && v !== null && v !== '') {
+      localStorage.setItem(lsKey, String(v));
+    } else {
+      localStorage.removeItem(lsKey);
+    }
   }
   const bg = uiGetGlobal('background');
   if (bg !== undefined && bg !== null) {
     localStorage.setItem('devtools_background', JSON.stringify(bg));
+  } else {
+    localStorage.removeItem('devtools_background');
   }
 }
 

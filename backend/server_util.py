@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MAIN_MARKER = str((ROOT_DIR / "backend" / "main.py").resolve()).lower()
+CENTER_MAIN_MARKER = str((ROOT_DIR / "center_server" / "main.py").resolve()).lower()
 
 
 def _port_is_open(host: str, port: int) -> bool:
@@ -92,6 +93,50 @@ def _is_devtool_process(pid: int) -> bool:
     return any(m in cmd for m in markers) and "main.py" in cmd
 
 
+def _is_center_server_process(pid: int) -> bool:
+    cmd = _command_line(pid).lower()
+    if not cmd:
+        return False
+    markers = [
+        CENTER_MAIN_MARKER,
+        "center_server\\main.py",
+        "center_server/main.py",
+    ]
+    return any(m in cmd for m in markers) and "main.py" in cmd
+
+
+def _stop_previous_on_port(
+    port: int,
+    owner_check,
+    host: str = "127.0.0.1",
+) -> list[int]:
+    stopped: list[int] = []
+    for pid in _pids_on_port(port):
+        if not owner_check(pid):
+            continue
+        if _kill_pid(pid):
+            stopped.append(pid)
+
+    if stopped:
+        for _ in range(25):
+            if not _port_is_open(host, port):
+                break
+            time.sleep(0.2)
+
+    return stopped
+
+
+def _ensure_port(port: int, owner_check, service_name: str, host: str = "127.0.0.1") -> list[int]:
+    if not _port_is_open(host, port):
+        return []
+    stopped = _stop_previous_on_port(port, owner_check, host)
+    if _port_is_open(host, port):
+        raise RuntimeError(
+            f"端口 {port} 仍被占用，且非 {service_name} 进程。请手动释放后重试。"
+        )
+    return stopped
+
+
 def _kill_pid(pid: int) -> bool:
     """Stop a single process only — do not use /T so user-launched apps stay open."""
     try:
@@ -110,28 +155,17 @@ def _kill_pid(pid: int) -> bool:
 
 def stop_previous_devtool_on_port(port: int, host: str = "127.0.0.1") -> list[int]:
     """Stop DevTool processes listening on port. Returns stopped PIDs."""
-    stopped: list[int] = []
-    for pid in _pids_on_port(port):
-        if not _is_devtool_process(pid):
-            continue
-        if _kill_pid(pid):
-            stopped.append(pid)
-
-    if stopped:
-        for _ in range(25):
-            if not _port_is_open(host, port):
-                break
-            time.sleep(0.2)
-
-    return stopped
+    return _stop_previous_on_port(port, _is_devtool_process, host)
 
 
 def ensure_port_for_devtool(port: int, host: str = "127.0.0.1") -> list[int]:
-    if not _port_is_open(host, port):
-        return []
-    stopped = stop_previous_devtool_on_port(port, host)
-    if _port_is_open(host, port):
-        raise RuntimeError(
-            f"端口 {port} 仍被占用，且非 DevTool 进程。请手动释放后重试。"
-        )
-    return stopped
+    return _ensure_port(port, _is_devtool_process, "DevTool", host)
+
+
+def stop_previous_center_on_port(port: int, host: str = "127.0.0.1") -> list[int]:
+    """Stop center server processes listening on port. Returns stopped PIDs."""
+    return _stop_previous_on_port(port, _is_center_server_process, host)
+
+
+def ensure_port_for_center_server(port: int, host: str = "127.0.0.1") -> list[int]:
+    return _ensure_port(port, _is_center_server_process, "中心服务器", host)

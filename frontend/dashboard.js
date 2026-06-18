@@ -227,7 +227,7 @@ function renderPresenceUserBlock(user, { otherSessionsHint = 0 } = {}) {
         <div class="dashboard-online-user-head">
           ${selfBadge}
           <span class="dashboard-online-user-name">${name}</span>
-          <span class="dashboard-tag dashboard-tag-muted">离线</span>
+          <span class="dashboard-tag dashboard-tag-muted">未登录</span>
         </div>
       </div>
     `;
@@ -366,7 +366,8 @@ async function loadDashboardUser() {
       listEl.classList.remove('hidden');
       listEl.innerHTML = renderKvList([
         { label: '用户名', value: escapeHtml(user.name || '—') },
-        { label: '账号 ID', value: escapeHtml(user.id || '—'), mono: true },
+        ...(user.email_masked ? [{ label: '绑定邮箱', value: escapeHtml(user.email_masked) }] : []),
+        { label: '账户 ID', value: escapeHtml(user.id || '—'), mono: true },
         { label: '注册时间', value: formatDashboardDate(user.created_at) },
         {
           label: '密码保护',
@@ -564,6 +565,7 @@ function initGuidePage() {
 function updateDashboard() {
   loadDashboardUser();
   loadDashboardApp();
+  if (typeof loadCentralNotifications === 'function') loadCentralNotifications();
   if (document.getElementById('page-dashboard')?.classList.contains('active')) {
     loadSystemStats();
   }

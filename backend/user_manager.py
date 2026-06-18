@@ -127,6 +127,56 @@ def _find_user(registry: dict, user_id: str) -> Optional[dict]:
     return None
 
 
+def _is_online_account(user: dict) -> bool:
+    if not user or not isinstance(user, dict):
+        return False
+    return user.get("account_type") == "online" or bool(user.get("central_user_id"))
+
+
+def _normalize_name(name: str) -> str:
+    return (name or "").strip().lower()
+
+
+def _users_with_name(registry: dict, name: str, *, exclude_id: Optional[str] = None) -> list[dict]:
+    key = _normalize_name(name)
+    if not key:
+        return []
+    matches: list[dict] = []
+    for user in registry.get("users", []):
+        if not isinstance(user, dict):
+            continue
+        if exclude_id and user.get("id") == exclude_id:
+            continue
+        if _normalize_name(user.get("name") or "") == key:
+            matches.append(user)
+    return matches
+
+
+def _assert_online_nickname_available(
+    registry: dict,
+    name: str,
+    *,
+    exclude_id: Optional[str] = None,
+) -> None:
+    """在线账号昵称在本机须唯一，且不得与其它在线账号重名（可与离线账号重名）。"""
+    matches = _users_with_name(registry, name, exclude_id=exclude_id)
+    online_matches = [u for u in matches if _is_online_account(u)]
+    if online_matches:
+        raise HTTPException(400, "该昵称已被其他在线账号使用")
+
+
+def _assert_offline_nickname_allowed(
+    registry: dict,
+    name: str,
+    *,
+    exclude_id: Optional[str] = None,
+) -> None:
+    """离线账号可与其它离线账号重名，但不得与在线账号昵称冲突。"""
+    for user in _users_with_name(registry, name, exclude_id=exclude_id):
+        if _is_online_account(user):
+            raise HTTPException(400, "该昵称已被在线账号使用")
+
+
 def _hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(
@@ -166,6 +216,8 @@ def _validate_new_password(password: str) -> str:
 def _public_user(user: dict) -> dict:
     deletion_at = user.get("deletion_at")
     uid = user["id"]
+    email = user.get("email") or ""
+    account_type = user.get("account_type") or "offline"
     return {
         "id": uid,
         "name": user["name"],
@@ -177,7 +229,25 @@ def _public_user(user: dict) -> dict:
         "deletion_pending": bool(deletion_at),
         "deletion_scheduled_at": user.get("deletion_scheduled_at"),
         "deletion_at": deletion_at,
+        "account_type": account_type,
+        "is_online": account_type == "online",
+        "email": email,
+        "email_masked": _mask_email(email) if email else "",
+        "central_user_id": user.get("central_user_id"),
+        "central_linked": bool(user.get("central_user_id")),
     }
+
+
+def _mask_email(email: str) -> str:
+    email = (email or "").strip()
+    if "@" not in email:
+        return email
+    local, domain = email.split("@", 1)
+    if len(local) <= 2:
+        masked_local = local[0] + "*"
+    else:
+        masked_local = local[0] + "*" * (len(local) - 2) + local[-1]
+    return f"{masked_local}@{domain}"
 
 
 def _read_ui_state_locale(user_id: str) -> Optional[str]:
@@ -712,9 +782,7 @@ def create_user(name: str, password: str, *, default_locale: str = "en") -> dict
     locale = normalize_locale(default_locale)
 
     registry = _load_registry()
-    for u in registry.get("users", []):
-        if u["name"].lower() == name.lower():
-            raise HTTPException(400, "昵称已存在")
+    _assert_offline_nickname_allowed(registry, name)
 
     user_id = str(uuid.uuid4())
     user_dir = _user_dir(user_id)
@@ -733,6 +801,149 @@ def create_user(name: str, password: str, *, default_locale: str = "en") -> dict
     return _login_response(user)
 
 
+def create_online_user(
+    name: str,
+    password: str,
+    *,
+    email: str,
+    central_user_id: str,
+    default_locale: str = "en",
+) -> dict:
+    """创建绑定中心服务器的在线本地账号。"""
+    name = (name or "").strip()
+    email = (email or "").strip().lower()
+    central_user_id = (central_user_id or "").strip()
+    if not name:
+        raise HTTPException(400, "昵称不能为空")
+    if not email:
+        raise HTTPException(400, "邮箱不能为空")
+    if not central_user_id:
+        raise HTTPException(400, "中心账号无效")
+
+    password = _validate_new_password(password)
+    locale = normalize_locale(default_locale)
+
+    registry = _load_registry()
+    _assert_online_nickname_available(registry, name)
+    for u in registry.get("users", []):
+        if u.get("central_user_id") == central_user_id:
+            raise HTTPException(400, "该中心账号已绑定本地用户")
+        if (u.get("email") or "").lower() == email:
+            raise HTTPException(400, "该邮箱已绑定本地用户")
+
+    user_id = str(uuid.uuid4())
+    user_dir = _user_dir(user_id)
+    user_dir.mkdir(parents=True, exist_ok=True)
+
+    user = {
+        "id": user_id,
+        "name": name,
+        "password_hash": _hash_password(password),
+        "created_at": datetime.now().isoformat(),
+        "locale": locale,
+        "account_type": "online",
+        "email": email,
+        "central_user_id": central_user_id,
+    }
+    registry.setdefault("users", []).append(user)
+    _save_registry(registry)
+    _sync_user_locale_to_ui_state(user_id, locale)
+    return _login_response(user)
+
+
+def check_online_nickname_for_register(name: str, *, exclude_user_id: str = "") -> None:
+    """注册/转在线前检查本机昵称是否与其它在线账号冲突。"""
+    name = (name or "").strip()
+    if not name:
+        raise HTTPException(400, "昵称不能为空")
+    registry = _load_registry()
+    _assert_online_nickname_available(registry, name, exclude_id=exclude_user_id or None)
+
+
+def _demote_local_user_to_offline(user: dict) -> None:
+    user.pop("email", None)
+    user.pop("central_user_id", None)
+    user["account_type"] = "offline"
+    user.pop("upgraded_to_online_at", None)
+    user["updated_at"] = datetime.now().isoformat()
+
+
+async def reconcile_stale_online_bindings(
+    email: str,
+    *,
+    central_user_id: str = "",
+    exclude_user_id: Optional[str] = None,
+) -> None:
+    """根据中心服务器实时状态，清理本机已过期的在线账号绑定。"""
+    import central_client
+
+    email = (email or "").strip().lower()
+    central_user_id = (central_user_id or "").strip()
+    if not email and not central_user_id:
+        return
+
+    central_owner = None
+    if email:
+        try:
+            central_owner = await central_client.lookup_central_user(email=email)
+        except Exception:
+            central_owner = None
+
+    registry = _load_registry()
+    changed = False
+
+    for user in registry.get("users", []):
+        uid = user.get("id")
+        if exclude_user_id and uid == exclude_user_id:
+            continue
+
+        local_email = (user.get("email") or "").lower()
+        local_cid = (user.get("central_user_id") or "").strip()
+        if not local_email and not local_cid:
+            continue
+
+        should_clear = False
+
+        if email and local_email == email:
+            if not central_owner:
+                should_clear = True
+            elif local_cid and local_cid == central_owner.get("id"):
+                should_clear = False
+            else:
+                should_clear = True
+
+        if not should_clear and local_cid:
+            try:
+                exists = await central_client.central_user_exists(local_cid)
+            except Exception:
+                exists = False
+            if not exists:
+                should_clear = True
+
+        if should_clear:
+            _demote_local_user_to_offline(user)
+            changed = True
+
+    if changed:
+        _save_registry(registry)
+
+
+def get_account_type(user_id: str) -> str:
+    user = get_public_user_by_id(user_id)
+    if not user:
+        return "offline"
+    return user.get("account_type") or "offline"
+
+
+def require_online_user(user_id: str) -> dict:
+    user = get_public_user_by_id(user_id)
+    if not user:
+        raise HTTPException(404, "账户不存在")
+    if user.get("account_type") != "online" or not user.get("central_user_id"):
+        raise HTTPException(403, "此功能需绑定邮箱的注册账户")
+    return user
+
+
 def login_user(
     user_id: str,
     password: str,
@@ -749,13 +960,19 @@ def login_user(
             raise HTTPException(400, "请输入昵称")
         matches = [
             u for u in registry.get("users", [])
-            if isinstance(u, dict) and (u.get("name") or "").lower() == name.lower()
+            if isinstance(u, dict) and _normalize_name(u.get("name") or "") == _normalize_name(name)
         ]
         if not matches:
             raise HTTPException(404, "账号不存在")
-        if len(matches) > 1:
+        online_matches = [u for u in matches if _is_online_account(u)]
+        if online_matches:
+            if len(online_matches) > 1:
+                raise HTTPException(400, "存在多个同名在线账号")
+            uid = online_matches[0]["id"]
+        elif len(matches) > 1:
             raise HTTPException(400, "存在多个同名账号")
-        uid = matches[0]["id"]
+        else:
+            uid = matches[0]["id"]
 
     user = _find_user(registry, uid)
     if not user:
@@ -788,9 +1005,10 @@ def update_user(user_id: str, name: str, session_user_id: str) -> dict:
     if not user:
         raise HTTPException(404, "账号不存在")
 
-    for u in registry.get("users", []):
-        if u["id"] != user_id and u["name"].lower() == name.lower():
-            raise HTTPException(400, "昵称已存在")
+    if _is_online_account(user):
+        _assert_online_nickname_available(registry, name, exclude_id=user_id)
+    else:
+        _assert_offline_nickname_allowed(registry, name, exclude_id=user_id)
 
     user["name"] = name
     user["updated_at"] = datetime.now().isoformat()
@@ -876,30 +1094,50 @@ def _purge_user(user_id: str) -> None:
         pass
 
 
-def schedule_account_deletion(session_user_id: str, password: str, vault_password: str) -> dict:
+async def delete_my_account(
+    session_user_id: str,
+    password: str,
+    vault_password: str,
+    gallery_password: str,
+) -> dict:
     registry = _load_registry()
     user = _find_user(registry, session_user_id)
     if not user:
         raise HTTPException(404, "账号不存在")
-    if user.get("deletion_at"):
-        raise HTTPException(400, "账号已处于注销流程中")
 
     _check_user_password(user, password or "")
 
     import vault_manager
+    import gallery_manager
 
     if vault_manager.is_initialized():
         if not (vault_password or "").strip():
             raise HTTPException(400, "请输入密码库独立密码")
         vault_manager.verify_master_password(vault_password)
 
-    now = datetime.now()
-    deletion_at = now + timedelta(days=ACCOUNT_DELETION_GRACE_DAYS)
-    user["deletion_scheduled_at"] = now.isoformat()
-    user["deletion_at"] = deletion_at.isoformat()
-    user["updated_at"] = now.isoformat()
-    _save_registry(registry)
-    return _public_user(user)
+    if gallery_manager.is_initialized():
+        if not (gallery_password or "").strip():
+            raise HTTPException(400, "请输入图库独立密码")
+        gallery_manager.verify_master_password(gallery_password)
+
+    if _is_online_account(user):
+        email = (user.get("email") or "").strip()
+        if not email:
+            raise HTTPException(400, "在线账号缺少邮箱，无法注销中心账户")
+        import central_client
+        from central_client import CentralServerError
+
+        try:
+            await central_client.deactivate_account(email=email, password=password)
+        except CentralServerError as exc:
+            raise HTTPException(
+                exc.status_code if 400 <= exc.status_code < 600 else 502,
+                exc.message,
+            )
+
+    user_id = user["id"]
+    _purge_user(user_id)
+    return {"ok": True, "deleted": user_id}
 
 
 def cancel_account_deletion(session_user_id: str) -> dict:

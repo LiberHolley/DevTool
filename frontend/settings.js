@@ -65,6 +65,8 @@ const WALLPAPER_BLUR_DEFAULT = 12;
 const WALLPAPER_TRANSPARENCY_DEFAULT = 9;
 const POPUP_OPACITY_DEFAULT = 92;
 const POPUP_OPACITY_MIN = 50;
+const POPUP_TRANSPARENCY_DEFAULT = 100 - POPUP_OPACITY_DEFAULT;
+const POPUP_TRANSPARENCY_MAX = 100 - POPUP_OPACITY_MIN;
 const POPUP_GLASS_OFFSET = 6;
 
 function isLightWallpaperTheme() {
@@ -130,7 +132,7 @@ function normalizeBackground(value) {
   const wallpaperFields = {
     transparency,
     blurPx,
-    popupOpacity: resolvePopupOpacity(value),
+    popupTransparency: getPopupTransparency(value),
     surfaceOpacity: effect.surfaceOpacity,
     textOpacity: effect.textOpacity,
     overlayOpacity: effect.overlayOpacity,
@@ -192,6 +194,7 @@ function readBackgroundSettings() {
   if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     const v = uiGetGlobal('background');
     if (v !== undefined && v !== null) return normalizeBackground(v);
+    return normalizeBackground({ type: 'none' });
   }
   try {
     const raw = localStorage.getItem(BACKGROUND_KEY);
@@ -287,7 +290,7 @@ function applyWallpaperTextContrastVars(el, effect) {
   );
 }
 
-function clearWallpaperThemeCache(root) {
+function clearWallpaperThemeCache(root, { reapplyPopupVars = true } = {}) {
   WALLPAPER_SURFACE_THEME_VARS.forEach((name) => root.style.removeProperty(`--theme-${name}`));
   WALLPAPER_TEXT_THEME_VARS.forEach((name) => root.style.removeProperty(`--theme-${name}`));
   root.style.removeProperty('--theme-accent');
@@ -302,7 +305,9 @@ function clearWallpaperThemeCache(root) {
   clearWallpaperTextContrastVars(root);
   root.classList.remove('has-wallpaper-blur', 'wp-text-legibility');
   applyWallpaperBodyLayer(false);
-  applyGlobalPopupSurfaceVars(readBackgroundSettings());
+  if (reapplyPopupVars) {
+    applyGlobalPopupSurfaceVars(readBackgroundSettings());
+  }
 }
 
 function getWallpaperSurfaceStyleEl() {
@@ -380,8 +385,25 @@ function computePopupBlur(blurPx) {
   return Math.max(10, Math.min(22, Math.round(base * 0.45 + 10)));
 }
 
+function clampPopupTransparency(value, fallback = POPUP_TRANSPARENCY_DEFAULT) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(POPUP_TRANSPARENCY_MAX, n));
+}
+
+/** 滑块「通透性」：越高越透明；兼容旧版 popupOpacity（越高越不透明） */
+function getPopupTransparency(bg) {
+  if (bg?.popupTransparency != null) {
+    return clampPopupTransparency(bg.popupTransparency);
+  }
+  if (bg?.popupOpacity != null) {
+    return clampPopupTransparency(100 - clampOpacityPercent(bg.popupOpacity, POPUP_OPACITY_DEFAULT));
+  }
+  return POPUP_TRANSPARENCY_DEFAULT;
+}
+
 function resolvePopupOpacity(bg) {
-  return Math.max(POPUP_OPACITY_MIN, clampOpacityPercent(bg?.popupOpacity, POPUP_OPACITY_DEFAULT));
+  return Math.max(POPUP_OPACITY_MIN, 100 - getPopupTransparency(bg));
 }
 
 function resolveGlassSurfaceOpacity(bg) {
@@ -445,13 +467,13 @@ function syncBackgroundOpacityControls() {
   const popupOpacityOut = document.getElementById('settings-popup-opacity-value');
   const transparency = deriveTransparencyFromLegacy(bg);
   const blurPercent = blurPxToPercent(bg.blurPx);
-  const popupOpacity = resolvePopupOpacity(bg);
+  const popupTransparency = getPopupTransparency(bg);
   if (transparencyEl) transparencyEl.value = String(transparency);
   if (blurEl) blurEl.value = String(blurPercent);
-  if (popupOpacityEl) popupOpacityEl.value = String(popupOpacity);
+  if (popupOpacityEl) popupOpacityEl.value = String(popupTransparency);
   if (transparencyOut) transparencyOut.textContent = `${transparency}%`;
   if (blurOut) blurOut.textContent = formatBlurPercentLabel(blurPercent);
-  if (popupOpacityOut) popupOpacityOut.textContent = `${popupOpacity}%`;
+  if (popupOpacityOut) popupOpacityOut.textContent = `${popupTransparency}%`;
   syncBackgroundOpacityWrapVisibility();
 }
 
@@ -626,13 +648,31 @@ function renderBackgroundGrid() {
   syncBackgroundOpacityControls();
 }
 
-async function syncBackgroundPanel() {
-  await loadCustomBackgroundFiles();
-  const cur = readBackgroundSettings();
-  if (cur.type === 'custom' && !customBackgroundFiles.some((f) => f.id === cur.id)) {
+async function reconcileBackgroundSettings() {
+  const bg = readBackgroundSettings();
+  if (bg.type !== 'custom') return;
+  const token = typeof getSessionToken === 'function' ? getSessionToken() : '';
+  if (!token) {
+    writeBackgroundSettings({ type: 'none' });
+    applyWallpaper();
+    return;
+  }
+  try {
+    const data = await api('/users/me/backgrounds');
+    const files = Array.isArray(data.files) ? data.files : [];
+    if (!files.some((f) => f.id === bg.id)) {
+      writeBackgroundSettings({ type: 'none' });
+      applyWallpaper();
+    }
+  } catch {
     writeBackgroundSettings({ type: 'none' });
     applyWallpaper();
   }
+}
+
+async function syncBackgroundPanel() {
+  await reconcileBackgroundSettings();
+  await loadCustomBackgroundFiles();
   renderBackgroundGrid();
   syncBackgroundOpacityControls();
   showBackgroundMsg('');
@@ -685,6 +725,7 @@ function getStoredFontSize() {
   if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     const v = uiGetGlobal('font_size');
     if (v) return normalizeFontSize(v);
+    return DEFAULT_FONT_SIZE;
   }
   const raw = localStorage.getItem(FONT_SIZE_KEY);
   if (!raw) return DEFAULT_FONT_SIZE;
@@ -696,6 +737,7 @@ function readUiBool(lsKey, uiPath, defaultTrue = true) {
     const v = uiGetGlobal(uiPath);
     if (v === true || v === '1') return true;
     if (v === false || v === '0') return false;
+    return defaultTrue;
   }
   const raw = localStorage.getItem(lsKey);
   if (raw === '1') return true;
@@ -707,6 +749,7 @@ function readUiString(lsKey, uiPath, fallback) {
   if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     const v = uiGetGlobal(uiPath);
     if (v !== undefined && v !== null && v !== '') return v;
+    return fallback;
   }
   const raw = localStorage.getItem(lsKey);
   return raw || fallback;
@@ -752,6 +795,35 @@ function getUiMonoFontFamily() {
 
 window.getUiFontSizePx = getUiFontSizePx;
 window.getUiMonoFontFamily = getUiMonoFontFamily;
+
+/** 登录门前仅应用主题/字体，避免共享 localStorage 壁纸导致灰屏 */
+function applyBootPreferences() {
+  const theme = normalizeThemeId(localStorage.getItem(THEME_KEY) || DEFAULT_THEME);
+  const fontSize = normalizeFontSize(localStorage.getItem(FONT_SIZE_KEY) || DEFAULT_FONT_SIZE);
+  const fontUi = localStorage.getItem(FONT_UI_KEY) || 'system';
+  const fontMono = localStorage.getItem(FONT_MONO_KEY) || 'cascadia';
+  const reduceMotion = localStorage.getItem(REDUCE_MOTION_KEY) === '1';
+  const px = FONT_SIZES.find((s) => s.id === fontSize)?.px || 14;
+
+  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-font-size', fontSize);
+  document.documentElement.setAttribute('data-font-ui', fontUi);
+  document.documentElement.setAttribute('data-font-mono', fontMono);
+  document.documentElement.classList.toggle('reduce-motion', reduceMotion);
+  document.documentElement.style.setProperty('--ui-font-size', `${px}px`);
+  document.documentElement.style.fontSize = `${px}px`;
+  document.documentElement.style.setProperty('--font-mono', MONO_FONTS[fontMono] || MONO_FONTS.cascadia);
+
+  const root = document.querySelector('.app-root');
+  if (root) {
+    root.classList.remove('has-wallpaper');
+    clearWallpaperThemeCache(root, { reapplyPopupVars: false });
+  }
+  const el = document.getElementById('app-wallpaper');
+  if (el) el.style.backgroundImage = '';
+  document.documentElement.style.removeProperty('--wp-popup-surface-opacity');
+  document.documentElement.style.removeProperty('--wp-glass-surface-opacity');
+}
 
 function applyPreferences() {
   const storedTheme = readUiString(THEME_KEY, 'theme', DEFAULT_THEME);
@@ -1178,16 +1250,16 @@ function bindSettingsEvents() {
   });
 
   document.getElementById('settings-popup-opacity')?.addEventListener('input', (e) => {
-    const v = Math.max(POPUP_OPACITY_MIN, clampOpacityPercent(e.target.value, POPUP_OPACITY_DEFAULT));
+    const v = clampPopupTransparency(e.target.value, POPUP_TRANSPARENCY_DEFAULT);
     const out = document.getElementById('settings-popup-opacity-value');
     if (out) out.textContent = `${v}%`;
   });
 
   document.getElementById('settings-popup-opacity')?.addEventListener('change', (e) => {
-    const v = Math.max(POPUP_OPACITY_MIN, clampOpacityPercent(e.target.value, POPUP_OPACITY_DEFAULT));
+    const v = clampPopupTransparency(e.target.value, POPUP_TRANSPARENCY_DEFAULT);
     const out = document.getElementById('settings-popup-opacity-value');
     if (out) out.textContent = `${v}%`;
-    writeBackgroundOpacity({ popupOpacity: v });
+    writeBackgroundOpacity({ popupTransparency: v });
   });
 
   document.getElementById('settings-clear-cache-btn')?.addEventListener('click', clearUiCache);
@@ -1213,9 +1285,11 @@ document.addEventListener('localechange', () => {
   syncBackgroundOpacityControls();
 });
 
-applyPreferences();
+applyBootPreferences();
 bindSettingsEvents();
 
+window.applyPreferences = applyPreferences;
+window.reconcileBackgroundSettings = reconcileBackgroundSettings;
 window.applyWallpaper = applyWallpaper;
 window.getWallpaperSurfaceStyleEl = getWallpaperSurfaceStyleEl;
 window.resolveWallpaperCssColor = resolveWallpaperCssColor;

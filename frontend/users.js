@@ -1,4 +1,4 @@
-// --- 本地账号（每账号独立全局配置与项目） ---
+// --- 本地账户（每账户独立全局配置与项目） ---
 
 const MIN_USER_PASSWORD_LEN = 6;
 
@@ -12,12 +12,14 @@ let settingsUserId = null;
 let userExportBound = false;
 let userExportProjects = [];
 let userDeleteBound = false;
-let userDeleteStep = 1;
-let userDeleteVaultInitialized = true;
-let userDeleteAccountPassword = '';
-let userDeleteVaultPassword = '';
+let userDeleteVaultInitialized = false;
+let userDeleteGalleryInitialized = false;
 
-const ACCOUNT_DELETION_GRACE_DAYS = 7;
+let pendingOnlineRegister = null;
+
+let onlineVerifyBound = false;
+/** @type {{ mode: 'register', name: string, email: string, password: string } | null} */
+let onlineVerifyContext = null;
 
 const AVATAR_CROP_SIZE = 280;
 const AVATAR_OUTPUT_SIZE = 256;
@@ -976,6 +978,153 @@ function switchGateTab(tab) {
     fillGateLoginNameFromLastUser();
     clearGateLoginPassword();
   }
+  if (tab === 'create') {
+    resetOnlineRegisterFlow();
+  }
+}
+
+function resetOnlineRegisterFlow() {
+  pendingOnlineRegister = null;
+  onlineVerifyContext = null;
+  closeOnlineVerifyModal();
+  showGateError('user-gate-create-error', '');
+}
+
+function showOnlineVerifyError(message) {
+  const el = document.getElementById('online-verify-error');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function openOnlineVerifyModal(ctx, { devCode = '' } = {}) {
+  onlineVerifyContext = ctx;
+  const modal = document.getElementById('online-verify-modal');
+  const desc = document.getElementById('online-verify-desc');
+  const devHint = document.getElementById('online-verify-dev-hint');
+  const codeEl = document.getElementById('online-verify-code');
+  if (desc) {
+    desc.textContent = ctx.email
+      ? `验证码已发送至 ${ctx.email}，请填写 6 位数字验证码。`
+      : '请填写 6 位数字验证码。';
+  }
+  if (devHint) {
+    if (devCode) {
+      devHint.textContent = `开发模式验证码：${devCode}`;
+      devHint.classList.remove('hidden');
+    } else {
+      devHint.textContent = '';
+      devHint.classList.add('hidden');
+    }
+  }
+  if (codeEl) {
+    codeEl.value = '';
+  }
+  showOnlineVerifyError('');
+  modal?.classList.remove('hidden');
+  codeEl?.focus();
+}
+
+function closeOnlineVerifyModal() {
+  document.getElementById('online-verify-modal')?.classList.add('hidden');
+  showOnlineVerifyError('');
+  const codeEl = document.getElementById('online-verify-code');
+  if (codeEl) codeEl.value = '';
+}
+
+async function checkOnlineNicknameAvailable(name) {
+  await api(`/central/nickname/check?name=${encodeURIComponent(name)}`);
+}
+
+async function checkOnlineEmailAvailable(email) {
+  await api(`/central/email/check?email=${encodeURIComponent(email)}`);
+}
+
+async function sendOnlineRegisterCode(name, email, password) {
+  await checkOnlineNicknameAvailable(name);
+  await checkOnlineEmailAvailable(email);
+  const res = await api('/central/register/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, email, password }),
+  });
+  pendingOnlineRegister = { name, email, password };
+  openOnlineVerifyModal(
+    { mode: 'register', name, email, password },
+    { devCode: res?.dev_code || '' },
+  );
+}
+
+async function confirmOnlineVerifyCode() {
+  const code = document.getElementById('online-verify-code')?.value?.trim() || '';
+  if (!/^\d{6}$/.test(code)) {
+    showOnlineVerifyError('请输入 6 位数字验证码');
+    return;
+  }
+  const ctx = onlineVerifyContext;
+  if (!ctx) {
+    showOnlineVerifyError('验证会话已失效，请重新发送验证码');
+    return;
+  }
+
+  try {
+    const res = await api('/central/register/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: ctx.name,
+        email: ctx.email,
+        password: ctx.password,
+        code,
+      }),
+    });
+    closeOnlineVerifyModal();
+    pendingOnlineRegister = null;
+    onlineVerifyContext = null;
+    applyAuthResponse(res);
+    await afterAuth(res);
+  } catch (err) {
+    showOnlineVerifyError(err.message);
+  }
+}
+
+function bindOnlineVerifyModal() {
+  if (onlineVerifyBound) return;
+  onlineVerifyBound = true;
+
+  document.querySelectorAll('[data-close-online-verify]').forEach((el) => {
+    el.addEventListener('click', () => {
+      closeOnlineVerifyModal();
+      onlineVerifyContext = null;
+    });
+  });
+
+  document.getElementById('online-verify-confirm-btn')?.addEventListener('click', confirmOnlineVerifyCode);
+
+  document.getElementById('online-verify-code')?.addEventListener('input', (e) => {
+    const el = e.target;
+    el.value = el.value.replace(/\D/g, '').slice(0, 6);
+  });
+
+  document.getElementById('online-verify-code')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      confirmOnlineVerifyCode();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('online-verify-modal');
+    if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+      closeOnlineVerifyModal();
+      onlineVerifyContext = null;
+    }
+  });
 }
 
 function showGateError(id, message) {
@@ -1018,6 +1167,13 @@ async function enterUserSession(userHint) {
   } else if (typeof syncLocaleFromUiState === 'function') {
     syncLocaleFromUiState();
   }
+  if (typeof reconcileBackgroundSettings === 'function') {
+    try {
+      await reconcileBackgroundSettings();
+    } catch (e) {
+      console.warn('校验背景设置失败:', e);
+    }
+  }
   if (typeof applyPreferences === 'function') {
     try {
       applyPreferences();
@@ -1050,6 +1206,7 @@ function applyAuthResponse(res) {
 
 async function initUserGate() {
   bindUserGateEvents();
+  bindOnlineVerifyModal();
 
   const token = getSessionToken();
   if (token) {
@@ -1154,16 +1311,16 @@ function bindUserGateEvents() {
     const password = document.getElementById('user-gate-create-password').value;
     const confirm = document.getElementById('user-gate-create-confirm').value;
     if (!name) return;
-    if (!validatePasswordPair(password, confirm, 'user-gate-create-error')) return;
 
+    const email = document.getElementById('user-gate-create-email')?.value?.trim() || '';
+    if (!email) {
+      showGateError('user-gate-create-error', '请输入邮箱');
+      return;
+    }
+    if (!validatePasswordPair(password, confirm, 'user-gate-create-error')) return;
+    showGateError('user-gate-create-error', '');
     try {
-      const res = await api('/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, password }),
-      });
-      applyAuthResponse(res);
-      await afterAuth(res);
+      await sendOnlineRegisterCode(name, email, password);
     } catch (err) {
       showGateError('user-gate-create-error', err.message);
     }
@@ -1182,9 +1339,9 @@ async function loadSidebarUser() {
   }
 }
 
-async function promptUserPassword(message = '请输入账号密码') {
+async function promptUserPassword(message = '请输入账户密码') {
   const password = await showPrompt(message, '', {
-    title: '账号密码',
+    title: '账户密码',
     message,
     inputType: 'password',
     required: true,
@@ -1211,6 +1368,7 @@ function bindUsersPageEvents() {
   document.getElementById('user-revoke-sessions-btn')?.addEventListener('click', revokeOtherUserSessions);
   bindUserDeleteAccountModal();
   bindAvatarUpload();
+  bindOnlineVerifyModal();
 }
 
 function formatSessionTime(iso) {
@@ -1223,7 +1381,7 @@ function renderUserSwitchList(data, currentUserId) {
   if (!listEl) return;
   const users = (data?.users || []).filter((u) => u.id !== currentUserId);
   if (!users.length) {
-    listEl.innerHTML = '<p class="form-hint">暂无其他账号可切换。</p>';
+    listEl.innerHTML = '<p class="form-hint">暂无其他账户可切换。</p>';
     return;
   }
   listEl.innerHTML = users.map((user) => `
@@ -1234,7 +1392,7 @@ function renderUserSwitchList(data, currentUserId) {
   `).join('');
   listEl.querySelectorAll('[data-switch-user-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      switchToUser(btn.dataset.switchUserId, btn.dataset.switchUserName || '账号');
+      switchToUser(btn.dataset.switchUserId, btn.dataset.switchUserName || '账户');
     });
   });
 }
@@ -1308,6 +1466,7 @@ function closeUserSettingsModal() {
 async function loadUserSettingsData() {
   const idEl = document.getElementById('user-settings-id');
   const statusEl = document.getElementById('user-settings-status');
+  const emailEl = document.getElementById('user-settings-email');
   const createdEl = document.getElementById('user-settings-created');
   const nameInput = document.getElementById('user-settings-name');
   const pwdForm = document.getElementById('user-settings-password-form');
@@ -1319,6 +1478,7 @@ async function loadUserSettingsData() {
 
   if (idEl) idEl.textContent = '加载中…';
   if (statusEl) statusEl.textContent = '—';
+  if (emailEl) emailEl.textContent = '—';
   if (createdEl) createdEl.textContent = '—';
 
   try {
@@ -1327,14 +1487,11 @@ async function loadUserSettingsData() {
     if (nameInput) nameInput.value = user.name || '';
 
     if (idEl) idEl.textContent = user.id || '—';
+    if (emailEl) emailEl.textContent = user.email_masked || '—';
     if (statusEl) {
-      if (user.deletion_pending && user.deletion_at) {
-        statusEl.textContent = st('settings.accountStatusDeleting', '注销中');
-      } else {
-        statusEl.textContent = user.has_password
-          ? st('settings.accountStatusPasswordSet', '已设置登录密码')
-          : st('settings.accountStatusNoPassword', '尚未设置登录密码');
-      }
+      statusEl.textContent = user.has_password
+        ? st('settings.accountStatusPasswordSet', '已设置登录密码')
+        : st('settings.accountStatusNoPassword', '尚未设置登录密码');
     }
     renderUserDeletionState(user);
     updateSettingsAvatarPreview(user.id, user.has_avatar);
@@ -1463,61 +1620,51 @@ function showUserDeleteError(message) {
   el.classList.remove('hidden');
 }
 
-function syncUserDeleteStepUi() {
-  const totalSteps = 3;
-  const metaEl = document.getElementById('user-delete-step-meta');
-  if (metaEl) {
-    metaEl.textContent = st('settings.deleteAccountStepMeta', `步骤 ${userDeleteStep} / ${totalSteps}`)
-      .replace('{step}', String(userDeleteStep))
-      .replace('{total}', String(totalSteps));
-  }
-
-  for (let i = 1; i <= totalSteps; i += 1) {
-    document.getElementById(`user-delete-step-${i}`)?.classList.toggle('hidden', i !== userDeleteStep);
-  }
-
-  document.getElementById('user-delete-prev-btn')?.classList.toggle('hidden', userDeleteStep <= 1);
-  document.getElementById('user-delete-next-btn')?.classList.toggle('hidden', userDeleteStep >= totalSteps);
-  document.getElementById('user-delete-submit-btn')?.classList.toggle('hidden', userDeleteStep !== totalSteps);
-}
-
-async function prepareUserDeleteVaultStep() {
+function syncUserDeletePasswordFields() {
   const vaultField = document.getElementById('user-delete-vault-field');
-  const vaultHint = document.getElementById('user-delete-vault-hint');
+  const galleryField = document.getElementById('user-delete-gallery-field');
   const vaultInput = document.getElementById('user-delete-vault-password');
-  try {
-    const status = await api('/vault/status');
-    userDeleteVaultInitialized = Boolean(status?.initialized);
-  } catch {
-    userDeleteVaultInitialized = true;
-  }
+  const galleryInput = document.getElementById('user-delete-gallery-password');
 
   if (vaultField) vaultField.classList.toggle('hidden', !userDeleteVaultInitialized);
-  if (vaultHint) {
-    vaultHint.textContent = userDeleteVaultInitialized
-      ? st('settings.deleteAccountStep2Hint', '请输入密码库独立密码以继续。')
-      : st('settings.deleteAccountStep2SkipHint', '您尚未初始化密码库，无需验证密码库密码，点击下一步继续。');
-  }
+  if (galleryField) galleryField.classList.toggle('hidden', !userDeleteGalleryInitialized);
   if (vaultInput) {
     vaultInput.value = '';
     vaultInput.required = userDeleteVaultInitialized;
   }
+  if (galleryInput) {
+    galleryInput.value = '';
+    galleryInput.required = userDeleteGalleryInitialized;
+  }
+}
+
+async function prepareUserDeleteModal() {
+  try {
+    const status = await api('/vault/status');
+    userDeleteVaultInitialized = Boolean(status?.initialized);
+  } catch {
+    userDeleteVaultInitialized = false;
+  }
+  try {
+    const status = await api('/gallery/status');
+    userDeleteGalleryInitialized = Boolean(status?.initialized);
+  } catch {
+    userDeleteGalleryInitialized = false;
+  }
+  syncUserDeletePasswordFields();
 }
 
 function resetUserDeleteModal() {
-  userDeleteStep = 1;
-  userDeleteAccountPassword = '';
-  userDeleteVaultPassword = '';
-  userDeleteVaultInitialized = true;
   showUserDeleteError('');
   document.getElementById('user-delete-form')?.reset();
-  syncUserDeleteStepUi();
+  syncUserDeletePasswordFields();
 }
 
-function openUserDeleteModal() {
+async function openUserDeleteModal() {
   const modal = document.getElementById('user-delete-modal');
   if (!modal) return;
   resetUserDeleteModal();
+  await prepareUserDeleteModal();
   modal.classList.remove('hidden');
   document.getElementById('user-delete-account-password')?.focus();
 }
@@ -1527,95 +1674,54 @@ function closeUserDeleteModal() {
   resetUserDeleteModal();
 }
 
-async function userDeleteNextStep() {
+async function submitUserDeleteAccount(e) {
+  e.preventDefault();
   showUserDeleteError('');
-  if (userDeleteStep === 1) {
-    const password = document.getElementById('user-delete-account-password')?.value ?? '';
-    try {
-      await api('/users/me/verify-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      userDeleteAccountPassword = password;
-      userDeleteStep = 2;
-      await prepareUserDeleteVaultStep();
-      syncUserDeleteStepUi();
-      if (userDeleteVaultInitialized) {
-        document.getElementById('user-delete-vault-password')?.focus();
-      }
-    } catch (err) {
-      showUserDeleteError(err.message);
-    }
+
+  const password = document.getElementById('user-delete-account-password')?.value ?? '';
+  const vaultPassword = document.getElementById('user-delete-vault-password')?.value ?? '';
+  const galleryPassword = document.getElementById('user-delete-gallery-password')?.value ?? '';
+
+  if (!password) {
+    showUserDeleteError(st('settings.deleteAccountPasswordRequired', '请输入登录密码'));
+    return;
+  }
+  if (userDeleteVaultInitialized && !vaultPassword) {
+    showUserDeleteError(st('settings.deleteAccountVaultRequired', '请输入密码库独立密码'));
+    return;
+  }
+  if (userDeleteGalleryInitialized && !galleryPassword) {
+    showUserDeleteError(st('settings.deleteAccountGalleryRequired', '请输入图库独立密码'));
     return;
   }
 
-  if (userDeleteStep === 2) {
-    const vaultPassword = document.getElementById('user-delete-vault-password')?.value ?? '';
-    if (userDeleteVaultInitialized) {
-      if (!vaultPassword) {
-        showUserDeleteError(st('settings.deleteAccountVaultRequired', '请输入密码库独立密码'));
-        return;
-      }
-      try {
-        await api('/vault/verify-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ master_password: vaultPassword }),
-        });
-        userDeleteVaultPassword = vaultPassword;
-      } catch (err) {
-        showUserDeleteError(err.message);
-        return;
-      }
-    } else {
-      userDeleteVaultPassword = '';
-    }
-    userDeleteStep = 3;
-    syncUserDeleteStepUi();
-  }
-}
-
-function userDeletePrevStep() {
-  if (userDeleteStep <= 1) return;
-  showUserDeleteError('');
-  userDeleteStep -= 1;
-  syncUserDeleteStepUi();
-  if (userDeleteStep === 1) {
-    document.getElementById('user-delete-account-password')?.focus();
-  } else if (userDeleteStep === 2) {
-    document.getElementById('user-delete-vault-password')?.focus();
-  }
-}
-
-async function submitUserDeleteAccount(e) {
-  e.preventDefault();
-  if (userDeleteStep !== 3) return;
-  showUserDeleteError('');
   const confirmed = await showConfirm(
-    st('settings.deleteAccountFinalConfirm', `确定注销账号？${ACCOUNT_DELETION_GRACE_DAYS} 天后将永久删除所有数据。`),
+    st('settings.deleteAccountFinalConfirm', '确定注销账户？将立即永久删除所有本地数据，且无法恢复。'),
     { danger: true },
   );
   if (!confirmed) return;
 
+  const submitBtn = document.getElementById('user-delete-submit-btn');
+  if (submitBtn) submitBtn.disabled = true;
+
   try {
-    const result = await api('/users/me/schedule-deletion', {
+    await api('/users/me/delete-account', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        password: userDeleteAccountPassword,
-        vault_password: userDeleteVaultPassword,
+        password,
+        vault_password: vaultPassword,
+        gallery_password: galleryPassword,
       }),
     });
     closeUserDeleteModal();
-    const when = formatDeletionDate(result.user?.deletion_at);
-    await showAlert(
-      st('settings.deleteAccountScheduled', `注销申请已提交，账号将于 ${when} 彻底删除。在此之前您仍可取消注销。`)
-        .replace('{date}', when),
-    );
-    await loadUserSettingsData();
+    setSessionToken(null);
+    await showAlert(st('settings.deleteAccountDone', '账户已注销'));
+    location.reload();
   } catch (err) {
     showUserDeleteError(err.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -1634,10 +1740,10 @@ function bindUserDeleteAccountModal() {
   if (userDeleteBound) return;
   userDeleteBound = true;
 
-  document.getElementById('user-delete-account-btn')?.addEventListener('click', openUserDeleteModal);
+  document.getElementById('user-delete-account-btn')?.addEventListener('click', () => {
+    openUserDeleteModal().catch((err) => showAlert(err.message));
+  });
   document.getElementById('user-cancel-deletion-btn')?.addEventListener('click', cancelAccountDeletion);
-  document.getElementById('user-delete-next-btn')?.addEventListener('click', userDeleteNextStep);
-  document.getElementById('user-delete-prev-btn')?.addEventListener('click', userDeletePrevStep);
   document.getElementById('user-delete-form')?.addEventListener('submit', submitUserDeleteAccount);
   document.querySelectorAll('[data-close-user-delete]').forEach((el) => {
     el.addEventListener('click', closeUserDeleteModal);

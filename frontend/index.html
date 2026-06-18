@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=158">
+  <link rel="stylesheet" href="styles.css?v=159">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -31,7 +31,7 @@
 
       <div class="user-gate-tabs" role="tablist">
         <button type="button" class="user-gate-tab hidden" id="user-gate-tab-login" data-gate-tab="login" data-i18n="gate.login">登录</button>
-        <button type="button" class="user-gate-tab active" data-gate-tab="create" data-i18n="gate.create">创建账号</button>
+        <button type="button" class="user-gate-tab active" data-gate-tab="create" data-i18n="gate.create">创建账户</button>
       </div>
 
       <div id="user-gate-login" class="user-gate-section hidden">
@@ -46,7 +46,7 @@
           <div class="form-row form-row-check">
             <label class="checkbox-label">
               <input type="checkbox" id="user-gate-login-revoke-others">
-              单设备登录（踢掉该账号的其他登录）
+              单设备登录（踢掉该账户的其他登录）
             </label>
           </div>
           <p id="user-gate-login-error" class="vault-lock-error hidden"></p>
@@ -56,8 +56,12 @@
 
       <div id="user-gate-create" class="user-gate-section">
         <form id="user-gate-create-form" class="project-form user-gate-form">
+          <p class="user-gate-hint" id="user-gate-create-hint">注册需绑定邮箱，昵称在全平台唯一；发送验证码后请在弹窗中填写 6 位验证码完成注册。</p>
           <div class="form-row">
             <input type="text" id="user-gate-create-name" class="input" maxlength="40" placeholder="昵称" data-i18n-placeholder="gate.displayName" required>
+          </div>
+          <div class="form-row">
+            <input type="email" id="user-gate-create-email" class="input" placeholder="邮箱" autocomplete="email" required>
           </div>
           <div class="form-row">
             <input type="password" id="user-gate-create-password" class="input" autocomplete="new-password" placeholder="密码（至少 6 位）" data-i18n-placeholder="gate.passwordMin" required>
@@ -66,7 +70,7 @@
             <input type="password" id="user-gate-create-confirm" class="input" autocomplete="new-password" placeholder="确认密码" data-i18n-placeholder="gate.confirmPassword" required>
           </div>
           <p id="user-gate-create-error" class="vault-lock-error hidden"></p>
-          <button type="submit" class="btn btn-primary btn-block">创建并进入</button>
+          <button type="submit" class="btn btn-primary btn-block" id="user-gate-create-submit">发送验证码</button>
         </form>
       </div>
     </div>
@@ -77,7 +81,7 @@
     <div class="user-gate-panel">
       <div class="user-gate-brand user-password-gate-brand">
         <h1>设置登录密码</h1>
-        <p class="user-gate-sub">当前账号「<span id="user-set-password-name">—</span>」尚未设置密码，请先设置后才能使用 DevTool。</p>
+        <p class="user-gate-sub">当前账户「<span id="user-set-password-name">—</span>」尚未设置密码，请先设置后才能使用 DevTool。</p>
       </div>
       <form id="user-set-password-form" class="project-form user-gate-form">
         <div class="form-row">
@@ -107,6 +111,30 @@
         <p id="lan-pin-error" class="vault-lock-error hidden"></p>
         <button type="submit" class="btn btn-primary btn-block">验证</button>
       </form>
+    </div>
+  </div>
+
+  <!-- 注册：邮箱验证码（须在门控 z-index 之上） -->
+  <div id="online-verify-modal" class="modal modal-glass modal-over-gate hidden" role="dialog" aria-modal="true" aria-labelledby="online-verify-title">
+    <div class="modal-backdrop" data-close-online-verify></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 id="online-verify-title">邮箱验证</h2>
+        <button type="button" class="modal-close" data-close-online-verify>×</button>
+      </div>
+      <div class="modal-body project-form">
+        <p id="online-verify-desc" class="form-hint">验证码已发送至您的邮箱，请填写 6 位数字验证码。</p>
+        <p id="online-verify-dev-hint" class="form-hint hidden"></p>
+        <div class="form-row">
+          <label for="online-verify-code">验证码</label>
+          <input type="text" id="online-verify-code" class="input online-verify-code-input" maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="6 位验证码">
+        </div>
+        <p id="online-verify-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary" id="online-verify-confirm-btn">确认验证码</button>
+          <button type="button" class="btn" data-close-online-verify>取消</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -285,6 +313,8 @@
             <div id="dashboard-health-badge" class="dashboard-health-badge" aria-live="polite">—</div>
           </header>
 
+          <div id="central-notifications" class="central-notifications hidden" aria-live="polite"></div>
+
           <div class="dashboard-grid">
             <div class="dashboard-row-top">
             <article class="dashboard-card dashboard-card-user">
@@ -297,7 +327,7 @@
                 </span>
                 <div>
                   <h2 class="dashboard-card-title">当前用户</h2>
-                  <p class="dashboard-card-desc">本机登录的 DevTool 账号与项目</p>
+                  <p class="dashboard-card-desc">本机登录的 DevTool 账户与项目</p>
                 </div>
               </header>
               <div class="dashboard-card-body">
@@ -317,8 +347,8 @@
                     </svg>
                   </span>
                   <div>
-                    <h2 class="dashboard-card-title">在线状态</h2>
-                    <p class="dashboard-card-desc">全部账号及当前登录会话</p>
+                    <h2 class="dashboard-card-title">登录状态</h2>
+                    <p class="dashboard-card-desc">全部账户及当前登录会话</p>
                   </div>
                 </div>
                 <span id="dashboard-online-updated" class="dashboard-stats-meta">—</span>
@@ -1801,12 +1831,12 @@
       <header class="settings-modal-header">
         <div class="settings-modal-title-wrap">
           <h2 data-i18n="settings.title">设置</h2>
-          <p class="settings-modal-subtitle" data-i18n="settings.subtitle">管理账号、外观与全局偏好</p>
+          <p class="settings-modal-subtitle" data-i18n="settings.subtitle">管理账户、外观与全局偏好</p>
         </div>
         <button type="button" class="modal-close" data-close-settings data-i18n-aria-label="settings.close" aria-label="关闭">×</button>
       </header>
       <nav class="settings-tabs" role="tablist" aria-label="设置分类">
-        <button type="button" class="settings-tab active" data-settings-tab="account" role="tab" data-i18n="settings.tabAccount">账号信息</button>
+        <button type="button" class="settings-tab active" data-settings-tab="account" role="tab" data-i18n="settings.tabAccount">账户信息</button>
         <button type="button" class="settings-tab" data-settings-tab="appearance" role="tab" data-i18n="settings.tabAppearance">个性化</button>
         <button type="button" class="settings-tab" data-settings-tab="global" role="tab" data-i18n="settings.tabGlobal">全局设置</button>
         <button type="button" class="settings-tab" data-settings-tab="shortcuts" role="tab" data-i18n="settings.tabShortcuts">快捷键</button>
@@ -1843,7 +1873,11 @@
               <dd id="user-settings-id" class="settings-mono">—</dd>
             </div>
             <div class="settings-info-row">
-              <dt>账号状态</dt>
+              <dt>绑定邮箱</dt>
+              <dd id="user-settings-email">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>账户状态</dt>
               <dd id="user-settings-status">—</dd>
             </div>
             <div class="settings-info-row">
@@ -1880,15 +1914,15 @@
             <p class="form-hint user-settings-pwd-hint">修改密码后将退出登录，需使用新密码重新登录。</p>
           </section>
           <section class="user-settings-block user-settings-block-divider">
-            <h3 class="user-settings-block-title">切换账号</h3>
-            <p class="form-hint user-settings-backup-hint">切换到本机其他账号，需输入目标账号密码。</p>
+            <h3 class="user-settings-block-title">切换账户</h3>
+            <p class="form-hint user-settings-backup-hint">切换到本机其他账户，需输入目标账户密码。</p>
             <div id="user-switch-list" class="user-switch-list">
               <p class="form-hint">加载中…</p>
             </div>
           </section>
           <section class="user-settings-block user-settings-block-divider">
             <h3 class="user-settings-block-title">登录设备</h3>
-            <p class="form-hint user-settings-backup-hint">同一账号可在多台设备同时登录；可在此查看并注销其他设备。</p>
+            <p class="form-hint user-settings-backup-hint">同一账户可在多台设备同时登录；可在此查看并注销其他设备。</p>
             <div id="user-sessions-list" class="user-sessions-list">
               <p class="form-hint">加载中…</p>
             </div>
@@ -1896,7 +1930,7 @@
           </section>
           <section class="user-settings-block user-settings-block-divider">
             <h3 class="user-settings-block-title">配置备份</h3>
-            <p class="form-hint user-settings-backup-hint">导出或导入账号配置 JSON，可选择项目范围与是否包含密码库。</p>
+            <p class="form-hint user-settings-backup-hint">导出或导入账户配置 JSON，可选择项目范围与是否包含密码库。</p>
             <div class="user-settings-btn-group">
               <button type="button" id="user-export-open-btn" class="btn btn-sm">导出配置…</button>
               <button type="button" id="user-import-open-btn" class="btn btn-sm">导入配置…</button>
@@ -1912,13 +1946,13 @@
             <button type="button" id="settings-clear-cache-btn" class="btn btn-sm" data-i18n="settings.clearCacheBtn">清除界面缓存</button>
           </section>
           <section class="user-settings-block user-settings-block-divider user-settings-danger-zone">
-            <h3 class="user-settings-block-title" data-i18n="settings.deleteAccountTitle">注销账号</h3>
+            <h3 class="user-settings-block-title" data-i18n="settings.deleteAccountTitle">注销账户</h3>
             <div id="user-deletion-pending" class="user-deletion-pending hidden">
               <p id="user-deletion-pending-text" class="user-deletion-pending-text"></p>
               <button type="button" id="user-cancel-deletion-btn" class="btn btn-sm" data-i18n="settings.cancelDeletion">取消注销</button>
             </div>
-            <p id="user-deletion-hint" class="form-hint user-settings-backup-hint" data-i18n="settings.deleteAccountHint">验证账号密码与密码库密码后，账号将在 7 天后彻底删除，期间可取消。</p>
-            <button type="button" id="user-delete-account-btn" class="btn btn-sm btn-danger-outline" data-i18n="settings.deleteAccountBtn">注销账号…</button>
+            <p id="user-deletion-hint" class="form-hint user-settings-backup-hint" data-i18n="settings.deleteAccountHint">验证已设置的全部密码后，将立即永久删除本机账户数据，且无法恢复。</p>
+            <button type="button" id="user-delete-account-btn" class="btn btn-sm btn-danger-outline" data-i18n="settings.deleteAccountBtn">注销账户…</button>
           </section>
           <div class="user-settings-footer">
             <button type="button" id="user-logout-btn" class="btn btn-block">退出登录</button>
@@ -1997,10 +2031,10 @@
             <div class="settings-range-field settings-popup-opacity-field">
               <div class="settings-range-label-row">
                 <label for="settings-popup-opacity" data-i18n="settings.popupOpacity">弹出窗口通透性</label>
-                <output id="settings-popup-opacity-value" class="settings-range-value" for="settings-popup-opacity">92%</output>
+                <output id="settings-popup-opacity-value" class="settings-range-value" for="settings-popup-opacity">8%</output>
               </div>
-              <input type="range" id="settings-popup-opacity" class="settings-range-input" min="50" max="100" step="1" value="92">
-              <p class="form-hint settings-range-hint" data-i18n="settings.popupOpacityHint">调节设置、项目管理等弹窗与菜单面板自身背景的不透明度；数值越高背景越实、越不易透视下方内容。</p>
+              <input type="range" id="settings-popup-opacity" class="settings-range-input" min="0" max="50" step="1" value="8">
+              <p class="form-hint settings-range-hint" data-i18n="settings.popupOpacityHint">调节设置、项目管理等弹窗与菜单面板背景的通透程度；数值越高越能透视下方内容。</p>
             </div>
             <p id="settings-background-msg" class="user-settings-field-msg hidden"></p>
           </section>
@@ -2165,43 +2199,37 @@
     </div>
   </div>
 
-  <!-- 注销账号 -->
+  <!-- 注销账户 -->
   <div id="user-delete-modal" class="modal modal-glass hidden">
     <div class="modal-backdrop" data-close-user-delete></div>
     <div class="modal-panel modal-panel-sm">
       <div class="modal-header">
-        <h2 data-i18n="settings.deleteAccountModalTitle">注销账号</h2>
+        <h2 data-i18n="settings.deleteAccountModalTitle">注销账户</h2>
         <button type="button" class="modal-close" data-close-user-delete aria-label="关闭">×</button>
       </div>
       <form id="user-delete-form" class="modal-body project-form user-delete-form">
-        <p id="user-delete-step-meta" class="user-delete-step-meta">步骤 1 / 3</p>
-        <div id="user-delete-step-1" class="user-delete-step-panel">
-          <p class="form-hint" data-i18n="settings.deleteAccountStep1Hint">请输入当前账号的登录密码以继续。</p>
-          <div class="form-row">
-            <label for="user-delete-account-password" data-i18n="settings.deleteAccountPassword">账号密码</label>
-            <input type="password" id="user-delete-account-password" class="input" autocomplete="current-password" required>
-          </div>
+        <p class="form-hint" data-i18n="settings.deleteAccountFormHint">请输入已设置的全部密码以确认注销。未初始化的模块无需填写。</p>
+        <div class="form-row">
+          <label for="user-delete-account-password" data-i18n="settings.deleteAccountPassword">登录密码</label>
+          <input type="password" id="user-delete-account-password" class="input" autocomplete="current-password" required>
         </div>
-        <div id="user-delete-step-2" class="user-delete-step-panel hidden">
-          <p id="user-delete-vault-hint" class="form-hint" data-i18n="settings.deleteAccountStep2Hint">请输入密码库独立密码以继续。</p>
-          <div id="user-delete-vault-field" class="form-row">
-            <label for="user-delete-vault-password" data-i18n="settings.deleteAccountVaultPassword">密码库密码</label>
-            <input type="password" id="user-delete-vault-password" class="input" autocomplete="off">
-          </div>
+        <div id="user-delete-vault-field" class="form-row hidden">
+          <label for="user-delete-vault-password" data-i18n="settings.deleteAccountVaultPassword">密码库密码</label>
+          <input type="password" id="user-delete-vault-password" class="input" autocomplete="off">
         </div>
-        <div id="user-delete-step-3" class="user-delete-step-panel hidden">
-          <p class="form-hint" data-i18n="settings.deleteAccountStep3Hint">确认后，账号将进入 7 天注销冷静期。到期后将永久删除账号、项目与密码库数据，且无法恢复。</p>
-          <ul class="user-delete-warning-list">
-            <li data-i18n="settings.deleteAccountWarn1">所有项目与笔记将被删除</li>
-            <li data-i18n="settings.deleteAccountWarn2">密码库数据将被删除</li>
-            <li data-i18n="settings.deleteAccountWarn3">7 天内可在设置中取消注销</li>
-          </ul>
+        <div id="user-delete-gallery-field" class="form-row hidden">
+          <label for="user-delete-gallery-password" data-i18n="settings.deleteAccountGalleryPassword">图库密码</label>
+          <input type="password" id="user-delete-gallery-password" class="input" autocomplete="off">
         </div>
+        <ul class="user-delete-warning-list">
+          <li data-i18n="settings.deleteAccountWarn1">所有项目与笔记将被删除</li>
+          <li data-i18n="settings.deleteAccountWarn2">密码库数据将被删除</li>
+          <li data-i18n="settings.deleteAccountWarnGallery">图库配置将被删除</li>
+          <li data-i18n="settings.deleteAccountWarn4">在线账户将同步注销中心服务器账号</li>
+        </ul>
         <p id="user-delete-error" class="user-export-error hidden"></p>
         <div class="form-actions user-delete-actions">
-          <button type="button" id="user-delete-prev-btn" class="btn hidden" data-i18n="settings.deleteAccountPrev">上一步</button>
-          <button type="button" id="user-delete-next-btn" class="btn btn-primary" data-i18n="settings.deleteAccountNext">下一步</button>
-          <button type="submit" id="user-delete-submit-btn" class="btn btn-danger hidden" data-i18n="settings.deleteAccountConfirm">确认注销</button>
+          <button type="submit" id="user-delete-submit-btn" class="btn btn-danger" data-i18n="settings.deleteAccountConfirm">确认注销</button>
           <button type="button" class="btn" data-close-user-delete data-i18n="settings.cancel">取消</button>
         </div>
       </form>
@@ -2770,6 +2798,7 @@
   <script src="notes.js?v=31"></script>
   <script src="md-sync-scroll.js?v=1"></script>
   <script src="boards.js?v=30"></script>
+  <script src="central.js?v=1"></script>
   <script src="dashboard.js?v=8"></script>
   <script src="system.js?v=2"></script>
   <script src="apps.js?v=40"></script>
