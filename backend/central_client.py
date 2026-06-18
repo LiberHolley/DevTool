@@ -122,6 +122,16 @@ async def central_user_exists(user_id: str) -> bool:
     return user is not None
 
 
+async def update_user_nickname(*, user_id: str, email: str, nickname: str) -> dict:
+    from urllib.parse import quote
+    uid = quote((user_id or "").strip())
+    return await _request(
+        "PUT",
+        f"/api/v1/users/{uid}/nickname",
+        json={"email": email, "nickname": nickname},
+    )
+
+
 async def login_central(*, email: str = "", nickname: str = "", password: str = "") -> dict:
     return await _request(
         "POST",

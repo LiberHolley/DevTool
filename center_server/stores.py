@@ -63,7 +63,7 @@ def _public_user(user: dict) -> dict:
 
 
 def _nickname_taken(users: list, nickname: str, *, exclude_id: Optional[str] = None) -> bool:
-    key = (nickname or "").strip().lower()
+    key = (nickname or "").strip()
     if not key:
         return False
     for u in users:
@@ -73,7 +73,7 @@ def _nickname_taken(users: list, nickname: str, *, exclude_id: Optional[str] = N
             continue
         if u.get("status") == "deleted":
             continue
-        if (u.get("nickname") or "").strip().lower() == key:
+        if (u.get("nickname") or "").strip() == key:
             return True
     return False
 
@@ -260,9 +260,10 @@ def login_user(*, email: str = "", nickname: str = "", password: str = "") -> di
     if email:
         user = _find_user_by_email(users, email)
     elif nickname:
+        key = nickname.strip()
         matches = [
             u for u in users
-            if (u.get("nickname") or "").lower() == nickname.strip().lower()
+            if (u.get("nickname") or "").strip() == key
             and u.get("status") != "deleted"
         ]
         if len(matches) > 1:
@@ -277,6 +278,40 @@ def login_user(*, email: str = "", nickname: str = "", password: str = "") -> di
     if not verify_password(password or "", user.get("password_hash", "")):
         raise ValueError("密码错误")
     return _create_user_session(user)
+
+
+def update_user_nickname(user_id: str, email: str, nickname: str) -> dict:
+    user_id = (user_id or "").strip()
+    email = validate_email(email)
+    nickname = (nickname or "").strip()
+    if not nickname:
+        raise ValueError("昵称不能为空")
+    if len(nickname) > 40:
+        raise ValueError("昵称过长")
+
+    data = load_json(USERS_FILE, {"users": []})
+    users = data.get("users") or []
+    user = _find_user(users, id=user_id)
+    if not user or user.get("status") == "deleted":
+        raise ValueError("账号不存在")
+    if normalize_email(user.get("email", "")) != email:
+        raise ValueError("邮箱与账号不匹配")
+    if user.get("status") == "disabled":
+        raise ValueError("账号已被禁用")
+    if _nickname_taken(users, nickname, exclude_id=user_id):
+        raise ValueError("昵称已被使用")
+
+    def mutator(d):
+        for u in d.get("users") or []:
+            if u.get("id") == user_id:
+                u["nickname"] = nickname
+                u["updated_at"] = datetime.now().isoformat()
+        return d
+
+    update_json(USERS_FILE, {"users": []}, mutator)
+    refreshed = load_json(USERS_FILE, {"users": []}).get("users") or []
+    updated = _find_user(refreshed, id=user_id)
+    return _public_user(updated)
 
 
 def logout_user(token: str) -> None:

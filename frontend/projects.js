@@ -80,13 +80,68 @@ function getProjectCwd(project) {
   return project.config?.default_cwd || project.path || '';
 }
 
+function hasActiveProjects() {
+  return projects.length > 0;
+}
+
+function isProjectRequiredPage(pageId) {
+  return PROJECT_PAGES.includes(pageId);
+}
+
+function syncProjectNavDisabled(noProjects) {
+  const disable = Boolean(noProjects);
+  document.querySelectorAll('#main-nav .nav-item[data-page]').forEach((btn) => {
+    const page = btn.dataset.page;
+    if (!isProjectRequiredPage(page)) return;
+    btn.disabled = disable;
+    btn.classList.toggle('nav-item-disabled', disable);
+    btn.setAttribute('aria-disabled', disable ? 'true' : 'false');
+    if (btn.draggable) btn.draggable = !disable;
+  });
+
+  const logoBtn = document.getElementById('sidebar-logo-btn');
+  if (logoBtn) {
+    logoBtn.disabled = disable;
+    logoBtn.classList.toggle('nav-item-disabled', disable);
+    logoBtn.setAttribute('aria-disabled', disable ? 'true' : 'false');
+  }
+
+  if (disable && typeof hideLaunchpadHoverPanel === 'function') {
+    hideLaunchpadHoverPanel();
+  }
+}
+
+function ensureNoProjectMainView() {
+  document.querySelectorAll('.main > .page').forEach((page) => page.classList.remove('active'));
+  document.querySelectorAll('#main-nav .nav-item[data-page]').forEach((btn) => {
+    if (isProjectRequiredPage(btn.dataset.page)) btn.classList.remove('active');
+  });
+  document.getElementById('sidebar-logo-btn')?.classList.remove('active');
+}
+
+function syncProjectRequiredUi() {
+  const noProjects = projects.length === 0;
+  const emptyEl = document.getElementById('project-empty-state');
+  const mainEl = document.querySelector('.main');
+
+  syncProjectNavDisabled(noProjects);
+
+  if (emptyEl) emptyEl.classList.toggle('hidden', !noProjects);
+  if (mainEl) mainEl.classList.toggle('main--no-project', noProjects);
+
+  if (noProjects) {
+    ensureNoProjectMainView();
+    return;
+  }
+
+  const activeMainPage = document.querySelector('.main > .page.active');
+  if (!activeMainPage && typeof switchPage === 'function') {
+    switchPage('dashboard', { persist: false });
+  }
+}
+
 function updateProjectEmptyState() {
-  const el = document.getElementById('project-empty-state');
-  if (!el) return;
-  const activePage = document.querySelector('.main > .page.active');
-  const pageId = activePage?.id?.replace('page-', '');
-  const show = projects.length === 0 && PROJECT_PAGES.includes(pageId);
-  el.classList.toggle('hidden', !show);
+  syncProjectRequiredUi();
 }
 
 function refreshAllForActiveProject() {
@@ -357,3 +412,8 @@ async function confirmDeleteProject(projectId) {
 projectsReady.then(() => {
   if (typeof updateDashboard === 'function') updateDashboard();
 }).catch((e) => console.error('项目初始化失败:', e));
+
+window.hasActiveProjects = hasActiveProjects;
+window.isProjectRequiredPage = isProjectRequiredPage;
+window.syncProjectRequiredUi = syncProjectRequiredUi;
+window.loadProjects = loadProjects;

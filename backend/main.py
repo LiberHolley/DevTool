@@ -1200,9 +1200,9 @@ def cancel_my_account_deletion():
 
 
 @app.put("/api/users/{user_id}")
-def update_user(user_id: str, body: UserUpdate):
+async def update_user(user_id: str, body: UserUpdate):
     session_uid = request_scope.get_user_id()
-    return user_manager.update_user(user_id, body.name, session_uid)
+    return await user_manager.update_user(user_id, body.name, session_uid)
 
 
 @app.put("/api/users/{user_id}/password")

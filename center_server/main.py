@@ -128,6 +128,11 @@ class DeactivateBody(BaseModel):
     password: str
 
 
+class UpdateNicknameBody(BaseModel):
+    email: str
+    nickname: str
+
+
 class SendMessageBody(BaseModel):
     to_user_id: str
     content: str
@@ -170,6 +175,14 @@ def get_me(authorization: Optional[str] = Header(None)):
     if not user:
         raise HTTPException(401, "未登录")
     return user
+
+
+@app.put("/api/v1/users/{user_id}/nickname")
+def update_user_nickname(user_id: str, body: UpdateNicknameBody):
+    try:
+        return stores.update_user_nickname(user_id, body.email, body.nickname)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/v1/users/deactivate")

@@ -180,6 +180,7 @@ function refreshLaunchpadHoverPanel() {
 }
 
 async function showLaunchpadHoverPanel() {
+  if (typeof hasActiveProjects === 'function' && !hasActiveProjects()) return;
   if (typeof isMobileLayout === 'function' && isMobileLayout()) return;
   if (isLaunchpadPageActive()) return;
 

@@ -225,6 +225,15 @@ function isLocalGateAccess(health) {
 function switchPage(name, options = {}) {
   const { persist = true } = options;
   if (!VALID_PAGES.includes(name)) return;
+  if (
+    typeof isProjectRequiredPage === 'function'
+    && isProjectRequiredPage(name)
+    && typeof hasActiveProjects === 'function'
+    && !hasActiveProjects()
+  ) {
+    if (typeof syncProjectRequiredUi === 'function') syncProjectRequiredUi();
+    return;
+  }
   if (typeof hideLaunchpadHoverPanel === 'function') hideLaunchpadHoverPanel();
 
   const vaultPage = document.getElementById('page-vault');
@@ -292,6 +301,10 @@ function switchPage(name, options = {}) {
 }
 
 async function restoreActivePage() {
+  if (typeof hasActiveProjects === 'function' && !hasActiveProjects()) {
+    if (typeof syncProjectRequiredUi === 'function') syncProjectRequiredUi();
+    return;
+  }
   const page = shouldRestoreActivePage() ? getStoredActivePage() : 'dashboard';
   if (page === 'vault' || page === 'gallery') {
     switchPage('dashboard', { persist: false });

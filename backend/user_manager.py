@@ -134,7 +134,7 @@ def _is_online_account(user: dict) -> bool:
 
 
 def _normalize_name(name: str) -> str:
-    return (name or "").strip().lower()
+    return (name or "").strip()
 
 
 def _users_with_name(registry: dict, name: str, *, exclude_id: Optional[str] = None) -> list[dict]:
@@ -993,12 +993,14 @@ def logout_user(session_token: Optional[str]) -> dict:
     return {"ok": True}
 
 
-def update_user(user_id: str, name: str, session_user_id: str) -> dict:
+async def update_user(user_id: str, name: str, session_user_id: str) -> dict:
     require_same_user(session_user_id, user_id)
 
     name = (name or "").strip()
     if not name:
         raise HTTPException(400, "昵称不能为空")
+    if len(name) > 40:
+        raise HTTPException(400, "昵称过长")
 
     registry = _load_registry()
     user = _find_user(registry, user_id)
@@ -1007,6 +1009,22 @@ def update_user(user_id: str, name: str, session_user_id: str) -> dict:
 
     if _is_online_account(user):
         _assert_online_nickname_available(registry, name, exclude_id=user_id)
+        import central_client
+        from central_client import CentralServerError
+
+        central_user_id = (user.get("central_user_id") or "").strip()
+        email = (user.get("email") or "").strip()
+        if not central_user_id or not email:
+            raise HTTPException(400, "在线账号缺少中心绑定信息，无法同步昵称")
+        try:
+            await central_client.update_user_nickname(
+                user_id=central_user_id,
+                email=email,
+                nickname=name,
+            )
+        except CentralServerError as exc:
+            code = exc.status_code if 400 <= exc.status_code < 600 else 502
+            raise HTTPException(code, exc.message)
     else:
         _assert_offline_nickname_allowed(registry, name, exclude_id=user_id)
 
