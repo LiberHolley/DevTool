@@ -1,5 +1,6 @@
 """DevTool 中心服务器 — 用户注册、消息转发、通知下发、管理后台。"""
 
+import base64
 import sys
 from pathlib import Path
 
@@ -12,12 +13,14 @@ from typing import Optional
 
 from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import stores
 import smtp_settings
 import mail_inbox
+import avatars
 from config import CENTRAL_HOST, PORT
 
 stores.init_stores()
@@ -133,6 +136,15 @@ class UpdateNicknameBody(BaseModel):
     nickname: str
 
 
+class UserAvatarBody(BaseModel):
+    email: str
+    image_base64: str = ""
+
+
+class DeleteAvatarBody(BaseModel):
+    email: str
+
+
 class SendMessageBody(BaseModel):
     to_user_id: str
     content: str
@@ -181,6 +193,43 @@ def get_me(authorization: Optional[str] = Header(None)):
 def update_user_nickname(user_id: str, body: UpdateNicknameBody):
     try:
         return stores.update_user_nickname(user_id, body.email, body.nickname)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/v1/users/{user_id}/avatar")
+def get_user_avatar(user_id: str):
+    user_id = (user_id or "").strip()
+    if not user_id:
+        raise HTTPException(400, "用户无效")
+    raw = avatars.get_avatar_bytes(user_id)
+    if not raw:
+        raise HTTPException(404, "无头像")
+    return Response(content=raw, media_type="image/png")
+
+
+@app.put("/api/v1/users/{user_id}/avatar")
+def put_user_avatar(user_id: str, body: UserAvatarBody):
+    user_id = (user_id or "").strip()
+    if not user_id:
+        raise HTTPException(400, "用户无效")
+    try:
+        raw = base64.b64decode(body.image_base64 or "", validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "无效的图片数据")
+    try:
+        return stores.set_user_avatar(user_id, body.email, raw)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/v1/users/{user_id}/avatar")
+def delete_user_avatar(user_id: str, body: DeleteAvatarBody = Body(...)):
+    user_id = (user_id or "").strip()
+    if not user_id:
+        raise HTTPException(400, "用户无效")
+    try:
+        return stores.delete_user_avatar(user_id, body.email)
     except ValueError as e:
         raise HTTPException(400, str(e))
 

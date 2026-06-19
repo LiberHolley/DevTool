@@ -936,8 +936,10 @@ def get_users(request: Request):
 
 
 @app.get("/api/users/me")
-def get_session_user():
-    return user_manager.get_user_for_session(request_scope.get_user_id())
+async def get_session_user():
+    session_uid = request_scope.get_user_id()
+    await user_manager.sync_user_avatar_for_id(session_uid)
+    return user_manager.get_user_for_session(session_uid)
 
 
 @app.put("/api/users/me/locale")
@@ -947,27 +949,27 @@ def update_my_locale(body: UserLocaleUpdate):
 
 
 @app.get("/api/users/{user_id}/avatar")
-def get_user_avatar(user_id: str):
-    path = user_manager.get_user_avatar_path(user_id)
+async def get_user_avatar(user_id: str):
+    path = await user_manager.ensure_user_avatar_cached(user_id)
     if not path:
         raise HTTPException(404, "无头像")
     return FileResponse(path, media_type="image/png")
 
 
 @app.put("/api/users/me/avatar")
-def set_my_avatar(body: UserAvatarBody):
+async def set_my_avatar(body: UserAvatarBody):
     session_uid = request_scope.get_user_id()
     try:
         raw = base64.b64decode(body.image_base64, validate=True)
     except (ValueError, TypeError):
         raise HTTPException(400, "无效的图片数据")
-    return user_manager.set_user_avatar(session_uid, raw)
+    return await user_manager.set_user_avatar(session_uid, raw)
 
 
 @app.delete("/api/users/me/avatar")
-def delete_my_avatar():
+async def delete_my_avatar():
     session_uid = request_scope.get_user_id()
-    return user_manager.delete_user_avatar(session_uid)
+    return await user_manager.delete_user_avatar(session_uid)
 
 
 _BG_MEDIA_TYPES = {

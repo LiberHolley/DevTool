@@ -132,6 +132,42 @@ async def update_user_nickname(*, user_id: str, email: str, nickname: str) -> di
     )
 
 
+async def get_user_avatar_bytes(user_id: str) -> Optional[bytes]:
+    from urllib.parse import quote
+    uid = quote((user_id or "").strip())
+    url = f"{_base_url()}/api/v1/users/{uid}/avatar"
+    try:
+        async with httpx.AsyncClient(timeout=CENTRAL_REQUEST_TIMEOUT) as client:
+            res = await client.get(url)
+    except httpx.HTTPError as exc:
+        raise CentralServerError(f"无法连接中心服务器: {exc}")
+    if res.status_code == 404:
+        return None
+    if res.status_code >= 400:
+        raise CentralServerError(f"中心服务器错误 ({res.status_code})", status_code=res.status_code)
+    return res.content or None
+
+
+async def set_user_avatar(*, user_id: str, email: str, image_base64: str) -> dict:
+    from urllib.parse import quote
+    uid = quote((user_id or "").strip())
+    return await _request(
+        "PUT",
+        f"/api/v1/users/{uid}/avatar",
+        json={"email": email, "image_base64": image_base64},
+    )
+
+
+async def delete_user_avatar(*, user_id: str, email: str) -> dict:
+    from urllib.parse import quote
+    uid = quote((user_id or "").strip())
+    return await _request(
+        "DELETE",
+        f"/api/v1/users/{uid}/avatar",
+        json={"email": email},
+    )
+
+
 async def login_central(*, email: str = "", nickname: str = "", password: str = "") -> dict:
     return await _request(
         "POST",

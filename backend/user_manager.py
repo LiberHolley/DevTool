@@ -342,32 +342,120 @@ def _is_valid_avatar_image(raw: bytes) -> bool:
         return True
     if len(raw) >= 3 and raw[:3] == b"\xff\xd8\xff":
         return True
+    if raw.startswith(b"RIFF") and len(raw) >= 12 and raw[8:12] == b"WEBP":
+        return True
+    if raw.startswith(b"GIF87a") or raw.startswith(b"GIF89a"):
+        return True
     return False
 
 
-def set_user_avatar(session_user_id: str, raw: bytes) -> dict:
+def _online_avatar_binding(user: dict) -> tuple[str, str]:
+    central_user_id = (user.get("central_user_id") or "").strip()
+    email = (user.get("email") or "").strip()
+    if not central_user_id or not email:
+        raise HTTPException(400, "在线账号缺少中心绑定信息，无法同步头像")
+    return central_user_id, email
+
+
+def _write_local_avatar_cache(user_id: str, raw: bytes) -> None:
+    user_dir = _user_dir(user_id)
+    user_dir.mkdir(parents=True, exist_ok=True)
+    _avatar_path(user_id).write_bytes(raw)
+
+
+def _clear_local_avatar_cache(user_id: str) -> None:
+    path = _avatar_path(user_id)
+    if path.is_file():
+        path.unlink()
+
+
+async def sync_user_avatar_from_center(user: dict) -> None:
+    if not _is_online_account(user):
+        return
+    central_user_id = (user.get("central_user_id") or "").strip()
+    if not central_user_id:
+        return
+    import central_client
+    from central_client import CentralServerError
+
+    local_id = user["id"]
+    try:
+        raw = await central_client.get_user_avatar_bytes(central_user_id)
+    except CentralServerError:
+        return
+    if raw and _is_valid_avatar_image(raw):
+        _write_local_avatar_cache(local_id, raw)
+    else:
+        _clear_local_avatar_cache(local_id)
+
+
+async def ensure_user_avatar_cached(user_id: str) -> Optional[Path]:
+    path = _avatar_path(user_id)
+    if path.is_file():
+        return path
+    registry = _load_registry()
+    user = _find_user(registry, user_id)
+    if not user or not _is_online_account(user):
+        return None
+    await sync_user_avatar_from_center(user)
+    return path if path.is_file() else None
+
+
+async def sync_user_avatar_for_id(user_id: str) -> None:
+    registry = _load_registry()
+    user = _find_user(registry, user_id)
+    if user:
+        await sync_user_avatar_from_center(user)
+
+
+async def set_user_avatar(session_user_id: str, raw: bytes) -> dict:
     if not raw:
         raise HTTPException(400, "图片数据为空")
     if len(raw) > MAX_AVATAR_BYTES:
         raise HTTPException(400, "图片过大")
     if not _is_valid_avatar_image(raw):
         raise HTTPException(400, "无效的图片格式，请使用 PNG 或 JPEG")
-    user_dir = _user_dir(session_user_id)
-    user_dir.mkdir(parents=True, exist_ok=True)
-    _avatar_path(session_user_id).write_bytes(raw)
-    user = get_public_user_by_id(session_user_id)
+
+    registry = _load_registry()
+    user = _find_user(registry, session_user_id)
     if not user:
         raise HTTPException(404, "账号不存在")
+
+    if _is_online_account(user):
+        import central_client
+        from central_client import CentralServerError
+
+        central_user_id, email = _online_avatar_binding(user)
+        try:
+            await central_client.set_user_avatar(
+                user_id=central_user_id,
+                email=email,
+                image_base64=base64.b64encode(raw).decode("ascii"),
+            )
+        except CentralServerError as exc:
+            raise HTTPException(exc.status_code if 400 <= exc.status_code < 600 else 502, exc.message)
+
+    _write_local_avatar_cache(session_user_id, raw)
     return _public_user(user)
 
 
-def delete_user_avatar(session_user_id: str) -> dict:
-    path = _avatar_path(session_user_id)
-    if path.is_file():
-        path.unlink()
-    user = get_public_user_by_id(session_user_id)
+async def delete_user_avatar(session_user_id: str) -> dict:
+    registry = _load_registry()
+    user = _find_user(registry, session_user_id)
     if not user:
         raise HTTPException(404, "账号不存在")
+
+    if _is_online_account(user):
+        import central_client
+        from central_client import CentralServerError
+
+        central_user_id, email = _online_avatar_binding(user)
+        try:
+            await central_client.delete_user_avatar(user_id=central_user_id, email=email)
+        except CentralServerError as exc:
+            raise HTTPException(exc.status_code if 400 <= exc.status_code < 600 else 502, exc.message)
+
+    _clear_local_avatar_cache(session_user_id)
     return _public_user(user)
 
 
@@ -1013,6 +1101,7 @@ async def login_user(
         revoke_other_sessions(uid, keep_token=None)
     user_dir = _user_dir(uid)
     user_dir.mkdir(parents=True, exist_ok=True)
+    await sync_user_avatar_from_center(user)
     return _login_response(user)
 
 

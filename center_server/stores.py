@@ -22,6 +22,7 @@ from config import (
 )
 from email_verify import issue_code, normalize_email, validate_email, verify_code
 from storage import load_json, update_json
+import avatars
 
 USERS_FILE = DATA_DIR / "users.json"
 ADMINS_FILE = DATA_DIR / "admins.json"
@@ -51,14 +52,16 @@ def _ensure_default_admin() -> None:
 
 
 def _public_user(user: dict) -> dict:
+    uid = user["id"]
     return {
-        "id": user["id"],
+        "id": uid,
         "email": user.get("email"),
         "nickname": user.get("nickname"),
         "status": user.get("status", "active"),
         "created_at": user.get("created_at"),
         "last_login_at": user.get("last_login_at"),
         "email_verified": bool(user.get("email_verified")),
+        "has_avatar": avatars.user_has_avatar(uid),
     }
 
 
@@ -349,6 +352,36 @@ def validate_user_token(token: str) -> Optional[dict]:
     return _public_user(user)
 
 
+def set_user_avatar(user_id: str, email: str, raw: bytes) -> dict:
+    user_id = (user_id or "").strip()
+    email = validate_email(email)
+    data = load_json(USERS_FILE, {"users": []})
+    users = data.get("users") or []
+    user = _find_user(users, id=user_id)
+    if not user or user.get("status") == "deleted":
+        raise ValueError("账号不存在")
+    if normalize_email(user.get("email", "")) != email:
+        raise ValueError("邮箱与账号不匹配")
+    if user.get("status") == "disabled":
+        raise ValueError("账号已被禁用")
+    avatars.set_avatar(user_id, raw)
+    return _public_user(user)
+
+
+def delete_user_avatar(user_id: str, email: str) -> dict:
+    user_id = (user_id or "").strip()
+    email = validate_email(email)
+    data = load_json(USERS_FILE, {"users": []})
+    users = data.get("users") or []
+    user = _find_user(users, id=user_id)
+    if not user or user.get("status") == "deleted":
+        raise ValueError("账号不存在")
+    if normalize_email(user.get("email", "")) != email:
+        raise ValueError("邮箱与账号不匹配")
+    avatars.delete_avatar(user_id)
+    return _public_user(user)
+
+
 def deactivate_user(user_id: str, password: str) -> None:
     data = load_json(USERS_FILE, {"users": []})
     user = _find_user(data.get("users") or [], id=user_id)
@@ -365,6 +398,7 @@ def deactivate_user(user_id: str, password: str) -> None:
         return d
 
     update_json(USERS_FILE, {"users": []}, mutator)
+    avatars.delete_avatar(user_id)
 
 
 # --- 消息转发 ---
