@@ -163,6 +163,7 @@ Write-Step "写入版本信息"
     "Python embed: $PythonVersion"
     "Built at: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
     "Output: $OutputName"
+    "Data store: JSON files in %LOCALAPPDATA%\DevTool\data"
 ) | Set-Content (Join-Path $OutDir "BUILD_INFO.txt") -Encoding UTF8
 
 Write-Host ""

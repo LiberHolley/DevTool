@@ -17,6 +17,12 @@ if not exist "%MAIN%" (
   exit /b 1
 )
 
+set "DEVTOOL_PACKAGED=1"
+if not defined DEVTOOL_DATA_DIR (
+  set "DEVTOOL_DATA_DIR=%LOCALAPPDATA%\DevTool\data"
+)
+echo [DevTool] Data dir: %DEVTOOL_DATA_DIR%
+
 start "" "http://127.0.0.1:55555"
 "%PY%" "%MAIN%" -l %*
 

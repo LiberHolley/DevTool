@@ -193,10 +193,12 @@ def delete_user(user_id: str) -> bool:
 
 def count_users_by_status() -> dict[str, int]:
     users = list_users()
+    frozen = sum(1 for u in users if u.get("status") in ("disabled", "frozen"))
     return {
         "total": len(users),
         "active": sum(1 for u in users if u.get("status") == "active"),
-        "disabled": sum(1 for u in users if u.get("status") == "disabled"),
+        "frozen": frozen,
+        "disabled": frozen,
         "deleted": sum(1 for u in users if u.get("status") == "deleted"),
     }
 

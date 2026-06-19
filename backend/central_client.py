@@ -219,6 +219,37 @@ async def send_feedback(
     )
 
 
+async def send_presence_heartbeat(
+    user_id: str,
+    email: str,
+    *,
+    client_instance_id: str = "",
+    app_version: str = "",
+    interval_seconds: int = 60,
+) -> dict:
+    return await _request(
+        "POST",
+        "/api/v1/presence/heartbeat",
+        json={
+            "user_id": user_id,
+            "email": email,
+            "client_instance_id": client_instance_id,
+            "app_version": app_version,
+            "interval_seconds": interval_seconds,
+        },
+    )
+
+
+async def get_presence_for_user(*, user_id: str, email: str = "") -> dict:
+    from urllib.parse import urlencode
+
+    params = {"user_id": (user_id or "").strip()}
+    email = (email or "").strip()
+    if email:
+        params["email"] = email
+    return await _request("GET", f"/api/v1/presence/me?{urlencode(params)}")
+
+
 def raise_http(exc: CentralServerError) -> None:
     code = exc.status_code if 400 <= exc.status_code < 600 else 502
     raise HTTPException(code, exc.message)

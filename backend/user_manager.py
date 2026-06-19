@@ -768,6 +768,38 @@ def list_online_presence(current_token: Optional[str]) -> dict[str, Any]:
     }
 
 
+def list_active_online_central_bindings() -> list[dict[str, str]]:
+    """当前有活跃会话的在线账号（按中心用户 ID 去重）。"""
+    _cleanup_expired_sessions()
+    registry = _load_registry()
+    now = time.time()
+    seen: set[str] = set()
+    rows: list[dict[str, str]] = []
+
+    with _session_lock:
+        active_user_ids = {
+            sess.get("user_id")
+            for sess in _sessions.values()
+            if sess.get("expires", 0) > now and sess.get("user_id")
+        }
+
+    for uid in active_user_ids:
+        user = _find_user(registry, uid)
+        if not user or not _is_online_account(user):
+            continue
+        central_id = (user.get("central_user_id") or "").strip()
+        email = (user.get("email") or "").strip().lower()
+        if not central_id or not email or central_id in seen:
+            continue
+        seen.add(central_id)
+        rows.append({
+            "central_user_id": central_id,
+            "email": email,
+            "local_user_id": uid,
+        })
+    return rows
+
+
 def revoke_other_sessions(user_id: str, keep_token: Optional[str]) -> int:
     removed = 0
     with _session_lock:
@@ -1082,10 +1114,64 @@ async def _assert_online_account_can_login(user: dict) -> None:
     if not central_user:
         raise HTTPException(403, "中心账号不存在或已注销")
     status = central_user.get("status") or "active"
-    if status == "disabled":
-        raise HTTPException(403, "账号已被禁用")
+    if status in ("disabled", "frozen"):
+        raise HTTPException(403, "账号已冻结")
     if status == "deleted":
         raise HTTPException(403, "账号已注销")
+
+
+async def _login_or_provision_online_user(
+    name: str,
+    password: str,
+    *,
+    revoke_token: Optional[str] = None,
+    revoke_others: bool = False,
+    default_locale: str = "en",
+) -> dict:
+    """本机无对应账号时，向中心服务器验证并在本机创建/恢复在线账号绑定。"""
+    import central_client
+    from central_client import CentralServerError
+
+    try:
+        central_res = await central_client.login_central(nickname=name, password=password)
+    except CentralServerError as exc:
+        code = exc.status_code if 400 <= exc.status_code < 600 else 401
+        if code == 502:
+            raise HTTPException(502, exc.message)
+        raise HTTPException(code, exc.message or "登录失败")
+
+    central_user = central_res.get("user") or {}
+    central_id = (central_user.get("id") or "").strip()
+    email = (central_user.get("email") or "").strip().lower()
+    nickname = (central_user.get("nickname") or name).strip()
+    if not central_id or not email:
+        raise HTTPException(502, "中心服务器未返回完整用户信息")
+
+    await reconcile_stale_online_bindings(email, central_user_id=central_id)
+
+    registry = _load_registry()
+    existing = None
+    for user in registry.get("users", []):
+        if user.get("central_user_id") == central_id:
+            existing = user
+            break
+
+    if existing:
+        _check_user_password(existing, password or "")
+        revoke_session(revoke_token)
+        if revoke_others:
+            revoke_other_sessions(existing["id"], keep_token=None)
+        _user_dir(existing["id"]).mkdir(parents=True, exist_ok=True)
+        await sync_user_avatar_from_center(existing)
+        return _login_response(existing)
+
+    return create_online_user(
+        nickname,
+        password,
+        email=email,
+        central_user_id=central_id,
+        default_locale=default_locale,
+    )
 
 
 async def login_user(
@@ -1095,6 +1181,7 @@ async def login_user(
     *,
     revoke_others: bool = False,
     user_name: str = "",
+    default_locale: str = "en",
 ) -> dict:
     registry = _load_registry()
     uid = (user_id or "").strip()
@@ -1107,7 +1194,13 @@ async def login_user(
             if isinstance(u, dict) and _normalize_name(u.get("name") or "") == _normalize_name(name)
         ]
         if not matches:
-            raise HTTPException(404, "账号不存在")
+            return await _login_or_provision_online_user(
+                name,
+                password,
+                revoke_token=revoke_token,
+                revoke_others=revoke_others,
+                default_locale=default_locale,
+            )
         online_matches = [u for u in matches if _is_online_account(u)]
         if online_matches:
             if len(online_matches) > 1:

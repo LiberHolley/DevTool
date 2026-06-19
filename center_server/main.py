@@ -309,6 +309,42 @@ def feedback_submit(body: FeedbackBody):
         raise HTTPException(400, str(e))
 
 
+# --- 在线状态 / 使用时长（客户端心跳） ---
+
+
+class PresenceHeartbeatBody(BaseModel):
+    user_id: str
+    email: str
+    client_instance_id: str = ""
+    app_version: str = ""
+    interval_seconds: int = 0
+
+
+@app.post("/api/v1/presence/heartbeat")
+def presence_heartbeat(body: PresenceHeartbeatBody):
+    try:
+        return stores.record_presence_heartbeat(
+            body.user_id,
+            body.email,
+            client_instance_id=body.client_instance_id,
+            app_version=body.app_version,
+            interval_seconds=body.interval_seconds,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/v1/presence/me")
+def presence_me(user_id: str = "", email: str = ""):
+    user_id = (user_id or "").strip()
+    if not user_id:
+        raise HTTPException(400, "user_id 必填")
+    try:
+        return stores.get_presence_for_user(user_id, email=email)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 # --- 管理后台 API ---
 
 class AdminLoginBody(BaseModel):

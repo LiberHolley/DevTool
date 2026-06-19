@@ -21,7 +21,7 @@
 </head>
 <body>
   <!-- 未登录门控 -->
-  <div id="user-gate" class="user-gate hidden">
+  <div id="user-gate" class="user-gate">
     <div class="user-gate-panel">
       <div class="user-gate-brand">
         <span class="user-gate-icon">⚡</span>
@@ -34,11 +34,11 @@
       </div>
 
       <div class="user-gate-tabs" role="tablist">
-        <button type="button" class="user-gate-tab hidden" id="user-gate-tab-login" data-gate-tab="login" data-i18n="gate.login">登录</button>
-        <button type="button" class="user-gate-tab active" data-gate-tab="create" data-i18n="gate.create">创建账户</button>
+        <button type="button" class="user-gate-tab active" id="user-gate-tab-login" data-gate-tab="login" data-i18n="gate.login">登录</button>
+        <button type="button" class="user-gate-tab" data-gate-tab="create" data-i18n="gate.create">注册</button>
       </div>
 
-      <div id="user-gate-login" class="user-gate-section hidden">
+      <div id="user-gate-login" class="user-gate-section">
         <form id="user-gate-login-form" class="project-form user-gate-form" autocomplete="off">
           <div class="form-row">
             <label for="user-gate-login-name" data-i18n="gate.displayName">昵称</label>
@@ -58,7 +58,7 @@
         </form>
       </div>
 
-      <div id="user-gate-create" class="user-gate-section">
+      <div id="user-gate-create" class="user-gate-section hidden">
         <form id="user-gate-create-form" class="project-form user-gate-form">
           <fieldset id="user-gate-create-fieldset">
           <p class="user-gate-hint" id="user-gate-create-hint">注册需绑定邮箱，昵称在全平台唯一；发送验证码后请在弹窗中填写 6 位验证码完成注册。</p>
@@ -158,7 +158,7 @@
   <div id="remote-access-banner" class="remote-access-banner hidden" role="status">
     <span>你正在通过局域网访问 DevTool：终端、命令与文件操作均在<strong>服务端电脑</strong>上执行，而非本机。</span>
   </div>
-  <div class="app" id="app-layout">
+  <div class="app user-gate-hidden" id="app-layout">
   <div class="sidebar-shell" id="sidebar-shell">
   <aside class="sidebar">
     <div class="logo-row">
@@ -1887,6 +1887,14 @@
               <dd id="user-settings-email">—</dd>
             </div>
             <div class="settings-info-row">
+              <dt>在线状态</dt>
+              <dd id="user-settings-presence">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>累计使用</dt>
+              <dd id="user-settings-usage">—</dd>
+            </div>
+            <div class="settings-info-row">
               <dt>账户状态</dt>
               <dd id="user-settings-status">—</dd>
             </div>
@@ -2800,9 +2808,9 @@
   <script src="i18n.js?v=29"></script>
   <script src="contextmenu.js?v=4"></script>
   <script src="settings.js?v=29"></script>
-  <script src="users.js?v=31"></script>
+  <script src="users.js?v=33"></script>
   <script src="subtabs.js?v=27"></script>
-  <script src="projects.js?v=30"></script>
+  <script src="projects.js?v=31"></script>
   <script src="files.js?v=42"></script>
   <script src="workspace-explorer.js?v=3"></script>
   <script src="cursor.js?v=48"></script>
@@ -2823,7 +2831,7 @@
   <script src="boards.js?v=30"></script>
   <script src="central.js?v=1"></script>
   <script src="feedback.js?v=1"></script>
-  <script src="dashboard.js?v=8"></script>
+  <script src="dashboard.js?v=9"></script>
   <script src="system.js?v=2"></script>
   <script src="apps.js?v=41"></script>
   <script src="hotkeys.js?v=4"></script>

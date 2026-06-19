@@ -20,6 +20,7 @@ from config import (
 import db_repos
 from email_verify import issue_code, normalize_email, validate_email, verify_code
 import avatars
+import presence
 
 
 def init_stores() -> None:
@@ -40,18 +41,27 @@ def _ensure_default_admin() -> None:
     db_repos.insert_admin(admin)
 
 
-def _public_user(user: dict) -> dict:
+def _public_user(user: dict, *, include_presence: bool = False) -> dict:
     uid = user["id"]
-    return {
+    payload = {
         "id": uid,
         "email": user.get("email"),
         "nickname": user.get("nickname"),
-        "status": user.get("status", "active"),
+        "status": presence.normalize_account_status(user.get("status", "active")),
         "created_at": user.get("created_at"),
         "last_login_at": user.get("last_login_at"),
         "email_verified": bool(user.get("email_verified")),
         "has_avatar": avatars.user_has_avatar(uid),
     }
+    if include_presence:
+        payload.update({
+            "presence_status": presence.resolve_presence_status(user),
+            "last_heartbeat_at": user.get("last_heartbeat_at"),
+            "usage_seconds": int(user.get("usage_seconds") or 0),
+            "usage_time_text": presence.format_usage_seconds(int(user.get("usage_seconds") or 0)),
+            "client_instance_id": user.get("last_client_instance_id") or "",
+        })
+    return payload
 
 
 def nickname_available(nickname: str) -> bool:
@@ -159,8 +169,8 @@ def login_user(*, email: str = "", nickname: str = "", password: str = "") -> di
         user = matches[0] if matches else None
     if not user:
         raise ValueError("账号不存在")
-    if user.get("status") == "disabled":
-        raise ValueError("账号已被禁用")
+    if user.get("status") in ("disabled", "frozen"):
+        raise ValueError("账号已冻结")
     if user.get("status") == "deleted":
         raise ValueError("账号已注销")
     if not verify_password(password or "", user.get("password_hash", "")):
@@ -182,8 +192,8 @@ def update_user_nickname(user_id: str, email: str, nickname: str) -> dict:
         raise ValueError("账号不存在")
     if normalize_email(user.get("email", "")) != email:
         raise ValueError("邮箱与账号不匹配")
-    if user.get("status") == "disabled":
-        raise ValueError("账号已被禁用")
+    if user.get("status") in ("disabled", "frozen"):
+        raise ValueError("账号已冻结")
     if db_repos.nickname_taken(nickname, exclude_id=user_id):
         raise ValueError("昵称已被使用")
 
@@ -209,7 +219,7 @@ def validate_user_token(token: str) -> Optional[dict]:
         return None
     db_repos.touch_user_session(token, entry["last_seen"])
     user = db_repos.find_user_by_id(user_id)
-    if not user or user.get("status") in ("deleted", "disabled"):
+    if not user or user.get("status") in ("deleted", "disabled", "frozen"):
         return None
     return _public_user(user)
 
@@ -222,8 +232,8 @@ def set_user_avatar(user_id: str, email: str, raw: bytes) -> dict:
         raise ValueError("账号不存在")
     if normalize_email(user.get("email", "")) != email:
         raise ValueError("邮箱与账号不匹配")
-    if user.get("status") == "disabled":
-        raise ValueError("账号已被禁用")
+    if user.get("status") in ("disabled", "frozen"):
+        raise ValueError("账号已冻结")
     avatars.set_avatar(user_id, raw)
     return _public_user(user)
 
@@ -362,21 +372,92 @@ def delete_admin(admin_id: str, *, current_admin_id: str) -> None:
 
 
 def admin_list_users() -> list:
-    return [_public_user(u) for u in db_repos.list_users()]
+    return [_public_user(u, include_presence=True) for u in db_repos.list_users()]
+
+
+def record_presence_heartbeat(
+    user_id: str,
+    email: str,
+    *,
+    client_instance_id: str = "",
+    app_version: str = "",
+    interval_seconds: int = 0,
+) -> dict:
+    from config import HEARTBEAT_INTERVAL_SECONDS
+
+    user_id = (user_id or "").strip()
+    email = normalize_email(validate_email(email))
+    user = db_repos.find_user_by_id(user_id)
+    if not user or user.get("status") == "deleted":
+        raise ValueError("账号不存在")
+    if normalize_email(user.get("email", "")) != email:
+        raise ValueError("邮箱与账号不匹配")
+    if presence.account_is_frozen(user):
+        raise ValueError("账号已冻结")
+
+    now = datetime.now().isoformat()
+    interval = interval_seconds or HEARTBEAT_INTERVAL_SECONDS
+    usage_delta = presence.compute_usage_delta(
+        user.get("last_heartbeat_at") or "",
+        interval,
+    )
+    usage_seconds = int(user.get("usage_seconds") or 0) + usage_delta
+
+    updated = db_repos.update_user_fields(
+        user_id,
+        last_heartbeat_at=now,
+        usage_seconds=usage_seconds,
+        last_client_instance_id=(client_instance_id or "").strip()[:128],
+        last_app_version=(app_version or "").strip()[:64],
+        last_heartbeat_interval=int(interval),
+    )
+    if not updated:
+        raise ValueError("账号不存在")
+    return {
+        "ok": True,
+        "presence_status": presence.resolve_presence_status(updated),
+        "usage_seconds": usage_seconds,
+        "usage_time_text": presence.format_usage_seconds(usage_seconds),
+        "last_heartbeat_at": now,
+    }
+
+
+def get_presence_for_user(user_id: str, email: str = "") -> dict:
+    user_id = (user_id or "").strip()
+    user = db_repos.find_user_by_id(user_id)
+    if not user or user.get("status") == "deleted":
+        raise ValueError("账号不存在")
+    if email:
+        if normalize_email(user.get("email", "")) != normalize_email(validate_email(email)):
+            raise ValueError("邮箱与账号不匹配")
+    pub = _public_user(user, include_presence=True)
+    return {
+        "user_id": pub["id"],
+        "account_status": pub["status"],
+        "presence_status": pub["presence_status"],
+        "usage_seconds": pub["usage_seconds"],
+        "usage_time_text": pub["usage_time_text"],
+        "last_heartbeat_at": pub.get("last_heartbeat_at"),
+        "last_login_at": pub.get("last_login_at"),
+    }
 
 
 def admin_set_user_status(user_id: str, status: str) -> dict:
-    if status not in ("active", "disabled"):
+    status = (status or "").strip()
+    if status == "disabled":
+        status = "frozen"
+    if status not in ("active", "frozen"):
         raise ValueError("无效状态")
     user = db_repos.find_user_by_id(user_id)
     if not user:
         raise ValueError("用户不存在")
+    stored_status = "frozen" if status == "frozen" else "active"
     updated = db_repos.update_user_fields(
         user_id,
-        status=status,
+        status=stored_status,
         status_updated_at=datetime.now().isoformat(),
     )
-    return _public_user(updated)
+    return _public_user(updated, include_presence=True)
 
 
 def _verify_admin_password(admin_id: str, password: str) -> None:
@@ -416,7 +497,8 @@ def admin_stats() -> dict:
     return {
         "users_total": user_counts["total"],
         "users_active": user_counts["active"],
-        "users_disabled": user_counts["disabled"],
+        "users_frozen": user_counts["frozen"],
+        "users_disabled": user_counts["frozen"],
         "users_deleted": user_counts["deleted"],
         "messages_total": db_repos.count_messages(),
         "sessions_active": db_repos.count_active_user_sessions(),

@@ -154,6 +154,9 @@ tr:last-child td { border-bottom: none; }
   font-size: 0.75rem;
 }
 .badge-active { background: rgba(34,197,94,0.15); color: var(--success); }
+.badge-online { background: rgba(34,197,94,0.15); color: var(--success); }
+.badge-offline { background: rgba(139,156,179,0.15); color: var(--muted); }
+.badge-frozen { background: rgba(239,68,68,0.15); color: var(--danger); }
 .badge-disabled { background: rgba(239,68,68,0.15); color: var(--danger); }
 .badge-deleted { background: rgba(139,156,179,0.15); color: var(--muted); }
 

@@ -69,10 +69,21 @@ function fmtDate(iso) {
 function statusBadge(status) {
   const map = {
     active: ['正常', 'badge-active'],
-    disabled: ['已禁用', 'badge-disabled'],
+    frozen: ['冻结', 'badge-frozen'],
+    disabled: ['冻结', 'badge-frozen'],
     deleted: ['已注销', 'badge-deleted'],
   };
   const [label, cls] = map[status] || [status, ''];
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+
+function presenceBadge(status) {
+  const map = {
+    online: ['在线', 'badge-online'],
+    offline: ['离线', 'badge-offline'],
+    frozen: ['冻结', 'badge-frozen'],
+  };
+  const [label, cls] = map[status] || [status || '离线', 'badge-offline'];
   return `<span class="badge ${cls}">${label}</span>`;
 }
 
@@ -82,7 +93,7 @@ async function loadStats() {
   const items = [
     ['用户总数', stats.users_total],
     ['活跃用户', stats.users_active],
-    ['已禁用', stats.users_disabled],
+    ['已冻结', stats.users_frozen ?? stats.users_disabled],
     ['已注销', stats.users_deleted],
     ['消息总数', stats.messages_total],
     ['在线会话', stats.sessions_active],
@@ -154,9 +165,9 @@ async function loadUsers() {
   const tbody = document.getElementById('users-tbody');
   tbody.innerHTML = users.map((u) => {
     const statusAction = u.status === 'active'
-      ? `<button class="btn btn-sm btn-ghost" data-disable="${u.id}">禁用</button>`
-      : u.status === 'disabled'
-        ? `<button class="btn btn-sm btn-primary" data-enable="${u.id}">启用</button>`
+      ? `<button class="btn btn-sm btn-ghost" data-freeze="${u.id}">冻结</button>`
+      : (u.status === 'frozen' || u.status === 'disabled')
+        ? `<button class="btn btn-sm btn-primary" data-enable="${u.id}">解冻</button>`
         : '';
     const deleteBtn = `<button type="button" class="btn btn-sm btn-danger" data-delete-user="${escapeAttr(u.id)}" data-user-nickname="${escapeAttr(u.nickname || '')}">删除</button>`;
     return `<tr>
@@ -164,6 +175,8 @@ async function loadUsers() {
       <td class="admin-user-avatar-cell">${userAvatarCell(u)}</td>
       <td>${escapeHtml(u.email || '')}</td>
       <td>${statusBadge(u.status)}</td>
+      <td>${presenceBadge(u.presence_status)}</td>
+      <td>${escapeHtml(u.usage_time_text || '0秒')}</td>
       <td>${fmtDate(u.created_at)}</td>
       <td>${fmtDate(u.last_login_at)}</td>
       <td class="row-actions">${statusAction}${deleteBtn}</td>
@@ -172,10 +185,10 @@ async function loadUsers() {
 
   bindAdminUserAvatarFallbacks(tbody);
 
-  tbody.querySelectorAll('[data-disable]').forEach((btn) => {
+  tbody.querySelectorAll('[data-freeze]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('确定禁用该用户？')) return;
-      await api(`/users/${btn.dataset.disable}`, { method: 'PATCH', body: JSON.stringify({ status: 'disabled' }) });
+      if (!confirm('确定冻结该用户？冻结后无法登录 DevTool。')) return;
+      await api(`/users/${btn.dataset.freeze}`, { method: 'PATCH', body: JSON.stringify({ status: 'frozen' }) });
       loadUsers();
     });
   });

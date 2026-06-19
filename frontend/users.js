@@ -22,7 +22,7 @@ let onlineVerifyBound = false;
 let onlineVerifyContext = null;
 
 let gateCentralReachable = null;
-let gateCentralStatusTimer = null;
+let userGateInitialized = false;
 const GATE_CREATE_HINT_DEFAULT = '注册需绑定邮箱，昵称在全平台唯一；发送验证码后请在弹窗中填写 6 位验证码完成注册。';
 
 const AVATAR_CROP_SIZE = 280;
@@ -722,36 +722,21 @@ function bindAvatarUpload() {
   bindAvatarCropModal();
 }
 
-function showUserGate(defaultTab = 'create') {
+function showUserGate(defaultTab = 'login') {
   const gate = document.getElementById('user-gate');
   const app = document.querySelector('.app');
   if (gate) gate.classList.remove('hidden');
   if (app) app.classList.add('user-gate-hidden');
-  if (gateIsLocalAccess && !gateUsers.length && defaultTab === 'login') {
-    defaultTab = 'create';
-  }
   switchGateTab(defaultTab);
   refreshGateCentralStatus();
-  startGateCentralStatusPolling();
 }
 
 function stopGateCentralStatusPolling() {
-  if (gateCentralStatusTimer) {
-    clearInterval(gateCentralStatusTimer);
-    gateCentralStatusTimer = null;
-  }
+  // 已不再轮询中心服状态，保留函数供 hideUserGate 等调用
 }
 
 function startGateCentralStatusPolling() {
-  stopGateCentralStatusPolling();
-  gateCentralStatusTimer = setInterval(() => {
-    const gate = document.getElementById('user-gate');
-    if (gate && !gate.classList.contains('hidden')) {
-      refreshGateCentralStatus();
-    } else {
-      stopGateCentralStatusPolling();
-    }
-  }, 15000);
+  // 已废弃：门控页仅在打开时检测一次中心服
 }
 
 function gateCentralLogTime() {
@@ -849,29 +834,32 @@ function renderGateLoginNameField() {
   if (!wrap) return;
 
   const lastUser = pickLastGateUser(gateUsers);
+  const placeholder = typeof t === 'function' ? t('gate.loginNamePlaceholder') : '输入昵称';
+  const datalist = gateUsers.map((u) =>
+    `<option value="${escapeAttr(u.name || '')}"></option>`,
+  ).join('');
 
   if (gateIsLocalAccess) {
-    if (!gateUsers.length) {
-      wrap.innerHTML = '<select id="user-gate-login-name" class="input" disabled><option value="">暂无账号</option></select>';
-      return;
-    }
     wrap.innerHTML = `
-      <select id="user-gate-login-name" class="input" autocomplete="username" required>
-        ${gateUsers.map((u) => {
-          const id = escapeAttr(u.id || '');
-          const name = escapeHtml(u.name || '未命名');
-          const selected = lastUser && u.id === lastUser.id ? ' selected' : '';
-          return `<option value="${id}"${selected}>${name}</option>`;
-        }).join('')}
-      </select>
+      <input
+        type="text"
+        id="user-gate-login-name"
+        class="input"
+        maxlength="40"
+        autocomplete="username"
+        list="user-gate-login-name-list"
+        placeholder="${escapeAttr(placeholder)}"
+        value="${escapeAttr(lastUser?.name || '')}"
+        required
+      >
+      <datalist id="user-gate-login-name-list">${datalist}</datalist>
     `;
     return;
   }
 
   const deviceUsers = typeof getDeviceLoginUsers === 'function' ? getDeviceLoginUsers() : [];
   const deviceLast = pickLastGateUser(deviceUsers) || lastUser;
-  const placeholder = typeof t === 'function' ? t('gate.loginNamePlaceholder') : '输入昵称';
-  const datalist = deviceUsers.map((u) =>
+  const deviceDatalist = deviceUsers.map((u) =>
     `<option value="${escapeAttr(u.name || '')}"></option>`,
   ).join('');
 
@@ -887,7 +875,7 @@ function renderGateLoginNameField() {
       value="${escapeAttr(deviceLast?.name || '')}"
       required
     >
-    <datalist id="user-gate-login-name-list">${datalist}</datalist>
+    <datalist id="user-gate-login-name-list">${deviceDatalist}</datalist>
   `;
 }
 
@@ -904,7 +892,12 @@ function resolveGateLoginUserId(nameInput) {
   if (gateIsLocalAccess) {
     const byId = gateUsers.find((u) => u.id === raw);
     if (byId) return { userId: byId.id };
-    return { error: typeof t === 'function' ? t('gate.loginNameNotFound') : '账号不存在' };
+    const byName = gateUsers.filter((u) => (u.name || '') === raw);
+    if (byName.length === 1) return { userId: byName[0].id };
+    if (byName.length > 1) {
+      return { error: typeof t === 'function' ? t('gate.loginNameAmbiguous') : '存在多个同名账号' };
+    }
+    return { userName: raw };
   }
 
   const deviceUsers = typeof getDeviceLoginUsers === 'function' ? getDeviceLoginUsers() : [];
@@ -923,23 +916,12 @@ function resolveGateLoginUserId(nameInput) {
 function updateGateForUserList(users, isLocal = true) {
   gateIsLocalAccess = isLocal !== false;
   gateUsers = users || [];
-  const hasUsers = gateIsLocalAccess ? gateUsers.length > 0 : true;
   const loginTab = document.getElementById('user-gate-tab-login');
   if (loginTab) {
-    loginTab.classList.toggle('hidden', gateIsLocalAccess && !hasUsers);
+    loginTab.classList.remove('hidden');
   }
-
-  if (hasUsers) {
-    fillGateLoginNameFromLastUser();
-    clearGateLoginPassword();
-  }
-
-  const activeTab = document.querySelector('.user-gate-tab.active:not(.hidden)');
-  if (gateIsLocalAccess && !hasUsers && activeTab?.dataset.gateTab === 'login') {
-    switchGateTab('create');
-  } else if (hasUsers && !activeTab) {
-    switchGateTab('login');
-  }
+  fillGateLoginNameFromLastUser();
+  clearGateLoginPassword();
 }
 
 function hideUserGate() {
@@ -1056,9 +1038,6 @@ async function afterAuth(res) {
 }
 
 function switchGateTab(tab) {
-  if (tab === 'login' && gateIsLocalAccess && !gateUsers.length) {
-    tab = 'create';
-  }
   document.querySelectorAll('.user-gate-tab').forEach(btn => {
     if (btn.classList.contains('hidden')) {
       btn.classList.remove('active');
@@ -1309,8 +1288,14 @@ function applyAuthResponse(res) {
 }
 
 async function initUserGate() {
+  if (userGateInitialized) return;
+  userGateInitialized = true;
+
   bindUserGateEvents();
   bindOnlineVerifyModal();
+
+  // 未验证前先显示门控，避免主界面短暂可操作
+  showUserGate('login');
 
   const token = getSessionToken();
   if (token) {
@@ -1352,14 +1337,13 @@ async function initUserGate() {
     }
 
     updateGateForUserList(users, gateIsLocalAccess);
-    const defaultTab = (gateIsLocalAccess && !users.length) ? 'create' : 'login';
     if (typeof initGateLocaleFromServer === 'function') {
       await initGateLocaleFromServer();
     }
-    showUserGate(defaultTab);
+    showUserGate('login');
   } catch (e) {
     console.error('初始化账号门控失败:', e);
-    showUserGate('create');
+    showUserGate('login');
   }
 }
 
@@ -1573,9 +1557,21 @@ function closeUserSettingsModal() {
   if (typeof closeSettingsModal === 'function') closeSettingsModal();
 }
 
+function formatPresenceStatusLabel(status) {
+  const key = String(status || '').toLowerCase();
+  const map = {
+    online: st('settings.presenceOnline', '在线'),
+    offline: st('settings.presenceOffline', '离线'),
+    frozen: st('settings.presenceFrozen', '冻结'),
+  };
+  return map[key] || status || '—';
+}
+
 async function loadUserSettingsData() {
   const idEl = document.getElementById('user-settings-id');
   const statusEl = document.getElementById('user-settings-status');
+  const presenceEl = document.getElementById('user-settings-presence');
+  const usageEl = document.getElementById('user-settings-usage');
   const emailEl = document.getElementById('user-settings-email');
   const createdEl = document.getElementById('user-settings-created');
   const nameInput = document.getElementById('user-settings-name');
@@ -1588,6 +1584,8 @@ async function loadUserSettingsData() {
 
   if (idEl) idEl.textContent = '加载中…';
   if (statusEl) statusEl.textContent = '—';
+  if (presenceEl) presenceEl.textContent = '—';
+  if (usageEl) usageEl.textContent = '—';
   if (emailEl) emailEl.textContent = '—';
   if (createdEl) createdEl.textContent = '—';
 
@@ -1603,6 +1601,28 @@ async function loadUserSettingsData() {
         ? st('settings.accountStatusPasswordSet', '已设置登录密码')
         : st('settings.accountStatusNoPassword', '尚未设置登录密码');
     }
+
+    if (user.is_online || user.central_linked) {
+      try {
+        const presence = await api('/central/presence/me');
+        if (presenceEl) {
+          presenceEl.textContent = formatPresenceStatusLabel(presence.presence_status);
+        }
+        if (usageEl) {
+          usageEl.textContent = presence.usage_time_text || '0秒';
+        }
+        if (presence.presence_status === 'frozen' && statusEl) {
+          statusEl.textContent = st('settings.accountFrozen', '账户已冻结，请联系管理员');
+        }
+      } catch {
+        if (presenceEl) presenceEl.textContent = st('settings.presenceUnknown', '未知');
+        if (usageEl) usageEl.textContent = '—';
+      }
+    } else {
+      if (presenceEl) presenceEl.textContent = st('settings.presenceOffline', '离线');
+      if (usageEl) usageEl.textContent = '—';
+    }
+
     renderUserDeletionState(user);
     updateSettingsAvatarPreview(user.id, user.has_avatar);
     if (createdEl) {
@@ -1861,3 +1881,5 @@ function bindUserDeleteAccountModal() {
 }
 
 bindUsersPageEvents();
+
+if (typeof initUserGate === 'function') initUserGate();

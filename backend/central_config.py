@@ -13,6 +13,13 @@ CENTRAL_SERVER_PACKAGED_URL = "http://118.31.67.44:55666"
 # HTTP 请求超时（秒）
 CENTRAL_REQUEST_TIMEOUT = 15.0
 
+# 后台定时心跳（默认关闭；登录/注册成功时会单次上报）
+CENTRAL_BACKGROUND_HEARTBEAT = os.environ.get("DEVTOOL_CENTRAL_HEARTBEAT", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+
 
 def is_packaged_build() -> bool:
     """便携版或安装包：根目录含 BUILD_INFO 或嵌入式 Python。"""
@@ -29,6 +36,11 @@ def resolve_central_server_base_url() -> str:
     override = os.environ.get("DEVTOOL_CENTRAL_SERVER_URL", "").strip()
     if override:
         return override.rstrip("/")
+    mode = os.environ.get("DEVTOOL_CENTRAL_MODE", "").strip().lower()
+    if mode in ("remote", "prod", "packaged", "production"):
+        return CENTRAL_SERVER_PACKAGED_URL.rstrip("/")
+    if mode in ("local", "dev", "development"):
+        return CENTRAL_SERVER_DEV_URL.rstrip("/")
     if is_packaged_build():
         return CENTRAL_SERVER_PACKAGED_URL.rstrip("/")
     return CENTRAL_SERVER_DEV_URL.rstrip("/")

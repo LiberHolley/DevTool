@@ -49,6 +49,8 @@ import write_guard
 import locale_utils
 import central_client
 from central_client import CentralServerError
+from data_paths import DATA_DIR
+import presence_heartbeat
 from terminal_cwd import apply_cd_prefix
 from shell_exec import run_shell_command, describe_shell
 from terminal_pty import (
@@ -65,10 +67,7 @@ ROOT_DIR = APP_DIR.parent
 PORT = 55555
 # 历史用过的端口，启动时一并清理旧实例
 LEGACY_PORTS = [29173, 8765]
-DATA_DIR = ROOT_DIR / "data"
 FRONTEND_DIR = ROOT_DIR / "frontend"
-
-DATA_DIR.mkdir(exist_ok=True)
 
 
 def _is_public_api(path: str, method: str) -> bool:
@@ -936,9 +935,8 @@ def get_users(request: Request):
 
 
 @app.get("/api/users/me")
-async def get_session_user():
+def get_session_user():
     session_uid = request_scope.get_user_id()
-    await user_manager.sync_user_avatar_for_id(session_uid)
     return user_manager.get_user_for_session(session_uid)
 
 
@@ -1081,21 +1079,44 @@ async def central_register_confirm(body: CentralRegisterConfirm, request: Reques
     )
 
     locale, _ = locale_utils.detect_locale_from_request(request)
-    return user_manager.create_online_user(
+    result = user_manager.create_online_user(
         body.name,
         body.password,
         email=body.email,
         central_user_id=central_id,
         default_locale=locale,
     )
+    try:
+        await presence_heartbeat.send_heartbeats_for_data_dir(DATA_DIR)
+    except Exception:
+        pass
+    return result
 
 
 @app.get("/api/central/notifications")
 async def central_notifications():
     try:
         return await central_client.get_notifications()
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
+    except CentralServerError:
+        return {"update": {}, "announcements": []}
+
+
+@app.get("/api/central/presence/me")
+async def central_presence_me(request: Request):
+    token = _session_token_from_request(request)
+    session_uid = user_manager.validate_session_token(token)
+    user = user_manager.require_online_user(session_uid)
+    try:
+        return await central_client.get_presence_for_user(
+            user_id=user.get("central_user_id") or "",
+            email=user.get("email") or "",
+        )
+    except CentralServerError:
+        return {
+            "presence_status": "offline",
+            "usage_time_text": "—",
+            "reachable": False,
+        }
 
 
 class FeedbackSubmitBody(BaseModel):
@@ -1116,8 +1137,8 @@ async def feedback_status(request: Request):
     sender_id = _feedback_sender_id(user)
     try:
         return await central_client.get_feedback_status(sender_id)
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
+    except CentralServerError:
+        return {"daily_limit": 0, "remaining": 0, "unavailable": True}
 
 
 @app.post("/api/feedback")
@@ -1143,14 +1164,21 @@ async def feedback_send(body: FeedbackSubmitBody, request: Request):
 
 
 @app.post("/api/users/login")
-async def login_user(body: UserLogin):
-    return await user_manager.login_user(
+async def login_user(body: UserLogin, request: Request):
+    locale, _ = locale_utils.detect_locale_from_request(request)
+    result = await user_manager.login_user(
         body.user_id,
         body.password,
         revoke_token=body.revoke_token,
         revoke_others=body.revoke_other_sessions,
         user_name=body.user_name,
+        default_locale=locale,
     )
+    try:
+        await presence_heartbeat.send_heartbeats_for_data_dir(DATA_DIR)
+    except Exception:
+        pass
+    return result
 
 
 @app.post("/api/users/logout")
@@ -2757,6 +2785,10 @@ if __name__ == "__main__":
         new_lan_pin = lan_access.regenerate_pin()
     backup_manager.start_scheduler(DATA_DIR)
     user_manager.start_deletion_scheduler(DATA_DIR)
+    from central_config import CENTRAL_BACKGROUND_HEARTBEAT
+
+    if CENTRAL_BACKGROUND_HEARTBEAT:
+        presence_heartbeat.start_scheduler(DATA_DIR)
 
     stopped: list[int] = []
     for p in dict.fromkeys([PORT, *LEGACY_PORTS]):
@@ -2772,6 +2804,7 @@ if __name__ == "__main__":
         unique = list(dict.fromkeys(stopped))
         print(f"已停止旧 DevTool 进程: PID {', '.join(map(str, unique))}")
 
+    print(f"数据目录: {DATA_DIR}")
     print(f"DevTool: http://127.0.0.1:{PORT}")
     if args.lan:
         lan_ip: Optional[str] = None

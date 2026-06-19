@@ -40,9 +40,6 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent shellexec
 
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}\data"
-
 [Code]
 function InitializeSetup(): Boolean;
 begin

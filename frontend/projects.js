@@ -394,7 +394,10 @@ async function saveProjectForm(e) {
       await switchProject(created.id);
     }
   } catch (err) {
-    await showAlert(`保存失败: ${err.message}`);
+    const msg = err.message === 'Failed to fetch'
+      ? '无法连接本地服务，请确认 DevTool 后端已启动'
+      : err.message;
+    await showAlert(`保存失败: ${msg}`);
   }
 }
 

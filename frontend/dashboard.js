@@ -2,12 +2,10 @@
 
 const SYSTEM_STATS_POLL_MS = 4000;
 const PRESENCE_POLL_MS = 10000;
-const CENTRAL_STATUS_POLL_MS = 15000;
 let systemStatsTimer = null;
 let systemStatsLoading = false;
 let presenceTimer = null;
 let presenceLoading = false;
-let centralStatusTimer = null;
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return '—';
@@ -87,16 +85,12 @@ async function loadDashboardCentralStatus() {
 }
 
 function startCentralStatusPolling() {
-  stopCentralStatusPolling();
+  // 仅进入概览页时检测一次中心服状态，不持续轮询
   loadDashboardCentralStatus();
-  centralStatusTimer = setInterval(loadDashboardCentralStatus, CENTRAL_STATUS_POLL_MS);
 }
 
 function stopCentralStatusPolling() {
-  if (centralStatusTimer) {
-    clearInterval(centralStatusTimer);
-    centralStatusTimer = null;
-  }
+  // 兼容 app.js 页面切换钩子，无定时器需清理
 }
 
 function setDashboardGreeting(name) {
@@ -611,8 +605,11 @@ function initGuidePage() {
 function updateDashboard() {
   loadDashboardUser();
   loadDashboardApp();
-  if (typeof loadCentralNotifications === 'function') loadCentralNotifications();
-  if (document.getElementById('page-dashboard')?.classList.contains('active')) {
+  const onDashboard = document.getElementById('page-dashboard')?.classList.contains('active');
+  if (onDashboard && typeof loadCentralNotifications === 'function') {
+    loadCentralNotifications();
+  }
+  if (onDashboard) {
     loadSystemStats();
   }
 }
