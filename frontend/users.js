@@ -21,6 +21,10 @@ let onlineVerifyBound = false;
 /** @type {{ mode: 'register', name: string, email: string, password: string } | null} */
 let onlineVerifyContext = null;
 
+let gateCentralReachable = null;
+let gateCentralStatusTimer = null;
+const GATE_CREATE_HINT_DEFAULT = '注册需绑定邮箱，昵称在全平台唯一；发送验证码后请在弹窗中填写 6 位验证码完成注册。';
+
 const AVATAR_CROP_SIZE = 280;
 const AVATAR_OUTPUT_SIZE = 256;
 const AVATAR_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -727,6 +731,95 @@ function showUserGate(defaultTab = 'create') {
     defaultTab = 'create';
   }
   switchGateTab(defaultTab);
+  refreshGateCentralStatus();
+  startGateCentralStatusPolling();
+}
+
+function stopGateCentralStatusPolling() {
+  if (gateCentralStatusTimer) {
+    clearInterval(gateCentralStatusTimer);
+    gateCentralStatusTimer = null;
+  }
+}
+
+function startGateCentralStatusPolling() {
+  stopGateCentralStatusPolling();
+  gateCentralStatusTimer = setInterval(() => {
+    const gate = document.getElementById('user-gate');
+    if (gate && !gate.classList.contains('hidden')) {
+      refreshGateCentralStatus();
+    } else {
+      stopGateCentralStatusPolling();
+    }
+  }, 15000);
+}
+
+function gateCentralLogTime() {
+  try {
+    return new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  } catch {
+    return '';
+  }
+}
+
+function renderGateCentralLog(kind, message) {
+  const logEl = document.getElementById('user-gate-central-log');
+  if (!logEl) return;
+  logEl.className = `user-gate-central-log user-gate-central-log-${kind}`;
+  const time = gateCentralLogTime();
+  const esc = typeof escapeHtml === 'function' ? escapeHtml : (s) => String(s);
+  const timeHtml = time ? `<span class="user-gate-central-log-time">[${esc(time)}]</span> ` : '';
+  logEl.innerHTML = `${timeHtml}${esc(message)}`;
+}
+
+function updateGateCentralUi(status) {
+  const reachable = !!status?.reachable;
+  gateCentralReachable = reachable;
+
+  if (reachable) {
+    const msg = typeof t === 'function'
+      ? t('gate.centralOnline', '中心服务器已连接，可登录或注册新账户。')
+      : '中心服务器已连接，可登录或注册新账户。';
+    renderGateCentralLog('ok', msg);
+  } else {
+    const msg = typeof t === 'function'
+      ? t('gate.centralOffline', '无法连接中心服务器：可登录已有账户；注册新账户需中心在线。')
+      : '无法连接中心服务器：可登录已有账户；注册新账户需中心在线。';
+    renderGateCentralLog('warn', msg);
+  }
+
+  const fieldset = document.getElementById('user-gate-create-fieldset');
+  if (fieldset) fieldset.disabled = !reachable;
+
+  const hint = document.getElementById('user-gate-create-hint');
+  if (hint) {
+    if (!reachable) {
+      hint.textContent = typeof t === 'function'
+        ? t('gate.registerOfflineHint', '中心服务器离线，暂无法注册。请启动中心服务器后重试，或使用已有账户登录。')
+        : '中心服务器离线，暂无法注册。请启动中心服务器后重试，或使用已有账户登录。';
+    } else {
+      hint.textContent = typeof t === 'function'
+        ? t('gate.registerOnlineHint', GATE_CREATE_HINT_DEFAULT)
+        : GATE_CREATE_HINT_DEFAULT;
+    }
+  }
+}
+
+async function refreshGateCentralStatus() {
+  const logEl = document.getElementById('user-gate-central-log');
+  if (logEl && gateCentralReachable === null) {
+    renderGateCentralLog('pending', typeof t === 'function'
+      ? t('gate.centralChecking', '正在检测中心服务器…')
+      : '正在检测中心服务器…');
+  }
+  try {
+    const status = await api('/central/status');
+    updateGateCentralUi(status);
+    return status;
+  } catch (err) {
+    updateGateCentralUi({ reachable: false });
+    return { reachable: false };
+  }
 }
 
 function clearGateLoginPassword() {
@@ -850,6 +943,7 @@ function updateGateForUserList(users, isLocal = true) {
 }
 
 function hideUserGate() {
+  stopGateCentralStatusPolling();
   const gate = document.getElementById('user-gate');
   const app = document.querySelector('.app');
   const pwdGate = document.getElementById('user-password-gate');
@@ -980,6 +1074,7 @@ function switchGateTab(tab) {
   }
   if (tab === 'create') {
     resetOnlineRegisterFlow();
+    refreshGateCentralStatus();
   }
 }
 
@@ -1002,20 +1097,28 @@ function showOnlineVerifyError(message) {
   el.classList.remove('hidden');
 }
 
-function openOnlineVerifyModal(ctx, { devCode = '' } = {}) {
+function openOnlineVerifyModal(ctx, { devCode = '', emailSent = false } = {}) {
   onlineVerifyContext = ctx;
   const modal = document.getElementById('online-verify-modal');
   const desc = document.getElementById('online-verify-desc');
   const devHint = document.getElementById('online-verify-dev-hint');
   const codeEl = document.getElementById('online-verify-code');
   if (desc) {
-    desc.textContent = ctx.email
-      ? `验证码已发送至 ${ctx.email}，请填写 6 位数字验证码。`
-      : '请填写 6 位数字验证码。';
+    if (emailSent) {
+      desc.textContent = ctx.email
+        ? `验证码已发送至 ${ctx.email}，请填写 6 位数字验证码。`
+        : '请填写 6 位数字验证码。';
+    } else if (devCode) {
+      desc.textContent = '中心服务器未配置邮件服务，请使用下方验证码完成注册（生产环境请在管理后台配置 SMTP）。';
+    } else {
+      desc.textContent = '未能发送验证码邮件。请在中心服务器管理后台配置 SMTP，或查看服务器控制台。';
+    }
   }
   if (devHint) {
     if (devCode) {
-      devHint.textContent = `开发模式验证码：${devCode}`;
+      devHint.textContent = emailSent
+        ? `开发模式验证码：${devCode}`
+        : `验证码：${devCode}`;
       devHint.classList.remove('hidden');
     } else {
       devHint.textContent = '';
@@ -1056,7 +1159,7 @@ async function sendOnlineRegisterCode(name, email, password) {
   pendingOnlineRegister = { name, email, password };
   openOnlineVerifyModal(
     { mode: 'register', name, email, password },
-    { devCode: res?.dev_code || '' },
+    { devCode: res?.dev_code || '', emailSent: !!res?.email_sent },
   );
 }
 
@@ -1308,6 +1411,12 @@ function bindUserGateEvents() {
 
   document.getElementById('user-gate-create-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (gateCentralReachable === false) {
+      showGateError('user-gate-create-error', typeof t === 'function'
+        ? t('gate.registerRequiresCentral', '注册需要中心服务器在线，请先启动中心服务器。')
+        : '注册需要中心服务器在线，请先启动中心服务器。');
+      return;
+    }
     const name = document.getElementById('user-gate-create-name').value.trim();
     const password = document.getElementById('user-gate-create-password').value;
     const confirm = document.getElementById('user-gate-create-confirm').value;

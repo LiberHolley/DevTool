@@ -97,6 +97,8 @@ def _is_center_server_process(pid: int) -> bool:
     cmd = _command_line(pid).lower()
     if not cmd:
         return False
+    if "center_server\\main.py" in cmd or "center_server/main.py" in cmd:
+        return True
     markers = [
         CENTER_MAIN_MARKER,
         "center_server\\main.py",
@@ -126,13 +128,31 @@ def _stop_previous_on_port(
     return stopped
 
 
+def _port_holder_summary(port: int, *, max_items: int = 3) -> str:
+    pids = _pids_on_port(port)
+    if not pids:
+        return ""
+    parts: list[str] = []
+    for pid in pids[:max_items]:
+        cmd = _command_line(pid).replace("\r", " ").replace("\n", " ").strip()
+        if len(cmd) > 160:
+            cmd = cmd[:157] + "..."
+        parts.append(f"PID {pid}" + (f": {cmd}" if cmd else ""))
+    extra = len(pids) - max_items
+    if extra > 0:
+        parts.append(f"... 另有 {extra} 个进程")
+    return "占用进程 — " + "; ".join(parts)
+
+
 def _ensure_port(port: int, owner_check, service_name: str, host: str = "127.0.0.1") -> list[int]:
     if not _port_is_open(host, port):
         return []
     stopped = _stop_previous_on_port(port, owner_check, host)
     if _port_is_open(host, port):
+        detail = _port_holder_summary(port)
         raise RuntimeError(
             f"端口 {port} 仍被占用，且非 {service_name} 进程。请手动释放后重试。"
+            + (f"\n{detail}" if detail else "")
         )
     return stopped
 

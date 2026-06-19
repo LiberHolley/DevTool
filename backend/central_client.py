@@ -32,12 +32,13 @@ async def check_health() -> dict:
 
 
 async def get_status() -> dict:
+    """客户端可见的中心服务器状态（不含地址等敏感信息）。"""
     health = await check_health()
+    reachable = bool(health.get("ok"))
     return {
         "enabled": True,
-        "base_url": _base_url(),
-        "reachable": bool(health.get("ok")),
-        "health": health,
+        "reachable": reachable,
+        "status": "online" if reachable else "offline",
     }
 
 

@@ -53,6 +53,7 @@ function switchPage(name) {
     loadSmtp();
     loadSmtpInbox();
   }
+  if (name === 'backup') loadBackup();
   if (name === 'admins') loadAdmins();
 }
 
@@ -532,6 +533,95 @@ document.getElementById('admin-create-form').addEventListener('submit', async (e
     loadAdmins();
   } catch (err) {
     showMsg('admin-create-msg', err.message, false);
+  }
+});
+
+function fmtBytes(n) {
+  const num = Number(n) || 0;
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  if (num < 1024 * 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+async function downloadBackupBlob(url, fallbackName, options = {}) {
+  const res = await fetch(url, {
+    method: options.method || 'GET',
+    headers: { Authorization: `Bearer ${getToken()}` },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let detail = text;
+    try {
+      detail = JSON.parse(text)?.detail || text;
+    } catch { /* ignore */ }
+    throw new Error(typeof detail === 'string' ? detail : `HTTP ${res.status}`);
+  }
+  const blob = await res.blob();
+  let filename = fallbackName;
+  const cd = res.headers.get('Content-Disposition') || '';
+  const star = cd.match(/filename\*=UTF-8''([^;]+)/i);
+  const plain = cd.match(/filename="?([^";]+)"?/i);
+  if (star) filename = decodeURIComponent(star[1]);
+  else if (plain) filename = plain[1];
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+async function loadBackup() {
+  const info = await api('/data/backup');
+  const summary = document.getElementById('backup-summary');
+  const last = info.last_backup;
+  summary.innerHTML = `
+    <p><strong>数据目录</strong> <code>${escapeHtml(info.data_dir || '—')}</code></p>
+    <p><strong>当前体积</strong> ${fmtBytes(info.data_size_bytes)}</p>
+    <p><strong>服务器备份数</strong> ${info.backups_count || 0}</p>
+    <p><strong>最近备份</strong> ${last ? `${escapeHtml(last.filename)}（${fmtBytes(last.size_bytes)}，${fmtDate(last.created_at)}）` : '尚无'}</p>
+  `;
+  const tbody = document.getElementById('backup-tbody');
+  const backups = info.backups || [];
+  if (!backups.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="hint">暂无备份，点击「备份并下载」创建</td></tr>';
+    return;
+  }
+  tbody.innerHTML = backups.map((b) => `<tr>
+    <td><code>${escapeHtml(b.filename)}</code></td>
+    <td>${fmtBytes(b.size_bytes)}</td>
+    <td>${fmtDate(b.created_at)}</td>
+    <td><button type="button" class="btn btn-sm btn-ghost" data-dl-backup="${escapeAttr(b.filename)}">下载</button></td>
+  </tr>`).join('');
+  tbody.querySelectorAll('[data-dl-backup]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        await downloadBackupBlob(`${API}/data/backup/${encodeURIComponent(btn.dataset.dlBackup)}`, btn.dataset.dlBackup);
+      } catch (err) {
+        showMsg('backup-msg', err.message, false);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+document.getElementById('backup-create-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('backup-create-btn');
+  btn.disabled = true;
+  showMsg('backup-msg', '正在打包 data/ …', true);
+  try {
+    await downloadBackupBlob(`${API}/data/backup`, 'center-data-backup.zip', { method: 'POST' });
+    showMsg('backup-msg', '备份已保存至服务器并完成下载', true);
+    await loadBackup();
+  } catch (err) {
+    showMsg('backup-msg', err.message, false);
+  } finally {
+    btn.disabled = false;
   }
 });
 

@@ -13,7 +13,7 @@ from typing import Optional
 
 from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -21,11 +21,10 @@ import stores
 import smtp_settings
 import mail_inbox
 import avatars
-from config import CENTRAL_HOST, PORT
+import data_backup
+from config import CENTRAL_HOST, PORT, VERSION, DATA_DIR, LOG_DIR
 
-stores.init_stores()
-
-app = FastAPI(title="DevTool Center Server", version="1.0.0")
+app = FastAPI(title="DevTool Center Server", version=VERSION)
 
 app.add_middleware(
     CORSMiddleware,
@@ -503,20 +502,55 @@ def admin_smtp_inbox_message(uid: str, authorization: Optional[str] = Header(Non
         raise HTTPException(400, f"读取邮件失败: {e}")
 
 
+@app.get("/api/admin/data/backup")
+def admin_data_backup_info(authorization: Optional[str] = Header(None)):
+    _admin_auth(authorization)
+    return data_backup.get_backup_info()
+
+
+@app.post("/api/admin/data/backup")
+def admin_create_data_backup(authorization: Optional[str] = Header(None)):
+    _admin_auth(authorization)
+    try:
+        meta = data_backup.create_data_backup()
+    except OSError as e:
+        raise HTTPException(500, f"备份失败: {e}")
+    path = data_backup.backup_file_path(meta["filename"])
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename=meta["filename"],
+        headers={"X-Backup-File-Count": str(meta["file_count"])},
+    )
+
+
+@app.get("/api/admin/data/backup/{filename}")
+def admin_download_data_backup(filename: str, authorization: Optional[str] = Header(None)):
+    _admin_auth(authorization)
+    try:
+        path = data_backup.backup_file_path(filename)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    return FileResponse(path, media_type="application/zip", filename=path.name)
+
+
 # --- 管理界面静态文件 ---
 
 if ADMIN_DIR.is_dir():
     app.mount("/admin", StaticFiles(directory=str(ADMIN_DIR), html=True), name="admin-static")
 
 
-def main():
-    import sys
+def main(*, console: bool = False) -> None:
     import uvicorn
 
     backend_dir = _ROOT.parent / "backend"
     if str(backend_dir) not in sys.path:
         sys.path.insert(0, str(backend_dir))
     from server_util import ensure_port_for_center_server, stop_previous_center_on_port
+
+    stores.init_stores()
 
     stopped = stop_previous_center_on_port(PORT)
     try:
@@ -531,8 +565,28 @@ def main():
 
     print(f"DevTool 中心服务器: http://{CENTRAL_HOST}:{PORT}")
     print(f"管理后台: http://{CENTRAL_HOST}:{PORT}/admin/")
-    uvicorn.run(app, host="0.0.0.0", port=PORT)
+    print(f"数据目录: {DATA_DIR}")
+    print(f"日志目录: {LOG_DIR}")
+    if smtp_settings.smtp_ready():
+        print("邮箱验证码: 已通过 SMTP 发信")
+    else:
+        print("邮箱验证码: 未配置 SMTP，验证码将显示在客户端弹窗及日志")
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_config=None)
+
+
+def _parse_console_flag() -> bool:
+    import argparse
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--console", action="store_true")
+    args, remaining = parser.parse_known_args()
+    sys.argv = [sys.argv[0], *remaining]
+    return bool(args.console)
 
 
 if __name__ == "__main__":
-    main()
+    console = _parse_console_flag()
+    from runtime_log import init_runtime_logging
+
+    init_runtime_logging(console=console)
+    main(console=console)

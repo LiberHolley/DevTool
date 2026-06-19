@@ -3,9 +3,9 @@
 ; 在 Inno Setup Compiler 中打开本文件，修改 #define SourceDir 后编译
 
 #define MyAppName "DevTool"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.0.1"
 #define MyAppPublisher "DevTool"
-#define SourceDir "..\dist\DevTool-0.1.0-win64"
+#define SourceDir "..\dist\DevTool-0.0.1-win64"
 #define MyAppExeName "start-devtool.bat"
 
 [Setup]
@@ -19,11 +19,12 @@ OutputBaseFilename=DevTool-{#MyAppVersion}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+OutputDir=..\dist
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加选项:"

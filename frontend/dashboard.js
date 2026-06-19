@@ -2,10 +2,12 @@
 
 const SYSTEM_STATS_POLL_MS = 4000;
 const PRESENCE_POLL_MS = 10000;
+const CENTRAL_STATUS_POLL_MS = 15000;
 let systemStatsTimer = null;
 let systemStatsLoading = false;
 let presenceTimer = null;
 let presenceLoading = false;
+let centralStatusTimer = null;
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return '—';
@@ -53,6 +55,48 @@ function renderKvList(items) {
       `;
     })
     .join('');
+}
+
+function centralStatusBadge(reachable, checking = false) {
+  if (checking) {
+    const label = typeof t === 'function' ? t('dashboard.centralChecking', '检测中…') : '检测中…';
+    return `<span class="dashboard-tag dashboard-tag-muted">${escapeHtml(label)}</span>`;
+  }
+  if (reachable) {
+    const label = typeof t === 'function' ? t('dashboard.centralOnline', '在线') : '在线';
+    return `<span class="dashboard-tag dashboard-tag-ok">${escapeHtml(label)}</span>`;
+  }
+  const label = typeof t === 'function' ? t('dashboard.centralOffline', '离线') : '离线';
+  return `<span class="dashboard-tag dashboard-tag-warn">${escapeHtml(label)}</span>`;
+}
+
+function renderDashboardCentralStatus(reachable, checking = false) {
+  const el = document.getElementById('dashboard-central-status');
+  if (!el) return;
+  el.innerHTML = centralStatusBadge(reachable, checking);
+}
+
+async function loadDashboardCentralStatus() {
+  renderDashboardCentralStatus(null, true);
+  try {
+    const status = await api('/central/status');
+    renderDashboardCentralStatus(!!status?.reachable, false);
+  } catch {
+    renderDashboardCentralStatus(false, false);
+  }
+}
+
+function startCentralStatusPolling() {
+  stopCentralStatusPolling();
+  loadDashboardCentralStatus();
+  centralStatusTimer = setInterval(loadDashboardCentralStatus, CENTRAL_STATUS_POLL_MS);
+}
+
+function stopCentralStatusPolling() {
+  if (centralStatusTimer) {
+    clearInterval(centralStatusTimer);
+    centralStatusTimer = null;
+  }
 }
 
 function setDashboardGreeting(name) {
@@ -456,6 +500,7 @@ async function loadDashboardApp() {
       listEl.classList.remove('hidden');
       listEl.innerHTML = renderKvList(rows);
     }
+    loadDashboardCentralStatus();
   } catch (e) {
     if (loadingEl) loadingEl.classList.add('hidden');
     if (listEl) listEl.classList.add('hidden');
@@ -463,6 +508,7 @@ async function loadDashboardApp() {
       errorEl.textContent = `无法加载应用信息: ${e.message}`;
       errorEl.classList.remove('hidden');
     }
+    loadDashboardCentralStatus();
   }
 }
 
@@ -574,4 +620,6 @@ function updateDashboard() {
 window.setDashboardHealthBadge = setDashboardHealthBadge;
 window.startPresencePolling = startPresencePolling;
 window.stopPresencePolling = stopPresencePolling;
+window.startCentralStatusPolling = startCentralStatusPolling;
+window.stopCentralStatusPolling = stopCentralStatusPolling;
 window.initGuidePage = initGuidePage;

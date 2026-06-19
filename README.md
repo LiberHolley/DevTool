@@ -334,10 +334,7 @@ cd D:\Work\DevTool
 .\package.bat
 ```
 
-按提示操作：
-
-1. **平台**：当前仅 `win64`（直接回车即可）
-2. **版本号**：例如 `0.1.0`（会写入 `app_config.json` 并用于输出目录名）
+按提示输入 **版本号**（例如 `0.1.0`，会写入 `app_config.json`），脚本会自动打包**当前支持的所有平台**（客户端目前仅 `win64`）。
 
 完成后生成：
 
@@ -349,14 +346,65 @@ cd D:\Work\DevTool
 非交互示例：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -Platform win64 -Version 0.1.0
+powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -Version 0.1.0
 ```
 
 跳过 Inno Setup：加参数 `-SkipInstaller`。
 
 便携版内双击 **`start-devtool.bat`** 启动；**`start-devtool-lan.bat`** 为局域网模式。用户数据写入安装目录下 **`data/`**（首次运行自动创建，打包时不含开发机数据）。
 
-> **中心服务器** 不包含在客户端便携包内，需在有公网/内网可达的机器上单独部署 `center_server` 并配置 `backend/central_config.py` 中的地址。
+### 中心服务器打包
+
+在线账号功能需单独部署中心服务器。只需输入 **版本号**，会自动打包当前机器能构建的**全部支持平台**：
+
+| 平台 | 说明 |
+|------|------|
+| `win64` | Windows x64 便携版 + 可选 Inno Setup |
+| `linux-x64` | Linux x64 便携版 + `.tar.gz`（Win 上通过 WSL 构建） |
+
+#### Windows 开发机（推荐）
+
+```powershell
+.\package-center.bat
+```
+
+一次打包：`win64` + WSL 内的 `linux-x64`（若已装 WSL）。版本写入 `center_server/config.py` 的 `VERSION`。
+
+非交互：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\package-center.ps1 -Version 0.1.0
+```
+
+| 输出 | 路径 |
+|------|------|
+| Windows 便携版 | `dist/CenterServer-{version}-win64/` |
+| Windows 安装程序 | `dist/CenterServer-{version}-setup.exe` |
+| Linux x64 便携版 | `dist/CenterServer-{version}-linux-x64/` |
+| Linux x64 压缩包 | `dist/CenterServer-{version}-linux-x64.tar.gz` |
+
+Windows 启动：双击 **`start-center-server.bat`**。
+
+#### Linux 主机 / WSL 内
+
+```bash
+chmod +x package-center.sh packaging/*.sh
+./package-center.sh
+```
+
+在 x86_64 Linux 上打 `linux-x64`。
+
+非交互：
+
+```bash
+./package-center.sh -Version 0.1.0
+```
+
+部署：解压 tar.gz 后 **`./start-center-server.sh`**，监听 `0.0.0.0:55666`。
+
+管理后台：`http://127.0.0.1:55666/admin/`。运行时数据在 **`center_server/data/`**（打包时不含开发机数据）。客户端需在 **`backend/central_config.py`** 中指向该中心地址（例如 `http://192.168.1.100:55666`）。
+
+> 客户端便携包**不包含**中心服务器。
 
 ### 打包机环境
 
@@ -384,6 +432,28 @@ dist/DevTool-0.1.0-win64/
 ├── app_config.json
 ├── start-devtool.bat
 ├── start-devtool-lan.bat
+└── BUILD_INFO.txt
+```
+
+中心服务器便携版结构：
+
+```text
+dist/CenterServer-0.1.0-win64/
+├── python/
+├── center_server/          # 不含 data/
+├── backend/server_util.py  # 端口占用检测
+├── start-center-server.bat
+└── BUILD_INFO.txt
+```
+
+中心服务器便携版结构（Linux）：
+
+```text
+dist/CenterServer-0.1.0-linux-x64/
+├── python/                 # 独立 Python 运行时
+├── center_server/
+├── backend/server_util.py
+├── start-center-server.sh
 └── BUILD_INFO.txt
 ```
 

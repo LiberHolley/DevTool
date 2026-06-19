@@ -1073,8 +1073,11 @@ async def _assert_online_account_can_login(user: dict) -> None:
     try:
         central_user = await central_client.lookup_central_user(user_id=central_user_id)
     except CentralServerError as exc:
+        msg = exc.message or ""
+        if exc.status_code == 502 or "无法连接中心服务器" in msg:
+            return
         code = exc.status_code if 400 <= exc.status_code < 600 else 502
-        raise HTTPException(code, exc.message)
+        raise HTTPException(code, msg)
 
     if not central_user:
         raise HTTPException(403, "中心账号不存在或已注销")

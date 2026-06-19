@@ -29,6 +29,10 @@
         <p class="user-gate-sub" data-i18n="gate.subtitle">本地看板 · 快速定位文件与项目</p>
       </div>
 
+      <div id="user-gate-central-log" class="user-gate-central-log user-gate-central-log-pending" role="status" aria-live="polite">
+        正在检测中心服务器…
+      </div>
+
       <div class="user-gate-tabs" role="tablist">
         <button type="button" class="user-gate-tab hidden" id="user-gate-tab-login" data-gate-tab="login" data-i18n="gate.login">登录</button>
         <button type="button" class="user-gate-tab active" data-gate-tab="create" data-i18n="gate.create">创建账户</button>
@@ -56,6 +60,7 @@
 
       <div id="user-gate-create" class="user-gate-section">
         <form id="user-gate-create-form" class="project-form user-gate-form">
+          <fieldset id="user-gate-create-fieldset">
           <p class="user-gate-hint" id="user-gate-create-hint">注册需绑定邮箱，昵称在全平台唯一；发送验证码后请在弹窗中填写 6 位验证码完成注册。</p>
           <div class="form-row">
             <input type="text" id="user-gate-create-name" class="input" maxlength="40" placeholder="昵称" data-i18n-placeholder="gate.displayName" required>
@@ -71,6 +76,7 @@
           </div>
           <p id="user-gate-create-error" class="vault-lock-error hidden"></p>
           <button type="submit" class="btn btn-primary btn-block" id="user-gate-create-submit">发送验证码</button>
+          </fieldset>
         </form>
       </div>
     </div>
@@ -380,6 +386,10 @@
                 <div id="dashboard-app-loading" class="dashboard-card-loading">加载中…</div>
                 <div id="dashboard-app-error" class="dashboard-card-error hidden"></div>
                 <dl id="dashboard-app-list" class="dashboard-kv-list hidden"></dl>
+                <div id="dashboard-central-strip" class="dashboard-central-strip">
+                  <span class="dashboard-central-label" data-i18n="dashboard.centralServer">中心服务</span>
+                  <span id="dashboard-central-status"></span>
+                </div>
               </div>
             </article>
             </div>

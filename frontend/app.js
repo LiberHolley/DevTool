@@ -270,10 +270,12 @@ function switchPage(name, options = {}) {
   if (name === 'dashboard') {
     if (typeof startSystemStatsPolling === 'function') startSystemStatsPolling();
     if (typeof startPresencePolling === 'function') startPresencePolling();
+    if (typeof startCentralStatusPolling === 'function') startCentralStatusPolling();
     if (typeof updateDashboard === 'function') updateDashboard();
   } else {
     if (typeof stopSystemStatsPolling === 'function') stopSystemStatsPolling();
     if (typeof stopPresencePolling === 'function') stopPresencePolling();
+    if (typeof stopCentralStatusPolling === 'function') stopCentralStatusPolling();
   }
   if (name === 'guide') {
     if (typeof initGuidePage === 'function') initGuidePage();

@@ -244,7 +244,9 @@ tr:last-child td { border-bottom: none; }
 .modal-card-wide { max-width: 720px; max-height: 85vh; overflow: auto; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
 
-.inbox-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+.backup-summary p { margin: 0.35rem 0; }
+.backup-summary code { font-size: 0.85em; word-break: break-all; }
+
 .inbox-head h3 { margin: 0; font-size: 1rem; }
 
 .mail-view-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }

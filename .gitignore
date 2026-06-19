@@ -1,5 +1,6 @@
 data/
 center_server/data/
+center_server/log/
 __pycache__/
 *.pyc
 .venv/

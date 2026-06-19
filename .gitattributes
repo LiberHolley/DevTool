@@ -1,0 +1,3 @@
+# Shell scripts must use LF for WSL / Linux packaging on Windows.
+*.sh text eol=lf
+package-center.sh text eol=lf

@@ -22,12 +22,14 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [Center] 启动中心服务器 ^(%PY%^) ...
+echo [Center] 启动中心服务器 ^(%PY%^，控制台模式^) ...
 echo 服务地址: http://127.0.0.1:55666
 echo 管理后台: http://127.0.0.1:55666/admin/
+echo 数据目录: center_server\data
+echo 日志目录: center_server\log
 echo.
 
-"%PY%" "%MAIN%" %*
+"%PY%" "%MAIN%" --console %*
 
 if errorlevel 1 pause
 

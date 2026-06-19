@@ -2,14 +2,14 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-echo [DevTool] 打包工具 — 按提示选择平台与版本
+echo [DevTool] Packaging - enter version when prompted
 echo.
 
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\package.ps1 %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0packaging\package.ps1" %*
 
 if errorlevel 1 (
   echo.
-  echo [DevTool] 打包失败。
+  echo [DevTool] Packaging failed.
   pause
   exit /b 1
 )

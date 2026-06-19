@@ -29,6 +29,7 @@
         <button type="button" class="nav-item" data-page="messages">消息</button>
         <button type="button" class="nav-item" data-page="notifications">通知配置</button>
         <button type="button" class="nav-item" data-page="smtp">邮箱 SMTP</button>
+        <button type="button" class="nav-item" data-page="backup">数据备份</button>
         <button type="button" class="nav-item" data-page="admins">管理员</button>
       </nav>
       <div class="sidebar-foot">
@@ -146,6 +147,33 @@
               </thead>
               <tbody id="smtp-inbox-tbody">
                 <tr><td colspan="3" class="hint">加载中…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="page-backup" class="page hidden">
+        <h2>数据备份</h2>
+        <p class="hint">打包中心服务器 <code>data/</code> 目录（用户、会话、SMTP 配置、头像等），在服务器保留副本并下载 ZIP。解压时将 <code>data/</code> 还原到 <code>center_server/</code> 目录即可。</p>
+        <div class="form-card">
+          <div class="backup-summary" id="backup-summary">
+            <p class="hint">加载中…</p>
+          </div>
+          <div class="form-actions row">
+            <button type="button" id="backup-create-btn" class="btn btn-primary">备份并下载</button>
+          </div>
+          <p id="backup-msg" class="msg hidden"></p>
+        </div>
+        <div class="form-card">
+          <h3>服务器上的备份</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>文件名</th><th>大小</th><th>创建时间</th><th>操作</th></tr>
+              </thead>
+              <tbody id="backup-tbody">
+                <tr><td colspan="4" class="hint">暂无备份</td></tr>
               </tbody>
             </table>
           </div>
