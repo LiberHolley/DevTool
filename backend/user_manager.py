@@ -373,6 +373,7 @@ async def sync_user_avatar_from_center(user: dict) -> None:
     if not _is_online_account(user):
         return
     central_user_id = (user.get("central_user_id") or "").strip()
+    email = (user.get("email") or "").strip()
     if not central_user_id:
         return
     import central_client
@@ -382,11 +383,47 @@ async def sync_user_avatar_from_center(user: dict) -> None:
     try:
         raw = await central_client.get_user_avatar_bytes(central_user_id)
     except CentralServerError:
-        return
+        raw = None
+
     if raw and _is_valid_avatar_image(raw):
         _write_local_avatar_cache(local_id, raw)
-    else:
-        _clear_local_avatar_cache(local_id)
+        return
+
+    local_path = _avatar_path(local_id)
+    if local_path.is_file() and email:
+        raw_local = local_path.read_bytes()
+        if _is_valid_avatar_image(raw_local):
+            try:
+                await central_client.set_user_avatar(
+                    user_id=central_user_id,
+                    email=email,
+                    image_base64=base64.b64encode(raw_local).decode("ascii"),
+                )
+            except CentralServerError:
+                return
+            return
+
+    _clear_local_avatar_cache(local_id)
+
+
+async def _push_avatar_to_center(user: dict, raw: bytes) -> None:
+    central_user_id, email = _online_avatar_binding(user)
+    import central_client
+    from central_client import CentralServerError
+
+    try:
+        await central_client.set_user_avatar(
+            user_id=central_user_id,
+            email=email,
+            image_base64=base64.b64encode(raw).decode("ascii"),
+        )
+    except CentralServerError as exc:
+        if exc.status_code == 404:
+            raise HTTPException(
+                502,
+                "中心服务器未加载头像接口，请重启中心服务器（start-center-server.bat）后重试",
+            )
+        raise HTTPException(exc.status_code if 400 <= exc.status_code < 600 else 502, exc.message)
 
 
 async def ensure_user_avatar_cached(user_id: str) -> Optional[Path]:
@@ -422,18 +459,7 @@ async def set_user_avatar(session_user_id: str, raw: bytes) -> dict:
         raise HTTPException(404, "账号不存在")
 
     if _is_online_account(user):
-        import central_client
-        from central_client import CentralServerError
-
-        central_user_id, email = _online_avatar_binding(user)
-        try:
-            await central_client.set_user_avatar(
-                user_id=central_user_id,
-                email=email,
-                image_base64=base64.b64encode(raw).decode("ascii"),
-            )
-        except CentralServerError as exc:
-            raise HTTPException(exc.status_code if 400 <= exc.status_code < 600 else 502, exc.message)
+        await _push_avatar_to_center(user, raw)
 
     _write_local_avatar_cache(session_user_id, raw)
     return _public_user(user)

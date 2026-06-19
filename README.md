@@ -10,7 +10,10 @@
 |------|------|
 | **概览** | 当前用户、应用信息、服务器资源、客户帮助文档 |
 | **项目区** | 笔记、文件（含瀑布流）、代码仓库（Fetch/Pull/Push）、Code、启动台、终端 |
-| **全局** | 知识库、密码库、ChatGPT（OpenAI API Key） |
+| **全局** | 知识库、密码库、ChatGPT、数据库、网络助手、Everything、此电脑、任务管理器 |
+| **中心服务** | 在线注册/登录、头像、反馈、通知（需单独部署 `center_server`） |
+
+在线账号需连接 **中心服务器**（默认 `http://127.0.0.1:55666`，配置见 `backend/central_config.py`）。开发时分别运行 `start-center-server.bat` 与 `start-backend.bat`。
 
 详细说明见 [`docs/user-guide.md`](docs/user-guide.md)（概览页也会渲染该文件）。
 
@@ -35,8 +38,17 @@ python -m venv .venv
 # 安装依赖
 pip install -r requirements.txt
 
-# 启动后端（同时提供 API 与前端静态资源）
+```bash
+# 启动 DevTool 后端（API + 前端）
 python backend/main.py
+
+# 启动中心服务器（在线注册、头像、反馈等）
+python center_server/main.py
+
+# 或使用根目录脚本（Windows）
+# start-backend.bat
+# start-center-server.bat
+```
 
 # 允许局域网访问（监听 0.0.0.0）
 python backend/main.py -l
@@ -246,11 +258,13 @@ DevTool/
 ├── data/              # 运行时数据（自动创建）
 ├── app_config.json
 ├── requirements.txt
-├── packaging/         # Windows 安装包构建脚本（见下文）
+├── center_server/     # 中心服务器（在线账号、SMTP、头像、反馈）
+├── packaging/         # Windows 打包脚本
+│   ├── package.ps1    # 一键打包（平台 + 版本）
 │   ├── build-portable.ps1
 │   ├── start-devtool.bat
-│   ├── start-devtool-lan.bat
 │   └── devtool-installer.iss
+├── package.bat        # 双击或命令行启动打包向导
 ├── CHANGELOG.md
 └── README.md
 ```
@@ -307,203 +321,109 @@ DevTool 支持 **单机多账号**：每个账号独立 `data/users/{id}/` 目�
 
 **尚未支持（架构限制）**：在访问者本机执行终端/命令、公网级安全、全模块实时协同与自动合并。客户端远程代理不在当前版本范围内。
 
-## Windows 安装包打包（A1：嵌入式 Python）
+## Windows 打包（一键）
 
-面向最终用户的推荐方案：**内嵌 Python 运行时 + 便携目录 + 可选 Inno Setup 安装向导**。用户无需单独安装 Python；前端与后端仍由同一进程提供，无需 `npm build`。
+面向 **Windows 10/11 x64**，内嵌 Python，用户无需单独安装 Python。
 
-### 方案说明
+### 快速打包
 
-| 项目 | 说明 |
+在项目根目录双击 **`package.bat`**，或在 PowerShell 中：
+
+```powershell
+cd D:\Work\DevTool
+.\package.bat
+```
+
+按提示操作：
+
+1. **平台**：当前仅 `win64`（直接回车即可）
+2. **版本号**：例如 `0.1.0`（会写入 `app_config.json` 并用于输出目录名）
+
+完成后生成：
+
+| 输出 | 路径 |
 |------|------|
-| 运行时 | [Python Embeddable Package](https://www.python.org/downloads/windows/)（zip，amd64） |
-| 应用结构 | `python/` + `backend/` + `frontend/` + 启动脚本 |
-| 输出目录 | `dist/DevTool-{version}-win64/` |
-| 安装包（可选） | Inno Setup 将 `dist` 目录打成 `DevTool-x.x.x-setup.exe` |
-| 目标系统 | Windows 10/11 x64 |
+| 便携版目录 | `dist/DevTool-{version}-win64/` |
+| 安装程序（已装 Inno Setup 6 时） | `dist/DevTool-{version}-setup.exe` |
 
-打包完成后目录示例：
+非交互示例：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -Platform win64 -Version 0.1.0
+```
+
+跳过 Inno Setup：加参数 `-SkipInstaller`。
+
+便携版内双击 **`start-devtool.bat`** 启动；**`start-devtool-lan.bat`** 为局域网模式。用户数据写入安装目录下 **`data/`**（首次运行自动创建，打包时不含开发机数据）。
+
+> **中心服务器** 不包含在客户端便携包内，需在有公网/内网可达的机器上单独部署 `center_server` 并配置 `backend/central_config.py` 中的地址。
+
+### 打包机环境
+
+| 工具 | 说明 |
+|------|------|
+| Windows 10/11 x64 | 必须 |
+| PowerShell 5.1+ | 系统自带 |
+| 网络 | 下载 Python embed 与 pip 包 |
+| Inno Setup 6（可选） | 生成 `.exe` 安装程序 |
+
+构建脚本默认 **Python 3.11.9 embed**。手动指定：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build-portable.ps1 -PythonVersion 3.12.7 -Version 0.1.0
+```
+
+### 便携版目录结构
 
 ```text
-dist/DevTool-0.0.1-win64/
-├── python/                 # 嵌入式 Python + site-packages
+dist/DevTool-0.1.0-win64/
+├── python/                 # 嵌入式 Python + 依赖
 ├── backend/
 ├── frontend/
 ├── docs/
 ├── app_config.json
-├── start-devtool.bat       # 本机访问（127.0.0.1）
-├── start-devtool-lan.bat   # 局域网访问（0.0.0.0）
+├── start-devtool.bat
+├── start-devtool-lan.bat
 └── BUILD_INFO.txt
 ```
 
-用户数据仍写入 **`data/`**（与开发模式相同），**首次运行自动创建**；构建脚本与安装包均**不会**包含开发机或测试产生的 `data/` 内容。
+### 手动步骤与 Inno Setup
 
-### 一、打包机环境（只需在你自己的电脑上配置一次）
+若 `package.ps1` 失败，可单独运行 `packaging\build-portable.ps1`，再用 Inno Setup 打开 `packaging\devtool-installer.iss` 编译（脚本会自动更新其中的版本与 `SourceDir`）。
 
-在一台 **Windows 10/11 x64** 机器上准备：
+<details>
+<summary>手动构建与常见问题（点击展开）</summary>
 
-| 工具 | 用途 | 获取 |
-|------|------|------|
-| PowerShell 5.1+ | 运行构建脚本 | 系统自带 |
-| 网络 | 下载 Python embed 与 pip 包 | — |
-| Git（可选） | 拉取源码 | [git-scm.com](https://git-scm.com/) |
-| Inno Setup 6（可选） | 生成 `.exe` 安装程序 | [jrsoftware.org/isinfo.php](https://jrsoftware.org/isinfo.php) |
+#### 手动构建概要
 
-**不需要**在打包机上预先安装 Python（脚本会自动下载 embed 包）。若已安装 Python 3.10+，仅用于日常开发调试，与打包流程无关。
+1. 下载 [Python embeddable amd64](https://www.python.org/downloads/windows/) 解压到 `dist\...\python\`
+2. 编辑 `python*._pth` 启用 `import site` 与 `Lib\site-packages`
+3. `python.exe get-pip.py` 后 `pip install -r requirements.txt`
+4. 复制 `backend/`、`frontend/`、`docs/`、`app_config.json` 及启动脚本
+5. **不要**包含 `data/`、`.venv/`、`.git/`
 
-构建脚本默认使用 **Python 3.11.9 embed**。可在命令行指定其他 3.10+ 版本：
+#### 发布检查清单
 
-```powershell
--File packaging\build-portable.ps1 -PythonVersion 3.12.7
-```
-
-### 二、一键构建便携版（推荐）
-
-在项目根目录打开 **PowerShell**：
-
-```powershell
-cd D:\Work\DevTool
-
-# 若首次运行脚本被策略拦截：
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-
-# 构建（约 3–10 分钟，取决于网络）
-powershell -ExecutionPolicy Bypass -File packaging\build-portable.ps1
-```
-
-成功后在 `dist\DevTool-{version}-win64\` 生成完整目录。
-
-**本地验证：**
-
-1. 进入 `dist\DevTool-0.0.1-win64\`
-2. 双击 **`start-devtool.bat`**
-3. 浏览器应自动打开 `http://127.0.0.1:55555`
-4. 创建账号，检查笔记、密码库、终端等核心功能
-
-**局域网验证：** 双击 `start-devtool-lan.bat`，同网段设备访问终端显示的局域网地址；首次启用会打印 **LAN PIN**。
-
-### 三、手动构建步骤（便于排查问题）
-
-若自动脚本失败，可按下列顺序手工操作：
-
-#### 1. 下载嵌入式 Python
-
-从 [Python Windows 下载页](https://www.python.org/downloads/windows/) 获取 **Windows embeddable package (64-bit)**，例如 `python-3.11.9-embed-amd64.zip`，解压到：
-
-```text
-dist\DevTool-manual\python\
-```
-
-#### 2. 启用 pip
-
-编辑 `python\python311._pth`（版本号随 Python 变化）：
-
-```text
-python311.zip
-.
-Lib\site-packages
-import site
-```
-
-取消 `# import site` 注释，并增加一行 `Lib\site-packages`。
-
-下载 [get-pip.py](https://bootstrap.pypa.io/get-pip.py)，执行：
-
-```powershell
-cd dist\DevTool-manual
-.\python\python.exe get-pip.py
-.\python\python.exe -m pip install -r ..\..\requirements.txt
-```
-
-#### 3. 复制应用文件
-
-将以下内容复制到 `dist\DevTool-manual\`：
-
-- `backend/`（排除 `__pycache__`）
-- `frontend/`
-- `docs/`
-- `app_config.json`
-- `requirements.txt`（可选，便于用户排查）
-- `packaging\start-devtool.bat`
-- `packaging\start-devtool-lan.bat`
-
-**不要**打包 `data/`、`.venv/`、`.git/`。构建脚本会在输出目录删除 `data/` 并校验是否含 `vault.enc`、`registry.json` 等用户文件；若检测到则构建失败。
-
-#### 4. 测试启动
-
-```powershell
-cd dist\DevTool-manual
-.\start-devtool.bat
-```
-
-### 四、制作安装程序（Inno Setup）
-
-1. 安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-2. 用文本编辑器打开 `packaging/devtool-installer.iss`
-3. 修改顶部宏，使其与 `dist` 输出一致：
-
-   ```iss
-   #define MyAppVersion "0.0.1"
-   #define SourceDir "..\dist\DevTool-0.0.1-win64"
-   ```
-
-4. 在 Inno Setup 中 **Compile** 生成 `DevTool-0.0.1-setup.exe`
-5. 在干净虚拟机或另一台未装 Python 的 Windows 上安装并测试
-
-安装程序会：
-
-- 复制到 `{autopf}\DevTool`
-- 创建开始菜单快捷方式（本机 / 局域网）
-- 可选桌面图标
-- 安装完成后可立即启动
-
-> **卸载与数据**：模板中 `[UninstallDelete]` 会在卸载时删除 `{app}\data`。若希望保留用户数据，请删除或注释该段。
-
-### 五、分发给用户
-
-**最简说明（可附在安装包或帮助文档中）：**
-
-1. 运行 `DevTool-x.x.x-setup.exe` 完成安装（或解压便携 zip）
-2. 双击桌面 / 开始菜单 **DevTool**
-3. 浏览器自动打开；首次使用请 **创建账号**
-4. 数据保存在安装目录下的 `data\` 文件夹
-
-**可选高级功能：**
-
-| 功能 | 用户额外要求 |
-|------|----------------|
-| Code 页 Cursor SDK 对话 | 安装 [Node.js LTS](https://nodejs.org/) |
-| Monaco 代码编辑器 | 首次需能访问 CDN（`cdn.jsdelivr.net`） |
-| 局域网访问 | 使用「局域网」快捷方式；防火墙放行 TCP **55555** |
-
-### 六、版本升级与发布检查清单
-
-发布新版本前：
-
-- [ ] 更新 `app_config.json` 中的 `version`
 - [ ] 更新 `CHANGELOG.md`
-- [ ] 运行 `packaging\build-portable.ps1` 重新构建
-- [ ] 更新 `devtool-installer.iss` 中的 `MyAppVersion` 与 `SourceDir`
-- [ ] 在未安装 Python 的 Windows 上完整走一遍：安装 → 启动 → 建号 → 密码库 → 终端
-- [ ] 确认 `dist` 体积合理（通常约 **120–200 MB**，含依赖）
+- [ ] 运行 `package.bat` 或 `package.ps1 -Version x.y.z`
+- [ ] 在未装 Python 的机器上测试 `start-devtool.bat`
+- [ ] 确认 `dist` 内无 `vault.enc`、`registry.json` 等用户文件
 
-升级时建议：**安装到新目录或先备份 `data/`**，再覆盖除 `data/` 外的文件；或使用安装程序覆盖安装并保留数据目录。
+#### 常见问题
 
-### 七、常见问题
+**Q: 双击 start-devtool.bat 闪退？**  
+在 cmd 中运行查看报错；常见为杀毒拦截、缺少 `python\python.exe`、端口 55555 被占用。
 
-**Q: 双击 `start-devtool.bat` 闪退？**  
-在 cmd 中手动运行查看报错。常见原因：杀毒软件拦截、`python\python.exe` 缺失、端口 55555 被非 DevTool 进程占用。
-
-**Q: `pip install` 失败？**  
-检查网络与代理；可加 `-SkipPipCache` 重试。Corporate 环境可能需要配置 `pip` 镜像源。
+**Q: pip 安装失败？**  
+检查网络；Corporate 环境可配置 pip 镜像。重试时加 `-SkipPipCache`。
 
 **Q: 终端不可用？**  
-`pywinpty` 仅支持 Windows；确认构建在 win32 平台完成（embed amd64 包即可）。
+`pywinpty` 仅支持 Windows，需使用 amd64 embed 包构建。
 
-**Q: 能否用 PyInstaller 单文件 exe？**  
-不推荐作为首选：需额外处理 `frontend/`、`docs/` 静态目录与 `data/` 路径，调试成本高。嵌入式 Python 目录方案更易维护和升级。
+**Q: 构建下载慢？**  
+可手动将 embed zip 放到 `packaging\.cache\python-{version}-embed-amd64.zip` 后重跑。
 
-**Q: 构建脚本下载慢？**  
-可手动下载 embed zip 放到 `packaging\.cache\python-{version}-embed-amd64.zip` 后重新运行脚本（会跳过下载）。
+</details>
 
 ---
 

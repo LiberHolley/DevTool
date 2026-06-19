@@ -12,6 +12,7 @@
 param(
     [string]$PythonVersion = "3.11.9",
     [string]$OutputName = "",
+    [string]$Version = "",
     [switch]$SkipPipCache
 )
 
@@ -24,7 +25,7 @@ $DistRoot = Join-Path $RootDir "dist"
 
 if (-not $OutputName) {
     $AppConfig = Get-Content (Join-Path $RootDir "app_config.json") -Raw | ConvertFrom-Json
-    $Ver = if ($AppConfig.version) { $AppConfig.version } else { "0.0.0" }
+    $Ver = if ($Version) { $Version } elseif ($AppConfig.version) { $AppConfig.version } else { "0.0.0" }
     $OutputName = "DevTool-$Ver-win64"
 }
 
@@ -157,6 +158,8 @@ if (-not (Test-Path $PythonExe)) {
 Write-Step "写入版本信息"
 @(
     "DevTool portable build"
+    "Version: $(if ($Version) { $Version } else { (Get-Content (Join-Path $RootDir 'app_config.json') -Raw | ConvertFrom-Json).version })"
+    "Platform: Windows x64"
     "Python embed: $PythonVersion"
     "Built at: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
     "Output: $OutputName"

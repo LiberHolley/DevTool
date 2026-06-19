@@ -3,9 +3,9 @@
 ; 在 Inno Setup Compiler 中打开本文件，修改 #define SourceDir 后编译
 
 #define MyAppName "DevTool"
-#define MyAppVersion "0.0.1"
+#define MyAppVersion "0.1.0"
 #define MyAppPublisher "DevTool"
-#define SourceDir "..\dist\DevTool-0.0.1-win64"
+#define SourceDir "..\dist\DevTool-0.1.0-win64"
 #define MyAppExeName "start-devtool.bat"
 
 [Setup]

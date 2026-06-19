@@ -125,6 +125,29 @@ function closeDeleteUserModal() {
   }
 }
 
+function userAvatarCell(u) {
+  const letter = ((u.nickname || u.email || '?').trim().charAt(0) || '?').toUpperCase();
+  if (!u.has_avatar) {
+    return `<span class="admin-user-avatar admin-user-avatar-fallback" title="${escapeAttr(u.nickname || '')}">${escapeHtml(letter)}</span>`;
+  }
+  const url = `/api/v1/users/${encodeURIComponent(u.id)}/avatar`;
+  return `<span class="admin-user-avatar" data-fallback-letter="${escapeAttr(letter)}" title="${escapeAttr(u.nickname || '')}">
+    <img src="${escapeAttr(url)}" alt="" loading="lazy" class="admin-user-avatar-img">
+  </span>`;
+}
+
+function bindAdminUserAvatarFallbacks(root) {
+  root?.querySelectorAll('.admin-user-avatar-img').forEach((img) => {
+    img.addEventListener('error', () => {
+      const wrap = img.closest('.admin-user-avatar');
+      if (!wrap || wrap.classList.contains('admin-user-avatar-fallback')) return;
+      const letter = wrap.dataset.fallbackLetter || '?';
+      wrap.classList.add('admin-user-avatar-fallback');
+      wrap.textContent = letter;
+    }, { once: true });
+  });
+}
+
 async function loadUsers() {
   const { users } = await api('/users');
   const tbody = document.getElementById('users-tbody');
@@ -137,6 +160,7 @@ async function loadUsers() {
     const deleteBtn = `<button type="button" class="btn btn-sm btn-danger" data-delete-user="${escapeAttr(u.id)}" data-user-nickname="${escapeAttr(u.nickname || '')}">删除</button>`;
     return `<tr>
       <td>${escapeHtml(u.nickname || '')}</td>
+      <td class="admin-user-avatar-cell">${userAvatarCell(u)}</td>
       <td>${escapeHtml(u.email || '')}</td>
       <td>${statusBadge(u.status)}</td>
       <td>${fmtDate(u.created_at)}</td>
@@ -144,6 +168,8 @@ async function loadUsers() {
       <td class="row-actions">${statusAction}${deleteBtn}</td>
     </tr>`;
   }).join('');
+
+  bindAdminUserAvatarFallbacks(tbody);
 
   tbody.querySelectorAll('[data-disable]').forEach((btn) => {
     btn.addEventListener('click', async () => {
