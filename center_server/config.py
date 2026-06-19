@@ -1,7 +1,6 @@
-"""中心服务器配置。部署到树莓派时请修改 CENTRAL_HOST 为实际 IP。"""
+"""中心服务器配置。"""
 
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -13,40 +12,21 @@ PORT = 55666
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CENTER_DIR = Path(__file__).resolve().parent
-PACKAGED_APP_NAME = "DevToolCenterServer"
+APP_NAME = "DevToolCenter"
+LEGACY_DB_NAME = "DevToolCenterServer"  # 旧 MongoDB 库名，启动时自动迁移
 
-BUNDLED_DATA_DIR = CENTER_DIR / "data"
+BUNDLED_BACKUP_DIR = CENTER_DIR / "backups"
 BUNDLED_LOG_DIR = CENTER_DIR / "log"
+LEGACY_DATA_DIR = CENTER_DIR / "data"  # 仅用于一次性迁移脚本
 
 
-def windows_packaged_user_root() -> Path:
-    """Windows 打包版：data/log 放在 LOCALAPPDATA 下。"""
-    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
-    return base / PACKAGED_APP_NAME
-
-
-def windows_packaged_data_dir() -> Path:
-    return windows_packaged_user_root() / "data"
-
-
-def windows_packaged_log_dir() -> Path:
-    return windows_packaged_user_root() / "log"
-
-
-def linux_packaged_user_root() -> Path:
-    """Linux 打包版：data/log 放在用户目录（XDG_DATA_HOME），与安装目录分离。"""
-    base = os.environ.get("XDG_DATA_HOME", "").strip()
-    if not base:
-        base = str(Path.home() / ".local" / "share")
-    return Path(base) / PACKAGED_APP_NAME
-
-
-def linux_packaged_data_dir() -> Path:
-    return linux_packaged_user_root() / "data"
-
-
-def linux_packaged_log_dir() -> Path:
-    return linux_packaged_user_root() / "log"
+def _packaged_user_root() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+        base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return base / APP_NAME
 
 
 def is_packaged_build() -> bool:
@@ -59,53 +39,14 @@ def is_packaged_build() -> bool:
     return os.environ.get("CENTER_PACKAGED", "").lower() in ("1", "true", "yes")
 
 
-def is_windows_packaged_build() -> bool:
-    return is_packaged_build() and os.name == "nt"
-
-
-def is_linux_packaged_build() -> bool:
-    return is_packaged_build() and sys.platform.startswith("linux")
-
-
-def _maybe_migrate_bundled_data(target: Path, legacy: Path) -> None:
-    """首次升级：将旧版安装目录下的 data/ 迁移到用户目录。"""
-    if not legacy.is_dir():
-        return
-    marker_files = ("users.json", "admins.json", "notifications.json")
-    has_legacy = any((legacy / name).is_file() for name in marker_files)
-    if not has_legacy:
-        return
-    has_target = (target / "users.json").is_file() or (target / "admins.json").is_file()
-    if has_target:
-        return
-    target.mkdir(parents=True, exist_ok=True)
-    for item in legacy.iterdir():
-        dest = target / item.name
-        if item.is_dir():
-            shutil.copytree(item, dest, dirs_exist_ok=True)
-        elif item.is_file():
-            shutil.copy2(item, dest)
-
-
-def _resolve_data_dir() -> Path:
-    override = os.environ.get("CENTER_DATA_DIR", "").strip()
+def _resolve_backup_dir() -> Path:
+    override = os.environ.get("CENTER_BACKUP_DIR", "").strip()
     if override:
         path = Path(override)
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    if is_windows_packaged_build():
-        path = windows_packaged_data_dir()
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    if is_linux_packaged_build():
-        path = linux_packaged_data_dir()
-        path.mkdir(parents=True, exist_ok=True)
-        _maybe_migrate_bundled_data(path, BUNDLED_DATA_DIR)
-        return path
-
-    path = BUNDLED_DATA_DIR
+    elif is_packaged_build():
+        path = _packaged_user_root() / "backups"
+    else:
+        path = BUNDLED_BACKUP_DIR
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -114,26 +55,20 @@ def _resolve_log_dir() -> Path:
     override = os.environ.get("CENTER_LOG_DIR", "").strip()
     if override:
         path = Path(override)
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    if is_windows_packaged_build():
-        path = windows_packaged_log_dir()
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    if is_linux_packaged_build():
-        path = linux_packaged_log_dir()
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    path = BUNDLED_LOG_DIR
+    elif is_packaged_build():
+        path = _packaged_user_root() / "log"
+    else:
+        path = BUNDLED_LOG_DIR
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-DATA_DIR = _resolve_data_dir()
+BACKUP_DIR = _resolve_backup_dir()
 LOG_DIR = _resolve_log_dir()
+
+# MongoDB — 所有环境统一；业务数据仅存于此库
+MONGO_URI = os.environ.get("CENTER_MONGO_URI", "mongodb://127.0.0.1:27017")
+MONGO_DB_NAME = os.environ.get("CENTER_MONGO_DB", APP_NAME)
 
 # 默认管理员（首次启动自动创建）
 DEFAULT_ADMIN_USERNAME = "admin"

@@ -25,7 +25,8 @@ if errorlevel 1 (
 echo [Center] 启动中心服务器 ^(%PY%^，控制台模式^) ...
 echo 服务地址: http://127.0.0.1:55666
 echo 管理后台: http://127.0.0.1:55666/admin/
-echo 数据目录: center_server\data
+echo MongoDB: mongodb://127.0.0.1:27017 / DevToolCenter
+echo 备份目录: center_server\backups
 echo 日志目录: center_server\log
 echo.
 

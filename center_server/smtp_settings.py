@@ -1,12 +1,10 @@
-"""SMTP 邮箱配置（管理后台可修改，持久化到 data/smtp_settings.json）。"""
+"""SMTP 邮箱配置（管理后台可修改，持久化到 MongoDB）。"""
 
 import smtplib
 from email.mime.text import MIMEText
-from pathlib import Path
 from typing import Any, Optional
 
 from config import (
-    DATA_DIR,
     EMAIL_DEV_MODE,
     SMTP_FROM,
     SMTP_HOST,
@@ -14,9 +12,7 @@ from config import (
     SMTP_PORT,
     SMTP_USER,
 )
-from storage import load_json, update_json
-
-SMTP_FILE = DATA_DIR / "smtp_settings.json"
+import db_repos
 
 _DEFAULTS = {
     "smtp_enabled": False,
@@ -45,7 +41,7 @@ def _merge(stored: dict) -> dict:
 
 
 def get_settings() -> dict:
-    stored = load_json(SMTP_FILE, {})
+    stored = db_repos.get_setting("smtp") or {}
     return _merge(stored)
 
 
@@ -121,7 +117,7 @@ def update_settings(payload: dict) -> dict:
     if current.get("smtp_enabled") and not (current.get("host") or "").strip():
         raise ValueError("启用 SMTP 时请填写服务器地址")
 
-    update_json(SMTP_FILE, current, lambda _: current)
+    db_repos.save_setting("smtp", current)
     return get_admin_settings()
 
 

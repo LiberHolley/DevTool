@@ -5,9 +5,9 @@ import re
 import time
 from typing import Optional
 
-from config import EMAIL_CODE_LENGTH, EMAIL_CODE_TTL_SECONDS, DATA_DIR
+from config import EMAIL_CODE_LENGTH, EMAIL_CODE_TTL_SECONDS
+import db_repos
 from smtp_settings import get_settings, send_verification_code, smtp_ready
-from storage import load_json, update_json
 
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
@@ -23,34 +23,21 @@ def validate_email(email: str) -> str:
     return email
 
 
-def _codes_path(data_dir) -> "Path":
-    from pathlib import Path
-    return Path(data_dir) / "email_codes.json"
-
-
 def _generate_code() -> str:
     return "".join(str(random.randint(0, 9)) for _ in range(EMAIL_CODE_LENGTH))
 
 
-def issue_code(data_dir, email: str, *, purpose: str, payload: dict) -> dict:
+def issue_code(email: str, *, purpose: str, payload: dict) -> dict:
     email = validate_email(email)
     code = _generate_code()
     now = time.time()
-    entry = {
+    db_repos.save_email_code(email, {
         "code": code,
         "purpose": purpose,
         "payload": payload,
         "created_at": now,
         "expires_at": now + EMAIL_CODE_TTL_SECONDS,
-    }
-
-    def mutator(data):
-        if not isinstance(data, dict):
-            data = {}
-        data[email] = entry
-        return data
-
-    update_json(_codes_path(data_dir), {}, mutator)
+    })
 
     settings = get_settings()
     smtp_configured = smtp_ready(settings)
@@ -82,27 +69,19 @@ def issue_code(data_dir, email: str, *, purpose: str, payload: dict) -> dict:
     }
 
 
-def verify_code(data_dir, email: str, code: str, *, purpose: str) -> Optional[dict]:
+def verify_code(email: str, code: str, *, purpose: str) -> Optional[dict]:
     email = validate_email(email)
     code = (code or "").strip()
-    path = _codes_path(data_dir)
 
-    lock_data = load_json(path, {})
-    entry = lock_data.get(email) if isinstance(lock_data, dict) else None
+    entry = db_repos.get_email_code(email)
     if not entry or entry.get("purpose") != purpose:
         return None
     if entry.get("expires_at", 0) < time.time():
-        update_json(path, {}, lambda d: {k: v for k, v in (d or {}).items() if k != email})
+        db_repos.delete_email_code(email)
         return None
     if entry.get("code") != code:
         return None
 
     payload = entry.get("payload") or {}
-
-    def clear(data):
-        if isinstance(data, dict):
-            data.pop(email, None)
-        return data
-
-    update_json(path, {}, clear)
+    db_repos.delete_email_code(email)
     return payload

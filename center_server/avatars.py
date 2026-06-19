@@ -1,21 +1,10 @@
-"""用户头像文件存储（按中心用户 ID）。"""
+"""用户头像存储（MongoDB Avatar 集合）。"""
 
 import base64
-from pathlib import Path
-from typing import Optional
 
-from config import DATA_DIR
+import db_repos
 
-AVATARS_DIR = DATA_DIR / "avatars"
-AVATAR_FILENAME_SUFFIX = ".png"
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
-
-
-def _avatar_path(user_id: str) -> Path:
-    user_id = (user_id or "").strip()
-    if not user_id:
-        raise ValueError("用户无效")
-    return AVATARS_DIR / f"{user_id}{AVATAR_FILENAME_SUFFIX}"
 
 
 def is_valid_avatar_image(raw: bytes) -> bool:
@@ -33,28 +22,30 @@ def is_valid_avatar_image(raw: bytes) -> bool:
 
 
 def user_has_avatar(user_id: str) -> bool:
-    try:
-        return _avatar_path(user_id).is_file()
-    except ValueError:
+    user_id = (user_id or "").strip()
+    if not user_id:
         return False
+    return db_repos.avatar_exists(user_id)
 
 
-def get_avatar_bytes(user_id: str) -> Optional[bytes]:
-    path = _avatar_path(user_id)
-    if not path.is_file():
+def get_avatar_bytes(user_id: str) -> bytes | None:
+    user_id = (user_id or "").strip()
+    if not user_id:
         return None
-    return path.read_bytes()
+    return db_repos.get_avatar_data(user_id)
 
 
 def set_avatar(user_id: str, raw: bytes) -> None:
+    user_id = (user_id or "").strip()
+    if not user_id:
+        raise ValueError("用户无效")
     if not raw:
         raise ValueError("图片数据为空")
     if len(raw) > MAX_AVATAR_BYTES:
         raise ValueError("图片过大")
     if not is_valid_avatar_image(raw):
         raise ValueError("无效的图片格式，请使用 PNG、JPEG、WebP 或 GIF")
-    AVATARS_DIR.mkdir(parents=True, exist_ok=True)
-    _avatar_path(user_id).write_bytes(raw)
+    db_repos.save_avatar(user_id, raw)
 
 
 def set_avatar_base64(user_id: str, image_base64: str) -> None:
@@ -66,9 +57,6 @@ def set_avatar_base64(user_id: str, image_base64: str) -> None:
 
 
 def delete_avatar(user_id: str) -> None:
-    try:
-        path = _avatar_path(user_id)
-    except ValueError:
-        return
-    if path.is_file():
-        path.unlink()
+    user_id = (user_id or "").strip()
+    if user_id:
+        db_repos.delete_avatar(user_id)

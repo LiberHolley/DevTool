@@ -32,7 +32,7 @@ Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加选项:"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "center_server\data,center_server\data\*,center_server\log,center_server\log\*"
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "center_server\data,center_server\data\*,center_server\backups,center_server\backups\*,center_server\log,center_server\log\*"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{sys}\wscript.exe"; Parameters: "//B //Nologo ""{app}\{#MyAppHiddenLauncher}"""; WorkingDir: "{app}"; Comment: "DevTool Center Server（后台运行）"
@@ -64,8 +64,9 @@ begin
            '需要查看输出时，请使用「DevTool Center Server (控制台)」。' + #13#10 +
            '管理后台: http://127.0.0.1:55666/admin/' + #13#10 +
            '默认账号: admin / 123456' + #13#10 + #13#10 +
-           '数据目录: ' + ExpandConstant('{localappdata}') + '\DevToolCenterServer\data' + #13#10 +
-           '日志目录: ' + ExpandConstant('{localappdata}') + '\DevToolCenterServer\log' + #13#10 + #13#10 +
+           'MongoDB: mongodb://127.0.0.1:27017 / DevToolCenter' + #13#10 +
+           '备份目录: ' + ExpandConstant('{localappdata}') + '\DevToolCenter\backups' + #13#10 +
+           '日志目录: ' + ExpandConstant('{localappdata}') + '\DevToolCenter\log' + #13#10 + #13#10 +
            '同时只能运行一个中心服务器实例。', mbInformation, MB_OK);
   end;
 end;

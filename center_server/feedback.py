@@ -1,14 +1,10 @@
 """用户反馈：经 SMTP 发往管理员邮箱，按发送方 ID 每日限流。"""
 
 from datetime import datetime
-from typing import Any, Optional
 
 from smtp_settings import get_settings, send_mail, smtp_ready
-from storage import load_json, update_json
+import db_repos
 
-from config import DATA_DIR
-
-FEEDBACK_USAGE_FILE = DATA_DIR / "feedback_usage.json"
 MAX_MESSAGE_LEN = 8000
 DEFAULT_DAILY_LIMIT = 10
 
@@ -38,20 +34,12 @@ def get_public_config() -> dict:
     return {"daily_limit": get_daily_limit()}
 
 
-def _load_usage() -> dict[str, Any]:
-    data = load_json(FEEDBACK_USAGE_FILE, {})
-    return data if isinstance(data, dict) else {}
-
-
-def _get_sender_usage(sender_id: str) -> dict[str, Any]:
+def _get_sender_usage(sender_id: str) -> dict:
     sender_id = (sender_id or "").strip()
     if not sender_id:
         return {"date": _today(), "count": 0}
-    usage = _load_usage()
-    entry = usage.get(sender_id)
-    if not isinstance(entry, dict):
-        return {"date": _today(), "count": 0}
-    if entry.get("date") != _today():
+    entry = db_repos.get_feedback_usage(sender_id)
+    if not entry or entry.get("date") != _today():
         return {"date": _today(), "count": 0}
     try:
         count = int(entry.get("count") or 0)
@@ -77,19 +65,8 @@ def _increment_usage(sender_id: str) -> None:
     if not sender_id:
         return
     today = _today()
-
-    def mutator(data: dict) -> dict:
-        if not isinstance(data, dict):
-            data = {}
-        entry = data.get(sender_id)
-        if not isinstance(entry, dict) or entry.get("date") != today:
-            entry = {"date": today, "count": 0}
-        entry["count"] = int(entry.get("count") or 0) + 1
-        entry["date"] = today
-        data[sender_id] = entry
-        return data
-
-    update_json(FEEDBACK_USAGE_FILE, {}, mutator)
+    usage = _get_sender_usage(sender_id)
+    db_repos.save_feedback_usage(sender_id, today, int(usage.get("count") or 0) + 1)
 
 
 def submit_feedback(

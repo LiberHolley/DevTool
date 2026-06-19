@@ -160,8 +160,8 @@ Write-Step "Write BUILD_INFO.txt"
     "Output: $OutputName"
     "Admin UI: http://127.0.0.1:55666/admin/"
     "Default admin: admin / 123456 (change after first login)"
-    "Data dir: %LOCALAPPDATA%\DevToolCenterServer\data"
-    "Log dir: %LOCALAPPDATA%\DevToolCenterServer\log"
+    "Data store: MongoDB (mongodb://127.0.0.1:27017 / DevToolCenter)"
+    "Backup dir: %LOCALAPPDATA%\DevToolCenter\backups"
     "Default: background (no window). Console: start-center-server.bat --console"
 ) | Set-Content (Join-Path $OutDir "BUILD_INFO.txt") -Encoding UTF8
 

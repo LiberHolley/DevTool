@@ -1,27 +1,51 @@
-"""中心服务器 data/ 目录备份（ZIP）。"""
+"""中心服务器 MongoDB 数据备份（按 Collection 导出 ZIP）。"""
 
+from __future__ import annotations
+
+import json
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from config import DATA_DIR
+from bson import json_util
+from bson.binary import Binary
 
-BACKUPS_DIR = DATA_DIR / "backups"
+import mongo_db
+from config import BACKUP_DIR, MONGO_DB_NAME
+
+BACKUPS_DIR = BACKUP_DIR
 BACKUP_PREFIX = "center-data-"
 BACKUP_SUFFIX = ".zip"
 
 
-def _dir_size_bytes(path: Path) -> int:
-    total = 0
-    if not path.is_dir():
-        return 0
-    for f in path.rglob("*"):
-        if f.is_file():
+def _doc_json(doc: dict) -> str:
+    return json_util.dumps(doc, ensure_ascii=False, indent=2, json_options=json_util.JSONOptions(uuid_representation=3))
+
+
+def _doc_size(doc: dict) -> int:
+    size = 0
+    for key, val in doc.items():
+        if key == "_id":
+            size += len(str(val))
+        elif isinstance(val, Binary):
+            size += len(bytes(val))
+        elif isinstance(val, (bytes, bytearray)):
+            size += len(val)
+        else:
             try:
-                total += f.stat().st_size
-            except OSError:
+                size += len(json.dumps(val, ensure_ascii=False).encode("utf-8"))
+            except (TypeError, ValueError):
                 pass
+    return size
+
+
+def _mongo_data_size_bytes() -> int:
+    mongo_db.ensure_connected()
+    total = 0
+    for _, col in mongo_db.all_export_collections():
+        for doc in col.find():
+            total += _doc_size(doc)
     return total
 
 
@@ -35,9 +59,8 @@ def validate_backup_filename(name: str) -> str:
 
 
 def create_data_backup() -> dict[str, Any]:
-    """打包整个 data/（不含 backups/ 自身），保存到 data/backups/。"""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    mongo_db.ensure_connected()
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     filename = f"{BACKUP_PREFIX}{ts}{BACKUP_SUFFIX}"
@@ -45,15 +68,34 @@ def create_data_backup() -> dict[str, Any]:
 
     file_count = 0
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for item in sorted(DATA_DIR.rglob("*")):
-            if not item.is_file():
-                continue
-            rel = item.relative_to(DATA_DIR)
-            if rel.parts and rel.parts[0] == "backups":
-                continue
-            arcname = str(Path("data") / rel).replace("\\", "/")
-            zf.write(item, arcname=arcname)
-            file_count += 1
+        for col_name, col in mongo_db.all_export_collections():
+            if col_name == mongo_db.COL_USER:
+                docs = list(col.find({}, {"avatar_data": 0}))
+                avatar_docs = list(col.find({"avatar_data": {"$exists": True}}, {"_id": 1, "avatar_data": 1}))
+            else:
+                docs = list(col.find())
+                avatar_docs = []
+
+            if docs:
+                zf.writestr(f"collections/{col_name}.json", _doc_json(docs))
+                file_count += 1
+
+            for doc in avatar_docs:
+                user_id = doc.get("_id")
+                data = doc.get("avatar_data")
+                if not user_id or data is None:
+                    continue
+                raw = bytes(data) if isinstance(data, Binary) else bytes(data)
+                zf.writestr(f"avatars/{user_id}.png", raw)
+                file_count += 1
+
+        meta = {
+            "format": "devtool-center-collections-v2",
+            "database": MONGO_DB_NAME,
+            "created_at": datetime.now().isoformat(),
+        }
+        zf.writestr("backup_meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+        file_count += 1
 
     stat = dest.stat()
     return {
@@ -97,8 +139,9 @@ def backup_file_path(filename: str) -> Path:
 def get_backup_info() -> dict[str, Any]:
     backups = list_data_backups()
     return {
-        "data_dir": str(DATA_DIR),
-        "data_size_bytes": _dir_size_bytes(DATA_DIR),
+        "data_dir": str(BACKUP_DIR),
+        "database": MONGO_DB_NAME,
+        "data_size_bytes": _mongo_data_size_bytes(),
         "backups_count": len(backups),
         "last_backup": backups[0] if backups else None,
         "backups": backups,

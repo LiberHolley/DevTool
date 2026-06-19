@@ -21,11 +21,17 @@ shift
 goto ParseArgs
 
 :ArgsDone
-if not defined CENTER_DATA_DIR (
-  set "CENTER_DATA_DIR=%LOCALAPPDATA%\DevToolCenterServer\data"
+if not defined CENTER_BACKUP_DIR (
+  set "CENTER_BACKUP_DIR=%LOCALAPPDATA%\DevToolCenter\backups"
 )
 if not defined CENTER_LOG_DIR (
-  set "CENTER_LOG_DIR=%LOCALAPPDATA%\DevToolCenterServer\log"
+  set "CENTER_LOG_DIR=%LOCALAPPDATA%\DevToolCenter\log"
+)
+if not defined CENTER_MONGO_URI (
+  set "CENTER_MONGO_URI=mongodb://127.0.0.1:27017"
+)
+if not defined CENTER_MONGO_DB (
+  set "CENTER_MONGO_DB=DevToolCenter"
 )
 
 if not exist "%PY%" (
@@ -62,7 +68,8 @@ if errorlevel 2 (
 echo [Center] DevTool Center Server ^(console mode^)
 echo [Center] Admin UI: http://127.0.0.1:%PORT%/admin/
 echo [Center] Default login: admin / 123456
-echo [Center] Data dir: %CENTER_DATA_DIR%
+echo [Center] MongoDB: %CENTER_MONGO_URI% / %CENTER_MONGO_DB%
+echo [Center] Backup dir: %CENTER_BACKUP_DIR%
 echo [Center] Log dir: %CENTER_LOG_DIR%
 echo.
 
