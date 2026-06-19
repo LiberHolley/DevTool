@@ -1,4 +1,4 @@
-"""SMTP 邮箱配置（管理后台可修改，持久化到 MongoDB）。"""
+"""SMTP 邮箱配置（管理后台可修改，持久化到 data/smtp_settings.json）。"""
 
 import smtplib
 from email.mime.text import MIMEText

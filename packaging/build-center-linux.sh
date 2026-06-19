@@ -183,7 +183,7 @@ Built at: $(date '+%Y-%m-%d %H:%M:%S')
 Output: $OUTPUT_NAME
 Admin UI: http://127.0.0.1:55666/admin/
 Default admin: admin / 123456 (change after first login)
-Data store: MongoDB (mongodb://127.0.0.1:27017 / DevToolCenter)
+Data store: JSON files in \$XDG_DATA_HOME/DevToolCenter/data (Linux) or %LOCALAPPDATA%\\DevToolCenter\\data (Windows)
 Backup dir: \$XDG_DATA_HOME/DevToolCenter/backups
 Log dir: \$XDG_DATA_HOME/DevToolCenter/log
 Default: background. Console: ./start-center-server.sh --console

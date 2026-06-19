@@ -22,7 +22,7 @@ import smtp_settings
 import mail_inbox
 import avatars
 import data_backup
-from config import CENTRAL_HOST, PORT, VERSION, BACKUP_DIR, LOG_DIR, MONGO_DB_NAME, MONGO_URI
+from config import CENTRAL_HOST, PORT, VERSION, BACKUP_DIR, DATA_DIR, LOG_DIR
 
 app = FastAPI(title="DevTool Center Server", version=VERSION)
 
@@ -550,14 +550,6 @@ def main(*, console: bool = False) -> None:
         sys.path.insert(0, str(backend_dir))
     from server_util import ensure_port_for_center_server, stop_previous_center_on_port
 
-    try:
-        import mongo_db
-        mongo_db.connect()
-    except Exception as exc:
-        print(f"错误: 无法连接 MongoDB ({MONGO_URI} / {MONGO_DB_NAME}): {exc}")
-        print("请确认 MongoDB 已启动，或通过环境变量 CENTER_MONGO_URI / CENTER_MONGO_DB 配置连接。")
-        sys.exit(1)
-
     stores.init_stores()
 
     stopped = stop_previous_center_on_port(PORT)
@@ -573,7 +565,7 @@ def main(*, console: bool = False) -> None:
 
     print(f"DevTool 中心服务器: http://{CENTRAL_HOST}:{PORT}")
     print(f"管理后台: http://{CENTRAL_HOST}:{PORT}/admin/")
-    print(f"MongoDB: {MONGO_URI} / {MONGO_DB_NAME}")
+    print(f"数据目录: {DATA_DIR}")
     print(f"备份目录: {BACKUP_DIR}")
     print(f"日志目录: {LOG_DIR}")
     if smtp_settings.smtp_ready():

@@ -64,7 +64,7 @@ begin
            '需要查看输出时，请使用「DevTool Center Server (控制台)」。' + #13#10 +
            '管理后台: http://127.0.0.1:55666/admin/' + #13#10 +
            '默认账号: admin / 123456' + #13#10 + #13#10 +
-           'MongoDB: mongodb://127.0.0.1:27017 / DevToolCenter' + #13#10 +
+           '数据目录: ' + ExpandConstant('{localappdata}') + '\DevToolCenter\data' + #13#10 +
            '备份目录: ' + ExpandConstant('{localappdata}') + '\DevToolCenter\backups' + #13#10 +
            '日志目录: ' + ExpandConstant('{localappdata}') + '\DevToolCenter\log' + #13#10 + #13#10 +
            '同时只能运行一个中心服务器实例。', mbInformation, MB_OK);

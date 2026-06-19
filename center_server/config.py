@@ -1,7 +1,6 @@
 """中心服务器配置。"""
 
 import os
-import sys
 from pathlib import Path
 
 VERSION = "0.0.1"
@@ -13,11 +12,10 @@ PORT = 55666
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CENTER_DIR = Path(__file__).resolve().parent
 APP_NAME = "DevToolCenter"
-LEGACY_DB_NAME = "DevToolCenterServer"  # 旧 MongoDB 库名，启动时自动迁移
 
+BUNDLED_DATA_DIR = CENTER_DIR / "data"
 BUNDLED_BACKUP_DIR = CENTER_DIR / "backups"
 BUNDLED_LOG_DIR = CENTER_DIR / "log"
-LEGACY_DATA_DIR = CENTER_DIR / "data"  # 仅用于一次性迁移脚本
 
 
 def _packaged_user_root() -> Path:
@@ -37,6 +35,19 @@ def is_packaged_build() -> bool:
     if (ROOT_DIR / "python" / "bin" / "python3").is_file():
         return True
     return os.environ.get("CENTER_PACKAGED", "").lower() in ("1", "true", "yes")
+
+
+def _resolve_data_dir() -> Path:
+    override = os.environ.get("CENTER_DATA_DIR", "").strip()
+    if override:
+        path = Path(override)
+    elif is_packaged_build():
+        path = _packaged_user_root() / "data"
+    else:
+        path = BUNDLED_DATA_DIR
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "avatars").mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _resolve_backup_dir() -> Path:
@@ -63,12 +74,9 @@ def _resolve_log_dir() -> Path:
     return path
 
 
+DATA_DIR = _resolve_data_dir()
 BACKUP_DIR = _resolve_backup_dir()
 LOG_DIR = _resolve_log_dir()
-
-# MongoDB — 所有环境统一；业务数据仅存于此库
-MONGO_URI = os.environ.get("CENTER_MONGO_URI", "mongodb://127.0.0.1:27017")
-MONGO_DB_NAME = os.environ.get("CENTER_MONGO_DB", APP_NAME)
 
 # 默认管理员（首次启动自动创建）
 DEFAULT_ADMIN_USERNAME = "admin"

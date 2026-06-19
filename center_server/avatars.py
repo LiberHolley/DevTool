@@ -1,4 +1,4 @@
-"""用户头像存储（MongoDB Avatar 集合）。"""
+"""用户头像存储（data/avatars/）。"""
 
 import base64
 

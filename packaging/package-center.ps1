@@ -131,7 +131,8 @@ function Write-CenterPackagingSummary {
         Write-Host ""
         Write-Host "  [$($item.Platform)]" -ForegroundColor Cyan
         if ($item.OutDir) {
-            Write-Host "    portable : $($item.OutDir)"
+            $kind = if ($item.PackageKind) { $item.PackageKind } else { "portable" }
+            Write-Host "    output   : $($item.OutDir) ($kind)"
         }
         if ($item.SetupExe) {
             Write-Host "    installer: $($item.SetupExe)"
@@ -187,10 +188,11 @@ function Build-CenterWin64 {
     }
 
     return @{
-        Platform = "win64"
-        OutDir   = $outDir
-        Archive  = $null
-        SetupExe = $setupExe
+        Platform    = "win64"
+        PackageKind = "portable"
+        OutDir      = $outDir
+        Archive     = $null
+        SetupExe    = $setupExe
     }
 }
 
@@ -203,7 +205,7 @@ function Build-CenterLinux {
     $distro = Get-OrEnsureWslDistro
     $outputName = "CenterServer-$Ver-$PlatformId"
 
-    Write-Step "[$PlatformId] Linux -> dist\$outputName (via WSL $distro)"
+    Write-Step "[$PlatformId] Linux portable -> dist\$outputName (via WSL $distro)"
 
     Invoke-WslCenterLinuxBuild `
         -RootDir $RootDir `
@@ -223,10 +225,11 @@ function Build-CenterLinux {
     }
 
     return @{
-        Platform = $PlatformId
-        OutDir   = $outDir
-        Archive  = if (Test-Path $archive) { $archive } else { $null }
-        SetupExe = $null
+        Platform    = $PlatformId
+        PackageKind = "portable"
+        OutDir      = $outDir
+        Archive     = if (Test-Path $archive) { $archive } else { $null }
+        SetupExe    = $null
     }
 }
 

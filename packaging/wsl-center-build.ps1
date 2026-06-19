@@ -231,7 +231,7 @@ function Invoke-WslCenterLinuxBuild {
     Write-Host "WSL root: $wslRoot" -ForegroundColor DarkGray
     Write-Host "WSL command: wsl $($wslArgs -join ' ')" -ForegroundColor DarkGray
     Write-Host ""
-    Write-Host "[$PlatformId] Building (first run may take 5-10 min for Python download)..." -ForegroundColor Cyan
+    Write-Host "[$PlatformId] Building Linux portable package (bundled Python)..." -ForegroundColor Cyan
     Write-Host ""
 
     $logPath = Join-Path $RootDir "dist\linux-build-$PlatformId.log"

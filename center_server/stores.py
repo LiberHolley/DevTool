@@ -23,9 +23,7 @@ import avatars
 
 
 def init_stores() -> None:
-    import mongo_db
-
-    mongo_db.init_database()
+    db_repos.migrate_bundled_data_if_needed()
     _ensure_default_admin()
 
 
