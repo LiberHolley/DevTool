@@ -9,11 +9,14 @@
 #define MyAppExeName "DevTool.exe"
 #define MyAppBatName "start-devtool.bat"
 #define MyAppLanBatName "start-devtool-lan.bat"
+#define MyAppIcon "launcher\DevTool.ico"
 
 [Setup]
 AppId={{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+SetupIconFile={#MyAppIcon}
+UninstallDisplayIcon={app}\{#MyAppExeName}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -35,23 +38,10 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "data,data\*"
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{group}\{#MyAppName} (局域网)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-l"; WorkingDir: "{app}"
-Name: "{group}\{#MyAppName} (控制台脚本)"; Filename: "{app}\{#MyAppBatName}"; WorkingDir: "{app}"; Comment: "备用 bat 启动方式"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName} (局域网)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-l"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName} (控制台)"; Filename: "{sys}\cmd.exe"; Parameters: "/k call ""{app}\{#MyAppBatName}"""; WorkingDir: "{app}"; Comment: "显示命令行窗口，便于查看日志与排错"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent shellexec
-
-[Code]
-function InitializeSetup(): Boolean;
-begin
-  if not DirExists(ExpandConstant('{#SourceDir}')) then
-  begin
-    MsgBox('未找到打包目录: ' + ExpandConstant('{#SourceDir}') + #13#10 +
-           '请先运行 packaging\build-portable.ps1', mbError, MB_OK);
-    Result := False;
-  end
-  else
-    Result := True;
-end;
+Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent shellexec runhidden

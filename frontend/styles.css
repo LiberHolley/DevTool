@@ -3473,6 +3473,26 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
 .dashboard-central-label {
   font-size: 12px;
   color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.dashboard-central-address {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-primary);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-central-address.is-muted {
+  color: var(--text-muted);
+}
+
+#dashboard-central-status {
+  flex-shrink: 0;
 }
 
 .dashboard-kv-row dt {

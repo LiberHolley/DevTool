@@ -1,6 +1,7 @@
 """与 DevTool 中心服务器通信的 HTTP 客户端。"""
 
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException
@@ -31,14 +32,35 @@ async def check_health() -> dict:
         return {"ok": False, "reachable": False, "error": str(exc)}
 
 
+def _central_address_display(base_url: str) -> dict[str, Any]:
+    parsed = urlparse(base_url.rstrip("/") or "")
+    host = (parsed.hostname or "").strip()
+    port = parsed.port
+    scheme = (parsed.scheme or "http").strip()
+    if not host:
+        return {"host": "", "port": None, "address": base_url, "base_url": base_url.rstrip("/")}
+    address = host
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        address = f"{host}:{port}"
+    return {
+        "host": host,
+        "port": port,
+        "address": address,
+        "base_url": base_url.rstrip("/"),
+    }
+
+
 async def get_status() -> dict:
-    """客户端可见的中心服务器状态（不含地址等敏感信息）。"""
+    """客户端可见的中心服务器状态（含连接地址）。"""
+    base_url = _base_url()
     health = await check_health()
     reachable = bool(health.get("ok"))
+    addr = _central_address_display(base_url)
     return {
         "enabled": True,
         "reachable": reachable,
         "status": "online" if reachable else "offline",
+        **addr,
     }
 
 

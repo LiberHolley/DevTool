@@ -22,8 +22,8 @@ if not defined DEVTOOL_DATA_DIR (
   set "DEVTOOL_DATA_DIR=%LOCALAPPDATA%\DevTool\data"
 )
 echo [DevTool] Data dir: %DEVTOOL_DATA_DIR%
+echo [DevTool] 启动后请访问 http://127.0.0.1:55555
 
-start "" "http://127.0.0.1:55555"
 "%PY%" "%MAIN%" -l %*
 
 endlocal

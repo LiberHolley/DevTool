@@ -68,19 +68,38 @@ function centralStatusBadge(reachable, checking = false) {
   return `<span class="dashboard-tag dashboard-tag-warn">${escapeHtml(label)}</span>`;
 }
 
-function renderDashboardCentralStatus(reachable, checking = false) {
-  const el = document.getElementById('dashboard-central-status');
-  if (!el) return;
-  el.innerHTML = centralStatusBadge(reachable, checking);
+function renderDashboardCentralStatus(status, checking = false) {
+  const statusEl = document.getElementById('dashboard-central-status');
+  const addrEl = document.getElementById('dashboard-central-address');
+  if (!statusEl) return;
+
+  const reachable = !!status?.reachable;
+  statusEl.innerHTML = centralStatusBadge(reachable, checking);
+
+  if (addrEl) {
+    const address = (status?.address || status?.host || '').trim();
+    if (checking) {
+      addrEl.textContent = typeof t === 'function' ? t('dashboard.centralChecking', '检测中…') : '检测中…';
+      addrEl.classList.add('is-muted');
+    } else if (address) {
+      addrEl.textContent = address;
+      addrEl.title = status?.base_url || address;
+      addrEl.classList.remove('is-muted');
+    } else {
+      addrEl.textContent = '—';
+      addrEl.title = '';
+      addrEl.classList.add('is-muted');
+    }
+  }
 }
 
 async function loadDashboardCentralStatus() {
   renderDashboardCentralStatus(null, true);
   try {
     const status = await api('/central/status');
-    renderDashboardCentralStatus(!!status?.reachable, false);
+    renderDashboardCentralStatus(status, false);
   } catch {
-    renderDashboardCentralStatus(false, false);
+    renderDashboardCentralStatus({ reachable: false }, false);
   }
 }
 

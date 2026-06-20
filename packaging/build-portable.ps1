@@ -170,7 +170,8 @@ Write-Step "写入版本信息"
 ) | Set-Content (Join-Path $OutDir "BUILD_INFO.txt") -Encoding UTF8
 
 Write-Host "构建完成: $OutDir" -ForegroundColor Green
-Write-Host "测试: 双击 $OutDir\DevTool.exe" -ForegroundColor Green
+Write-Host "测试: 双击 $OutDir\DevTool.exe（无窗口）" -ForegroundColor Green
+Write-Host "调试: $OutDir\start-devtool.bat 或 DevTool.exe --console" -ForegroundColor Green
 Write-Host "局域网: 运行 DevTool.exe -l，或双击 start-devtool-lan.bat" -ForegroundColor Green
 Write-Host "备用: start-devtool.bat（高级用户）" -ForegroundColor DarkGray
 Write-Host "下一步: 运行 packaging\package.ps1 生成 zip 与安装包" -ForegroundColor Yellow

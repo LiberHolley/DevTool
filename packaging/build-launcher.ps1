@@ -32,13 +32,25 @@ if (-not $Csc) {
     throw "未找到 csc.exe。请确认已安装 .NET Framework 4.x（Windows 通常自带）。"
 }
 
-& $Csc `
-    /nologo `
-    /target:exe `
-    /platform:anycpu `
-    /optimize+ `
-    /out:$OutExe `
-    $CsPath
+$IconPath = Join-Path $PackagingDir "launcher\DevTool.ico"
+if (-not (Test-Path $IconPath)) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PackagingDir "launcher\generate-icon.ps1")
+}
+
+$CscArgs = @(
+    "/nologo",
+    "/target:winexe",
+    "/platform:anycpu",
+    "/optimize+",
+    "/reference:System.Windows.Forms.dll",
+    "/reference:System.Drawing.dll",
+    "/out:$OutExe"
+)
+if (Test-Path $IconPath) {
+    $CscArgs += "/win32icon:$IconPath"
+}
+
+& $Csc @CscArgs $CsPath
 
 if ($LASTEXITCODE -ne 0) {
     throw "DevTool.exe 编译失败 (exit $LASTEXITCODE)"

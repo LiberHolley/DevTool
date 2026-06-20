@@ -43,18 +43,6 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{sys}\wscript.exe"; Parameters: "
 Filename: "{sys}\wscript.exe"; Parameters: "//B //Nologo ""{app}\{#MyAppHiddenLauncher}"""; WorkingDir: "{app}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent runhidden
 
 [Code]
-function InitializeSetup(): Boolean;
-begin
-  if not DirExists(ExpandConstant('{#SourceDir}')) then
-  begin
-    MsgBox('未找到打包目录: ' + ExpandConstant('{#SourceDir}') + #13#10 +
-           '请先运行 packaging\build-center-portable.ps1 或 package-center.bat', mbError, MB_OK);
-    Result := False;
-  end
-  else
-    Result := True;
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and not WizardSilent() then
