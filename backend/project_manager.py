@@ -235,8 +235,9 @@ def create_project(
 
     data_layout.ensure_project_dir(project["id"])
     board_manager.ensure_default_board(project["id"])
+    ensure_project_workspace(project["id"])
 
-    return _enrich_project(project)
+    return _enrich_project(_get_project(project["id"]))
 
 
 def update_project(
@@ -597,13 +598,39 @@ def remove_cursor_folder(project_id: str, folder_id: str) -> dict:
     raise HTTPException(404, "项目不存在")
 
 
-def get_default_cwd(project_id: str) -> str:
+def ensure_project_workspace(project_id: str) -> str:
+    """Ensure project has a usable workspace; auto-create managed folder when unset."""
     project = _get_project(project_id)
-    cwd = project.get("config", {}).get("default_cwd") or project.get("path") or ""
-    if not cwd:
-        raise HTTPException(400, "请先在项目详细配置中设置项目路径")
-    resolved = Path(cwd).resolve()
-    if resolved.is_dir():
-        return str(resolved)
-    raise HTTPException(400, "项目工作目录无效")
+    cfg = project.get("config", DEFAULT_CONFIG)
+    cwd_raw = (cfg.get("default_cwd") or project.get("path") or "").strip()
+
+    if cwd_raw:
+        try:
+            resolved = Path(cwd_raw).resolve()
+            if resolved.is_dir():
+                return str(resolved)
+        except OSError:
+            pass
+
+    workspace = data_layout.project_dir(project_id) / "workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    workspace_str = str(workspace.resolve())
+
+    projects = _load_projects()
+    for item in projects:
+        if item["id"] != project_id:
+            continue
+        merged = dict(item.get("config", DEFAULT_CONFIG))
+        if merged.get("default_cwd") != workspace_str:
+            merged["default_cwd"] = workspace_str
+            item["config"] = merged
+            item["updated_at"] = datetime.now().isoformat()
+            _save_projects(projects)
+        break
+
+    return workspace_str
+
+
+def get_default_cwd(project_id: str) -> str:
+    return ensure_project_workspace(project_id)
 

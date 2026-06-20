@@ -3585,7 +3585,12 @@ async function refreshCodeGitStatus() {
     return;
   }
   try {
-    const st = await api(`/projects/${projectId}/git/status`);
+    const st = await api(`/projects/${projectId}/git/status?optional=1`);
+    if (!st.available) {
+      btn.textContent = '⎇ —';
+      btn.title = '无 Git 仓库';
+      return;
+    }
     if (st.clean) {
       btn.textContent = `⎇ ${st.branch || 'main'} ✓`;
       btn.title = '工作区干净';

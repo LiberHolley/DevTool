@@ -40,6 +40,7 @@ import user_manager
 import ui_state
 import netassist_manager
 import everything_search
+import vscode_server
 import request_scope
 import lan_access
 import backup_manager
@@ -623,7 +624,7 @@ def health(request: Request):
         "status": "ok",
         "version": app_config.get_version(),
         "app_name": app_config.get_app_name(),
-        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist", "everything", "taskmgr", "dbmgr"],
+        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist", "everything", "taskmgr", "dbmgr", "vscode"],
         "active_user": active,
         "requires_login": not user_id,
         "lan": lan_access.get_status(),
@@ -1604,6 +1605,33 @@ async def netassist_websocket(
         request_scope.clear_user()
 
 
+def _resolve_vscode_workspace() -> Optional[str]:
+    project = project_manager.get_active_project()
+    if not project:
+        return None
+    return project_manager.ensure_project_workspace(project["id"])
+
+
+@app.get("/api/vscode/status")
+def vscode_status(
+    ensure: bool = Query(False, description="未运行时尝试启动 VS Code 服务"),
+    auto_start: bool = Query(True, description="进入页面时自动启动"),
+):
+    workspace = _resolve_vscode_workspace()
+    return vscode_server.get_status(workspace=workspace, ensure=ensure, auto_start=auto_start)
+
+
+@app.post("/api/vscode/start")
+def vscode_start():
+    workspace = _resolve_vscode_workspace()
+    return vscode_server.ensure_started(workspace)
+
+
+@app.post("/api/vscode/stop")
+def vscode_stop():
+    return vscode_server.stop()
+
+
 @app.get("/api/everything/status")
 def everything_status(
     ensure: bool = Query(False, description="自动安装并启动 Everything"),
@@ -2353,7 +2381,13 @@ def project_cursor_folders_remove(project_id: str, folder_id: str):
 
 
 @app.get("/api/projects/{project_id}/git/status")
-def project_git_status(project_id: str, repo_id: Optional[str] = None):
+def project_git_status(
+    project_id: str,
+    repo_id: Optional[str] = None,
+    optional: bool = Query(False, description="无 Git 仓库时返回 available=false 而非 400"),
+):
+    if optional:
+        return git_manager.get_status_optional(project_id, repo_id)
     return git_manager.get_status(project_id, repo_id)
 
 

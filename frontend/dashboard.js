@@ -471,7 +471,11 @@ async function loadDashboardGitStatus(project) {
     return;
   }
   try {
-    const st = await api(`/projects/${project.id}/git/status`);
+    const st = await api(`/projects/${project.id}/git/status?optional=1`);
+    if (!st.available) {
+      el.textContent = '无仓库或非 Git 项目';
+      return;
+    }
     if (st.clean) {
       el.innerHTML = '<span class="dashboard-tag dashboard-tag-ok">干净</span>';
       return;

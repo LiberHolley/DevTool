@@ -81,6 +81,24 @@ def get_status(project_id: str, repo_id: Optional[str] = None) -> dict:
     }
 
 
+def get_status_optional(project_id: str, repo_id: Optional[str] = None) -> dict:
+    """Like get_status but returns 200-friendly payload when Git is unavailable."""
+    try:
+        data = get_status(project_id, repo_id)
+        return {"available": True, **data}
+    except HTTPException as exc:
+        reason = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return {
+            "available": False,
+            "reason": reason,
+            "branch": "",
+            "staged": [],
+            "unstaged": [],
+            "untracked": [],
+            "clean": True,
+        }
+
+
 def _parse_status(x: str, y: str) -> str:
     codes = {x, y}
     if "?" in codes:

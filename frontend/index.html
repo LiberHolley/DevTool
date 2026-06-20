@@ -221,6 +221,10 @@
         <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M4 17l5.5-5.5L4 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 17h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
         <span data-i18n="nav.terminal">终端</span>
       </button>
+      <button type="button" class="nav-item" data-page="vscode" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M15.5 3.5L20.5 7.5L9 19H4V14L15.5 3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 6L18 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.vscode">VS Code</span>
+      </button>
     </nav>
 
     <div class="sidebar-section-divider" aria-hidden="true"></div>
@@ -629,6 +633,38 @@
             </aside>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VS Code (OpenVSCode Server iframe) -->
+    <section id="page-vscode" class="page page-vscode">
+      <div class="vscode-page-shell">
+        <header class="vscode-page-header">
+          <div class="vscode-page-title">
+            <h2 data-i18n="nav.vscode">VS Code</h2>
+            <span id="vscode-workspace-path" class="vscode-workspace-path" title=""></span>
+          </div>
+          <div class="vscode-page-actions">
+            <span id="vscode-status-text" class="vscode-status-text"></span>
+            <button type="button" id="vscode-reload-btn" class="btn btn-sm btn-ghost" data-i18n="vscode.reload">重新加载</button>
+            <button type="button" id="vscode-open-external-btn" class="btn btn-sm btn-ghost" data-i18n="vscode.openExternal">新窗口打开</button>
+          </div>
+        </header>
+        <div id="vscode-loading" class="vscode-loading hidden">
+          <p data-i18n="vscode.starting">正在启动 VS Code…</p>
+        </div>
+        <div id="vscode-error" class="vscode-error hidden">
+          <div class="vscode-error-card">
+            <h3 id="vscode-error-message" data-i18n="vscode.error">无法加载 VS Code</h3>
+            <p id="vscode-error-details" class="vscode-error-details"></p>
+            <p id="vscode-error-hint" class="vscode-error-hint hidden"></p>
+            <a id="vscode-download-link" class="vscode-error-link hidden" href="https://github.com/gitpod-io/openvscode-server/releases/download/openvscode-server-v1.96.4/openvscode-server-v1.96.4-linux-x64.tar.gz" target="_blank" rel="noopener noreferrer" data-i18n="vscode.download">下载 OpenVSCode Server (Linux x64)</a>
+            <button type="button" id="vscode-retry-btn" class="btn btn-primary" data-i18n="vscode.retry">重试</button>
+          </div>
+        </div>
+        <div id="vscode-frame-wrap" class="vscode-frame-wrap hidden">
+          <iframe id="vscode-iframe" class="vscode-iframe" title="VS Code" allow="clipboard-read; clipboard-write"></iframe>
         </div>
       </div>
     </section>
@@ -1529,7 +1565,7 @@
   </main>
   <script>
     (function () {
-      var VALID = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
+      var VALID = ['dashboard', 'guide', 'terminal', 'files', 'code', 'vscode', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
       var page = localStorage.getItem('devtools_active_page');
       if (page === 'cursor') page = 'code';
       if (!VALID.includes(page)) page = 'dashboard';
@@ -2801,20 +2837,21 @@
   <script src="vendor/xterm/xterm.min.js"></script>
   <script src="vendor/xterm/addon-fit.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
-  <script src="app.js?v=59"></script>
+  <script src="app.js?v=61"></script>
   <script src="dialog.js?v=1"></script>
   <script src="lan_gate.js?v=1"></script>
   <script src="command_palette.js?v=1"></script>
   <script src="ui-state.js?v=7"></script>
-  <script src="i18n.js?v=29"></script>
+  <script src="i18n.js?v=34"></script>
   <script src="contextmenu.js?v=4"></script>
   <script src="settings.js?v=29"></script>
   <script src="users.js?v=33"></script>
   <script src="subtabs.js?v=27"></script>
-  <script src="projects.js?v=31"></script>
+  <script src="projects.js?v=32"></script>
   <script src="files.js?v=43"></script>
   <script src="workspace-explorer.js?v=3"></script>
-  <script src="cursor.js?v=48"></script>
+  <script src="cursor.js?v=49"></script>
+  <script src="vscode.js?v=5"></script>
   <script src="chatgpt.js?v=5"></script>
   <script src="dbmgr.js?v=4"></script>
   <script src="netassist.js?v=1"></script>
@@ -2832,7 +2869,7 @@
   <script src="boards.js?v=30"></script>
   <script src="central.js?v=1"></script>
   <script src="feedback.js?v=1"></script>
-  <script src="dashboard.js?v=10"></script>
+  <script src="dashboard.js?v=11"></script>
   <script src="system.js?v=2"></script>
   <script src="apps.js?v=41"></script>
   <script src="hotkeys.js?v=4"></script>

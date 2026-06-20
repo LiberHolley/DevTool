@@ -4,7 +4,7 @@ const LAST_USER_ID_KEY = 'devtools_last_user_id';
 const DEVICE_LOGIN_USERS_KEY = 'devtools_device_login_users';
 const DEVICE_LOGIN_USERS_MAX = 30;
 
-const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'dbmgr', 'netassist', 'everything', 'computer', 'taskmgr', 'knowledge'];
+const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'vscode', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'dbmgr', 'netassist', 'everything', 'computer', 'taskmgr', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
@@ -61,7 +61,7 @@ function initMobileLayout() {
   document.body.classList.toggle('layout-compact', isMobileLayout());
   updateSidebarBackdrop();
 }
-const DEFAULT_NAV_ORDER = ['apps', 'boards', 'notes', 'files', 'code', 'repos', 'terminal'];
+const DEFAULT_NAV_ORDER = ['apps', 'boards', 'notes', 'files', 'code', 'repos', 'terminal', 'vscode'];
 const PINNED_NAV_PAGES = ['apps'];
 const REORDERABLE_NAV_ORDER = DEFAULT_NAV_ORDER.filter((p) => !PINNED_NAV_PAGES.includes(p));
 const DEFAULT_GLOBAL_NAV_ORDER = ['chatgpt', 'knowledge', 'vault'];
@@ -251,9 +251,19 @@ function switchPage(name, options = {}) {
     if (typeof teardownNetAssistPage === 'function') teardownNetAssistPage();
   }
 
+  const vscodePage = document.getElementById('page-vscode');
+  if (vscodePage?.classList.contains('active') && name !== 'vscode') {
+    if (typeof teardownVscodePage === 'function') teardownVscodePage();
+  }
+
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-  document.getElementById('page-' + name).classList.add('active');
+  const pageEl = document.getElementById('page-' + name);
+  if (!pageEl) {
+    console.warn('[DevTool] 页面不存在:', name);
+    return;
+  }
+  pageEl.classList.add('active');
   const navBtn = document.querySelector(`[data-page="${name}"]`);
   if (navBtn) navBtn.classList.add('active');
   const logoBtn = document.getElementById('sidebar-logo-btn');
@@ -283,6 +293,7 @@ function switchPage(name, options = {}) {
   if (name === 'terminal') initTerminalPage();
   if (name === 'files') initFilesPage();
   if (name === 'code') initCodePage();
+  if (name === 'vscode' && typeof initVscodePage === 'function') initVscodePage();
   if (name === 'chatgpt') initChatGptPage();
   if (name === 'netassist') initNetAssistPage();
   if (name === 'dbmgr') initDbmgrPage();
@@ -362,6 +373,12 @@ function getNavOrder() {
     if (ci !== -1 && ri !== -1 && ri < ci) {
       deduped.splice(ri, 1);
       deduped.splice(deduped.indexOf('code') + 1, 0, 'repos');
+    }
+    const ti = deduped.indexOf('terminal');
+    if (ti !== -1 && !deduped.includes('vscode')) {
+      deduped.splice(ti + 1, 0, 'vscode');
+    } else if (!deduped.includes('vscode')) {
+      deduped.push('vscode');
     }
     return [...PINNED_NAV_PAGES, ...deduped];
   };

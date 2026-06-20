@@ -6,7 +6,7 @@ const PRESET_COLORS = [
 ];
 
 /** 依赖当前项目的侧边栏页面（不含启动台、概览、使用指南及密码库等全局功能） */
-const PROJECT_PAGES = ['terminal', 'files', 'code', 'repos', 'boards', 'notes'];
+const PROJECT_PAGES = ['terminal', 'files', 'code', 'vscode', 'repos', 'boards', 'notes'];
 
 function isPageAllowedWithoutProject(pageId) {
   return Boolean(pageId) && !isProjectRequiredPage(pageId);
@@ -169,6 +169,9 @@ function refreshAllForActiveProject() {
   }
   if (activePage?.id === 'page-code') {
     if (typeof refreshCodePage === 'function') refreshCodePage();
+  }
+  if (activePage?.id === 'page-vscode') {
+    if (typeof reloadVscodeForProject === 'function') reloadVscodeForProject();
   }
   if (typeof refreshTerminalTabs === 'function') {
     refreshTerminalTabs();
@@ -422,6 +425,7 @@ projectsReady.then(() => {
   if (typeof updateDashboard === 'function') updateDashboard();
 }).catch((e) => console.error('项目初始化失败:', e));
 
+window.getActiveProject = getActiveProject;
 window.hasActiveProjects = hasActiveProjects;
 window.isProjectRequiredPage = isProjectRequiredPage;
 window.isPageAllowedWithoutProject = isPageAllowedWithoutProject;

@@ -897,6 +897,8 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .nav-item {
@@ -2689,6 +2691,126 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   flex: 1;
   min-height: 0;
   padding: 0;
+}
+
+.page-vscode.active {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+.vscode-page-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-primary);
+}
+
+.vscode-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.vscode-page-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vscode-page-title h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.vscode-workspace-path {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vscode-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vscode-status-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vscode-loading,
+.vscode-error {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 24px;
+}
+
+.vscode-error-card {
+  max-width: 520px;
+  padding: 20px 24px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.vscode-error-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.vscode-error-details {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.vscode-error-hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.vscode-error-link {
+  display: inline-block;
+  margin: 0 12px 12px 0;
+  font-size: 13px;
+}
+
+.vscode-frame-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.vscode-iframe {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #1e1e1e;
 }
 
 .page-vault.active {
