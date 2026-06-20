@@ -402,59 +402,131 @@ def search_installed(query: str = "", limit: int = 200) -> list[dict]:
     return filtered[:limit]
 
 
+def _pick_path_dialog_windows(kind: str) -> dict:
+    """Windows 原生对话框（便携版嵌入式 Python 无 tkinter）。"""
+    if kind == "folder":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$d.Description = '选择文件夹'; "
+            "$d.ShowNewFolderButton = $true; "
+            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
+            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "  Write-Output $d.SelectedPath "
+            "}"
+        )
+    elif kind == "file":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$d.Filter = '所有文件|*.*'; "
+            "$d.Multiselect = $false; "
+            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
+            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "  Write-Output $d.FileName "
+            "}"
+        )
+    else:
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$d.Filter = '可执行文件|*.exe|快捷方式|*.lnk|所有文件|*.*'; "
+            "$d.Multiselect = $false; "
+            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
+            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "  Write-Output $d.FileName "
+            "}"
+        )
+
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-Sta", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(408, "选择对话框超时")
+    except Exception as e:
+        raise HTTPException(500, f"无法打开选择对话框: {e}")
+
+    if result.returncode != 0 and result.stderr:
+        err = result.stderr.strip()
+        if err:
+            raise HTTPException(500, err)
+
+    path = (result.stdout or "").strip()
+    if not path:
+        return {"path": None, "cancelled": True}
+
+    if not Path(path).exists():
+        raise HTTPException(400, f"路径不存在: {path}")
+
+    return {"path": path, "cancelled": False}
+
+
+def _pick_path_dialog_tkinter(kind: str) -> dict:
+    """非 Windows 或开发环境：tkinter 文件/文件夹选择。"""
+    if kind == "folder":
+        script = (
+            "import tkinter as tk; from tkinter import filedialog; "
+            "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
+            "p=filedialog.askdirectory(); print(p or '')"
+        )
+    elif kind == "file":
+        script = (
+            "import tkinter as tk; from tkinter import filedialog; "
+            "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
+            "p=filedialog.askopenfilename("
+            "filetypes=[('所有文件','*.*')]"
+            "); print(p or '')"
+        )
+    else:
+        script = (
+            "import tkinter as tk; from tkinter import filedialog; "
+            "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
+            "p=filedialog.askopenfilename("
+            "filetypes=[('可执行文件','*.exe'),('快捷方式','*.lnk'),('所有文件','*.*')]"
+            "); print(p or '')"
+        )
+
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(408, "选择对话框超时")
+    except Exception as e:
+        raise HTTPException(500, f"无法打开选择对话框: {e}")
+
+    if result.returncode != 0 and result.stderr:
+        raise HTTPException(500, result.stderr.strip())
+
+    path = result.stdout.strip()
+    if not path:
+        return {"path": None, "cancelled": True}
+
+    if not Path(path).exists():
+        raise HTTPException(400, f"路径不存在: {path}")
+
+    return {"path": path, "cancelled": False}
+
+
 def pick_path_dialog(kind: str = "exe") -> dict:
-    """Open native file/folder picker via subprocess (Windows tkinter)."""
+    """Open native file/folder picker (Windows: PowerShell; others: tkinter)."""
     if not _pick_dialog_lock.acquire(blocking=False):
         return {"path": None, "cancelled": True}
 
     try:
-        if kind == "folder":
-            script = (
-                "import tkinter as tk; from tkinter import filedialog; "
-                "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
-                "p=filedialog.askdirectory(); print(p or '')"
-            )
-        elif kind == "file":
-            script = (
-                "import tkinter as tk; from tkinter import filedialog; "
-                "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
-                "p=filedialog.askopenfilename("
-                "filetypes=[('所有文件','*.*')]"
-                "); print(p or '')"
-            )
-        else:
-            script = (
-                "import tkinter as tk; from tkinter import filedialog; "
-                "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
-                "p=filedialog.askopenfilename("
-                "filetypes=[('可执行文件','*.exe'),('快捷方式','*.lnk'),('所有文件','*.*')]"
-                "); print(p or '')"
-            )
-
-        try:
-            result = subprocess.run(
-                [sys.executable, "-c", script],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                encoding="utf-8",
-                errors="replace",
-            )
-        except subprocess.TimeoutExpired:
-            raise HTTPException(408, "选择对话框超时")
-        except Exception as e:
-            raise HTTPException(500, f"无法打开选择对话框: {e}")
-
-        if result.returncode != 0 and result.stderr:
-            raise HTTPException(500, result.stderr.strip())
-
-        path = result.stdout.strip()
-        if not path:
-            return {"path": None, "cancelled": True}
-
-        if not Path(path).exists():
-            raise HTTPException(400, f"路径不存在: {path}")
-
-        return {"path": path, "cancelled": False}
+        if sys.platform == "win32":
+            return _pick_path_dialog_windows(kind)
+        return _pick_path_dialog_tkinter(kind)
     finally:
         _pick_dialog_lock.release()
