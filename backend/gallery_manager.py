@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import HTTPException
 
 from file_manager import IMAGE_EXTS, list_directory_entries, should_skip_file_listing
+from gallery_media_meta import lookup_file_meta, media_index_summary, scan_album_media
 from request_scope import get_user_data_dir, get_user_id
 
 PBKDF2_ITERATIONS = 600000
@@ -34,6 +35,7 @@ GALLERY_MEDIA_EXTS = set(IMAGE_EXTS) | {
 
 _sessions: dict[str, dict[str, Any]] = {}
 _lock = threading.Lock()
+_scan_lock = threading.Lock()
 
 
 def _gallery_file() -> Path:
@@ -231,6 +233,67 @@ def change_master_password(token: str, old_password: str, new_password: str) -> 
     return {"changed": True}
 
 
+def _public_album(album: dict) -> dict:
+    return {
+        "id": album["id"],
+        "name": album["name"],
+        "root_path": album["root_path"],
+        "created_at": album.get("created_at"),
+        "updated_at": album.get("updated_at"),
+        "media_index": media_index_summary(album.get("media_index")),
+    }
+
+
+def _start_album_media_scan(token: str, album_id: str) -> None:
+    def _run() -> None:
+        try:
+            session = _touch_session(token)
+            album = _find_album(session, album_id)
+            root = Path(album["root_path"]).resolve()
+            with _scan_lock:
+                album["media_index"] = {
+                    "scan_status": "scanning",
+                    "scanned_at": album.get("media_index", {}).get("scanned_at"),
+                    "files": (album.get("media_index") or {}).get("files") or {},
+                }
+                _persist_session(token)
+            existing = (album.get("media_index") or {}).get("files") or {}
+            index = scan_album_media(root, existing)
+            session = _touch_session(token)
+            album = _find_album(session, album_id)
+            album["media_index"] = index
+            album["updated_at"] = datetime.now().isoformat()
+            _persist_session(token)
+        except Exception:
+            try:
+                session = _touch_session(token)
+                album = _find_album(session, album_id)
+                idx = album.setdefault("media_index", {"files": {}})
+                idx["scan_status"] = "error"
+                _persist_session(token)
+            except Exception:
+                pass
+
+    threading.Thread(
+        target=_run,
+        daemon=True,
+        name=f"gallery-scan-{album_id[:8]}",
+    ).start()
+
+
+def _attach_entry_dimensions(album: dict, root: Path, entry: dict) -> dict:
+    if entry.get("is_dir"):
+        return entry
+    path = Path(entry["path"])
+    meta = lookup_file_meta(album, root, path)
+    if not meta:
+        return entry
+    out = {**entry}
+    out["width"] = int(meta.get("w") or 0)
+    out["height"] = int(meta.get("h") or 0)
+    return out
+
+
 def _find_album(session: dict, album_id: str) -> dict:
     for album in session["gallery"].get("albums", []):
         if album["id"] == album_id:
@@ -261,16 +324,7 @@ def _normalize_album(album: dict) -> dict:
 def list_albums(token: str) -> list[dict]:
     session = _touch_session(token)
     albums = session["gallery"].get("albums", [])
-    return [
-        {
-            "id": a["id"],
-            "name": a["name"],
-            "root_path": a["root_path"],
-            "created_at": a.get("created_at"),
-            "updated_at": a.get("updated_at"),
-        }
-        for a in albums
-    ]
+    return [_public_album(a) for a in albums]
 
 
 def create_album(token: str, body: dict) -> dict:
@@ -281,14 +335,17 @@ def create_album(token: str, body: dict) -> dict:
         if album.get("name", "").lower() == name.lower() and name:
             raise HTTPException(400, f"图库「{name}」已存在")
     entry = _normalize_album(body)
+    entry["media_index"] = {"scan_status": "pending", "files": {}}
     albums.append(entry)
     _persist_session(token)
-    return entry
+    _start_album_media_scan(token, entry["id"])
+    return _public_album(entry)
 
 
 def update_album(token: str, album_id: str, body: dict) -> dict:
     session = _touch_session(token)
     album = _find_album(session, album_id)
+    rescan = False
     if "name" in body and body["name"] is not None:
         name = body["name"].strip()
         if not name:
@@ -301,10 +358,28 @@ def update_album(token: str, album_id: str, body: dict) -> dict:
         root_path = Path(body["root_path"].strip()).resolve()
         if not root_path.exists() or not root_path.is_dir():
             raise HTTPException(400, "根目录必须是存在的文件夹")
-        album["root_path"] = str(root_path)
+        if str(root_path) != album.get("root_path"):
+            album["root_path"] = str(root_path)
+            album["media_index"] = {"scan_status": "pending", "files": {}}
+            rescan = True
     album["updated_at"] = datetime.now().isoformat()
     _persist_session(token)
-    return album
+    if rescan:
+        _start_album_media_scan(token, album_id)
+    return _public_album(album)
+
+
+def rescan_album(token: str, album_id: str) -> dict:
+    session = _touch_session(token)
+    album = _find_album(session, album_id)
+    album["media_index"] = {
+        "scan_status": "pending",
+        "files": (album.get("media_index") or {}).get("files") or {},
+    }
+    album["updated_at"] = datetime.now().isoformat()
+    _persist_session(token)
+    _start_album_media_scan(token, album_id)
+    return _public_album(album)
 
 
 def delete_album(token: str, album_id: str) -> dict:
@@ -338,6 +413,10 @@ def _resolve_album_path(album: dict, relative: str = "") -> Path:
 def browse_album(token: str, album_id: str, relative: str = "") -> dict:
     session = _touch_session(token)
     album = _find_album(session, album_id)
+    if not album.get("media_index"):
+        album["media_index"] = {"scan_status": "pending", "files": {}}
+        _persist_session(token)
+        _start_album_media_scan(token, album_id)
     root = Path(album["root_path"]).resolve()
     target = _resolve_album_path(album, relative)
     if not target.is_dir():
@@ -349,6 +428,8 @@ def browse_album(token: str, album_id: str, relative: str = "") -> dict:
         raise HTTPException(403, f"无权限访问: {target}")
 
     entries: list[dict[str, Any]] = []
+    meta_dirty = False
+    before_count = len((album.get("media_index") or {}).get("files") or {})
     for entry in raw_entries:
         path = Path(entry["path"])
         if should_skip_file_listing(path):
@@ -359,7 +440,15 @@ def browse_album(token: str, album_id: str, relative: str = "") -> dict:
         if _is_gallery_media(path):
             ext = path.suffix.lower()
             kind = "image" if ext in IMAGE_EXTS else ("video" if ext != ".pdf" else "pdf")
-            entries.append({**entry, "kind": kind})
+            enriched = _attach_entry_dimensions(album, root, {**entry, "kind": kind})
+            entries.append(enriched)
+
+    after_count = len((album.get("media_index") or {}).get("files") or {})
+    if after_count > before_count:
+        meta_dirty = True
+    if meta_dirty:
+        album["updated_at"] = datetime.now().isoformat()
+        _persist_session(token)
 
     rel_current = target.relative_to(root).as_posix() if target != root else ""
     parent_rel = ""
@@ -374,5 +463,6 @@ def browse_album(token: str, album_id: str, relative: str = "") -> dict:
         "path": str(target),
         "relative": rel_current,
         "parent_relative": parent_rel if target != root else None,
+        "media_index": media_index_summary(album.get("media_index")),
         "entries": entries,
     }

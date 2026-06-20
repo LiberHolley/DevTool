@@ -2742,6 +2742,11 @@ def gallery_delete_album(album_id: str, token: str = Header(alias="X-Gallery-Tok
     return gallery_manager.delete_album(token, album_id)
 
 
+@app.post("/api/gallery/albums/{album_id}/rescan")
+def gallery_rescan_album(album_id: str, token: str = Header(alias="X-Gallery-Token")):
+    return gallery_manager.rescan_album(token, album_id)
+
+
 @app.get("/api/gallery/browse")
 def gallery_browse(
     album_id: str,

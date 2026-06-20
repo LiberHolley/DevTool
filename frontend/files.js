@@ -964,7 +964,7 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
   const maxConcurrent = lazyOnly ? 2 : (viewMode === 'masonry' ? 3 : 4);
   let activeLoads = 0;
   const thumbPriorityQueue = [];
-  let scheduleMasonryAfterQueue = viewMode === 'masonry' && !lazyOnly;
+  let scheduleMasonryAfterQueue = viewMode === 'masonry';
 
   const enqueueThumbLoad = (data) => {
     if (data.item.dataset.thumbLoaded === '1' || data.item.dataset.thumbLoading === '1') return;
@@ -1752,8 +1752,14 @@ function buildFileItemHtml(entry, viewMode, orderIndex = 0) {
 
   if (mode === 'masonry') {
     const visual = entrySupportsVisualThumbnail(entry);
-    return `<div class="file-item file-item-masonry${visual ? ' file-item-masonry-visual' : ''}${lockedClass}" ${dataAttrs}>
-      <div class="file-thumb-wrap file-thumb-masonry${visual ? ' file-thumb-masonry-visual' : ''}" aria-hidden="true">
+    const w = Number(entry.width) || 0;
+    const h = Number(entry.height) || 0;
+    const hasAspect = visual && w > 0 && h > 0;
+    const aspectAttr = hasAspect ? ` data-aspect-w="${w}" data-aspect-h="${h}"` : '';
+    const aspectStyle = hasAspect ? ` style="aspect-ratio:${w} / ${h}"` : '';
+    const aspectClass = hasAspect ? ' file-thumb-masonry-has-aspect' : '';
+    return `<div class="file-item file-item-masonry${visual ? ' file-item-masonry-visual' : ''}${lockedClass}" ${dataAttrs}${aspectAttr}>
+      <div class="file-thumb-wrap file-thumb-masonry${visual ? ' file-thumb-masonry-visual' : ''}${aspectClass}"${aspectStyle} aria-hidden="true">
         <img class="file-thumb-img" alt="" hidden>
         <span class="file-glyph-fallback ${entry.is_dir ? 'dir' : ''}${visual ? ' file-masonry-placeholder' : ''}">${visual ? '' : glyph}</span>
       </div>

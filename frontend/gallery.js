@@ -313,6 +313,8 @@ function galleryEntryAsFile(entry) {
     is_dir: entry.kind === 'dir' || entry.is_dir,
     size: entry.size,
     modified: entry.modified,
+    width: entry.width,
+    height: entry.height,
   };
 }
 

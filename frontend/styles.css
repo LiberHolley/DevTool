@@ -5079,6 +5079,27 @@ body.files-preview-resizing {
   animation: file-masonry-shimmer 1.2s ease-in-out infinite;
 }
 
+.file-thumb-masonry-has-aspect {
+  display: block;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+.file-thumb-masonry-has-aspect .file-masonry-placeholder {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  width: auto;
+  height: auto;
+  display: block;
+}
+
+.file-thumb-masonry-has-aspect .file-thumb-img:not([hidden]) {
+  position: relative;
+  z-index: 1;
+}
+
 .file-thumb-masonry-visual .file-masonry-placeholder.hidden {
   display: none;
 }
