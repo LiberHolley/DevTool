@@ -2,9 +2,9 @@
 ; Run packaging\build-center-portable.ps1 first, or use package-center.bat
 
 #define MyAppName "DevTool Center Server"
-#define MyAppVersion "0.0.1"
+#define MyAppVersion "0.0.2"
 #define MyAppPublisher "DevTool"
-#define SourceDir "..\dist\CenterServer-0.0.1-win64"
+#define SourceDir "..\dist\CenterServer-0.0.2-win64"
 #define MyAppExeName "start-center-server.bat"
 #define MyAppHiddenLauncher "start-center-server-hidden.vbs"
 

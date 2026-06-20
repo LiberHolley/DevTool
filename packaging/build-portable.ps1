@@ -151,6 +151,9 @@ foreach ($Bat in @("start-devtool.bat", "start-devtool-lan.bat")) {
     [IO.File]::WriteAllText($BatPath, $Content, [Text.UTF8Encoding]::new($false))
 }
 
+Write-Step "编译 DevTool.exe 启动器"
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PackagingDir "build-launcher.ps1") -OutDir $OutDir
+
 if (-not (Test-Path $PythonExe)) {
     throw "Embedded python.exe missing after build: $PythonExe"
 }
@@ -166,8 +169,8 @@ Write-Step "写入版本信息"
     "Data store: JSON files in %LOCALAPPDATA%\DevTool\data"
 ) | Set-Content (Join-Path $OutDir "BUILD_INFO.txt") -Encoding UTF8
 
-Write-Host ""
 Write-Host "构建完成: $OutDir" -ForegroundColor Green
-Write-Host "测试: 双击 $OutDir\start-devtool.bat" -ForegroundColor Green
-Write-Host "局域网: 双击 $OutDir\start-devtool-lan.bat" -ForegroundColor Green
-Write-Host "下一步: 可用 Inno Setup 将 dist 目录打成安装包（见 README）" -ForegroundColor Yellow
+Write-Host "测试: 双击 $OutDir\DevTool.exe" -ForegroundColor Green
+Write-Host "局域网: 运行 DevTool.exe -l，或双击 start-devtool-lan.bat" -ForegroundColor Green
+Write-Host "备用: start-devtool.bat（高级用户）" -ForegroundColor DarkGray
+Write-Host "下一步: 运行 packaging\package.ps1 生成 zip 与安装包" -ForegroundColor Yellow

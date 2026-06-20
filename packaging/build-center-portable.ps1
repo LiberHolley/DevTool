@@ -169,4 +169,4 @@ Write-Host ""
 Write-Host "Build complete: $OutDir" -ForegroundColor Green
 Write-Host "Test (background): $OutDir\start-center-server-hidden.vbs" -ForegroundColor Green
 Write-Host "Test (console):    $OutDir\start-center-server.bat --console" -ForegroundColor Green
-Write-Host "Admin: http://127.0.0.1:55666/admin/" -ForegroundColor Green
+Write-Host "Next: run packaging\package-center.ps1 to create zip / installer" -ForegroundColor Yellow

@@ -3,10 +3,12 @@
 ; 在 Inno Setup Compiler 中打开本文件，修改 #define SourceDir 后编译
 
 #define MyAppName "DevTool"
-#define MyAppVersion "0.0.1"
+#define MyAppVersion "0.0.2"
 #define MyAppPublisher "DevTool"
-#define SourceDir "..\dist\DevTool-0.0.1-win64"
-#define MyAppExeName "start-devtool.bat"
+#define SourceDir "..\dist\DevTool-0.0.2-win64"
+#define MyAppExeName "DevTool.exe"
+#define MyAppBatName "start-devtool.bat"
+#define MyAppLanBatName "start-devtool-lan.bat"
 
 [Setup]
 AppId={{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
@@ -34,7 +36,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{group}\{#MyAppName} (局域网)"; Filename: "{app}\start-devtool-lan.bat"; WorkingDir: "{app}"
+Name: "{group}\{#MyAppName} (局域网)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "-l"; WorkingDir: "{app}"
+Name: "{group}\{#MyAppName} (控制台脚本)"; Filename: "{app}\{#MyAppBatName}"; WorkingDir: "{app}"; Comment: "备用 bat 启动方式"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]

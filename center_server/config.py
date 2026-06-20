@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-VERSION = "0.0.1"
+VERSION = "0.0.2"
 
 # 中心服务器监听地址（DevTool 客户端通过 central_config 连接此地址）
 CENTRAL_HOST = "127.0.0.1"

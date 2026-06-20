@@ -21,6 +21,7 @@ $RootDir = Split-Path -Parent $PSScriptRoot
 $PackagingDir = Join-Path $RootDir "packaging"
 $AppConfigPath = Join-Path $RootDir "app_config.json"
 $IssPath = Join-Path $PackagingDir "devtool-installer.iss"
+. (Join-Path $PackagingDir "archive-dist.ps1")
 
 # Supported client platforms (add entries here when new targets are ready)
 $ClientPlatforms = @(
@@ -86,7 +87,11 @@ function Write-ClientPackagingSummary {
         if (-not ($item -is [hashtable]) -or -not $item.Platform) { continue }
         Write-Host ""
         Write-Host "  [$($item.Platform)]" -ForegroundColor Cyan
-        Write-Host "    portable : $($item.OutDir)"
+        if ($item.ZipPath) {
+            Write-Host "    portable : $($item.ZipPath)"
+        } elseif ($item.OutDir) {
+            Write-Host "    portable : $($item.OutDir)"
+        }
         if ($item.SetupExe) {
             Write-Host "    installer: $($item.SetupExe)"
         }
@@ -123,6 +128,7 @@ function Build-ClientPlatform {
     $result = @{
         Platform = $platId
         OutDir   = $outDir
+        ZipPath  = $null
         SetupExe = $null
     }
 
@@ -140,6 +146,11 @@ function Build-ClientPlatform {
             Write-Host "Inno Setup not found, skipping .exe installer for win64" -ForegroundColor Yellow
         }
     }
+
+    Write-Step "[$platId] Create portable zip"
+    $zipPath = New-DistZipArchive -FolderPath $outDir -RemoveSource
+    $result.ZipPath = $zipPath
+    $result.OutDir = $null
 
     return $result
 }

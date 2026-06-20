@@ -1,7 +1,7 @@
 {
   "_comment": "DevTool 项目默认配置。修改字段后请重启 backend（python backend/main.py）。设置-关于页面会读取并展示下列字段。",
   "app_name": "DevTool",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "本地开发看板，快速定位文件与项目",
   "author": "陈峰",
   "homepage": "",

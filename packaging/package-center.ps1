@@ -24,6 +24,7 @@ $AppConfigPath = Join-Path $RootDir "app_config.json"
 $IssPath = Join-Path $PackagingDir "center-installer.iss"
 
 . (Join-Path $PackagingDir "wsl-center-build.ps1")
+. (Join-Path $PackagingDir "archive-dist.ps1")
 
 # All supported center-server platforms
 $CenterPlatforms = @("win64", "linux-x64")
@@ -130,7 +131,10 @@ function Write-CenterPackagingSummary {
         if (-not ($item -is [hashtable]) -or -not $item.Platform) { continue }
         Write-Host ""
         Write-Host "  [$($item.Platform)]" -ForegroundColor Cyan
-        if ($item.OutDir) {
+        if ($item.ZipPath) {
+            $kind = if ($item.PackageKind) { $item.PackageKind } else { "portable" }
+            Write-Host "    portable : $($item.ZipPath) ($kind)"
+        } elseif ($item.OutDir) {
             $kind = if ($item.PackageKind) { $item.PackageKind } else { "portable" }
             Write-Host "    output   : $($item.OutDir) ($kind)"
         }
@@ -187,10 +191,14 @@ function Build-CenterWin64 {
         }
     }
 
+    Write-Step "[win64] Create portable zip"
+    $zipPath = New-DistZipArchive -FolderPath $outDir -RemoveSource
+
     return @{
         Platform    = "win64"
         PackageKind = "portable"
-        OutDir      = $outDir
+        OutDir      = $null
+        ZipPath     = $zipPath
         Archive     = $null
         SetupExe    = $setupExe
     }
@@ -220,15 +228,16 @@ function Build-CenterLinux {
     if (-not (Test-Path $archive)) {
         throw "Build failed: archive missing $archive"
     }
-    if (-not (Test-Path $outDir)) {
-        Write-Host "  [$PlatformId] Note: expanded folder not on dist (use .tar.gz for Linux deploy)" -ForegroundColor DarkYellow
+    if (Test-Path $outDir) {
+        Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     return @{
         Platform    = $PlatformId
         PackageKind = "portable"
-        OutDir      = $outDir
-        Archive     = if (Test-Path $archive) { $archive } else { $null }
+        OutDir      = $null
+        ZipPath     = $null
+        Archive     = $archive
         SetupExe    = $null
     }
 }
