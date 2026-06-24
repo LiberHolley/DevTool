@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import json
 import os
 import shlex
 import subprocess
@@ -15,6 +16,7 @@ from typing import Any, Optional
 
 from central_config import ROOT_DIR
 from data_paths import DATA_DIR
+from server_util import _command_line, _kill_pid, _pids_on_port
 
 DEFAULT_PORT = 55667
 ENV_PORT = "DEVTOOL_VSCODE_PORT"
@@ -184,6 +186,93 @@ def _server_data_root() -> Path:
     return root
 
 
+def user_settings_path() -> Path:
+    return _server_data_root() / "user-data" / "User" / "settings.json"
+
+
+def _management_marker_path() -> Path:
+    return _server_data_root() / "user-data" / ".devtool-managed.json"
+
+
+def _write_management_marker(port: int) -> None:
+    user_data = _server_data_root() / "user-data"
+    user_data.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "port": port,
+        "user_data_dir": str(user_data.resolve()),
+        "settings_path": str(user_settings_path().resolve()),
+        "started_at": time.time(),
+    }
+    _management_marker_path().write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _clear_management_marker() -> None:
+    path = _management_marker_path()
+    if path.is_file():
+        path.unlink(missing_ok=True)
+
+
+def _is_devtool_managed_server(port: int) -> bool:
+    if not _server_responding(port):
+        return False
+    marker = _management_marker_path()
+    if not marker.is_file():
+        return False
+    try:
+        with open(marker, encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return False
+    if not isinstance(data, dict) or data.get("port") != port:
+        return False
+    expected_user_data = str((_server_data_root() / "user-data").resolve())
+    return data.get("user_data_dir") == expected_user_data
+
+
+def _release_vscode_port(port: int) -> None:
+    global _process, _managed_by_us
+
+    if _process and _process.poll() is None:
+        try:
+            _process.terminate()
+            _process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            _process.kill()
+        except OSError:
+            pass
+        _process = None
+        _managed_by_us = False
+
+    if _uses_wsl():
+        script = (
+            f"pkill -f 'openvscode-server.*--port.*{port}' 2>/dev/null || true; "
+            f"pkill -f 'openvscode-server.* {port}' 2>/dev/null || true; "
+            f"fuser -k {port}/tcp 2>/dev/null || true"
+        )
+        try:
+            subprocess.run(
+                ["wsl", "--", "bash", "-lc", script],
+                capture_output=True,
+                timeout=20,
+                creationflags=_creationflags(),
+            )
+        except OSError:
+            pass
+
+    for pid in _pids_on_port(port):
+        cmd = _command_line(pid).lower()
+        if "openvscode-server" in cmd or "openvscode_server" in cmd:
+            _kill_pid(pid)
+
+    for _ in range(30):
+        if not _server_responding(port):
+            break
+        time.sleep(0.2)
+
+
 def build_workspace_url(workspace: Optional[str] = None, *, port: Optional[int] = None) -> str:
     from urllib.parse import quote
 
@@ -273,16 +362,22 @@ def _status_payload(
     workspace: Optional[str],
     message: str,
     binary: Optional[Path] = None,
+    foreign_server: bool = False,
 ) -> dict[str, Any]:
     info = bundle_info()
     resolved = resolve_binary()
+    our_process_alive = _process is not None and _process.poll() is None
+    managed = (_managed_by_us and our_process_alive) or _is_devtool_managed_server(port)
     return {
         "ok": ok,
         "running": running,
         "binary_found": resolved is not None,
         "wsl_required": info.get("requires_wsl_on_windows", False),
         "wsl_available": _wsl_available() if sys.platform == "win32" else True,
-        "managed": _managed_by_us and _process is not None and _process.poll() is None,
+        "managed": managed,
+        "foreign_server": foreign_server,
+        "settings_path": str(user_settings_path()),
+        "user_data_dir": str((_server_data_root() / "user-data").resolve()),
         "binary": str(binary or resolved) if (binary or resolved) else None,
         "port": port,
         "url": url,
@@ -292,8 +387,57 @@ def _status_payload(
     }
 
 
+def _running_status(
+    *,
+    port: int,
+    url: str,
+    workspace: Optional[str],
+    binary: Optional[Path],
+) -> dict[str, Any]:
+    global _managed_by_us
+    our_process_alive = _process is not None and _process.poll() is None
+    if our_process_alive and _managed_by_us:
+        return _status_payload(
+            ok=True,
+            running=True,
+            port=port,
+            url=url,
+            workspace=workspace,
+            message="VS Code 服务已运行",
+            binary=binary,
+        )
+    if _is_devtool_managed_server(port):
+        _managed_by_us = True
+        return _status_payload(
+            ok=True,
+            running=True,
+            port=port,
+            url=url,
+            workspace=workspace,
+            message="VS Code 服务已运行（DevTool 数据目录）",
+            binary=binary,
+        )
+    return _status_payload(
+        ok=True,
+        running=True,
+        port=port,
+        url=url,
+        workspace=workspace,
+        message="检测到非 DevTool 管理的 VS Code 服务（设置不同步）",
+        binary=binary,
+        foreign_server=True,
+    )
+
+
 def ensure_started(workspace: Optional[str] = None) -> dict[str, Any]:
     global _process, _managed_by_us
+
+    try:
+        import vscode_extensions
+
+        vscode_extensions.ensure_bundled_extensions()
+    except OSError:
+        pass
 
     port = _port()
     url = build_workspace_url(workspace, port=port)
@@ -323,26 +467,37 @@ def ensure_started(workspace: Optional[str] = None) -> dict[str, Any]:
         )
 
     if _process and _process.poll() is None and _server_responding(port):
-        return _status_payload(
-            ok=True,
-            running=True,
+        return _running_status(
             port=port,
             url=url,
             workspace=workspace,
-            message="VS Code 服务已运行",
             binary=binary,
         )
 
     if _server_responding(port):
-        return _status_payload(
-            ok=True,
-            running=True,
-            port=port,
-            url=url,
-            workspace=workspace,
-            message="检测到本机已有 VS Code 服务在运行",
-            binary=binary,
-        )
+        if _is_devtool_managed_server(port):
+            _managed_by_us = True
+            return _running_status(
+                port=port,
+                url=url,
+                workspace=workspace,
+                binary=binary,
+            )
+        _release_vscode_port(port)
+        if _server_responding(port):
+            return _status_payload(
+                ok=False,
+                running=True,
+                port=port,
+                url=url,
+                workspace=workspace,
+                message=(
+                    f"端口 {port} 被其他 VS Code 服务占用，无法切换为 DevTool 数据目录。"
+                    "请手动结束占用进程后重试。"
+                ),
+                binary=binary,
+                foreign_server=True,
+            )
 
     try:
         _process = _launch_server(port)
@@ -374,6 +529,7 @@ def ensure_started(workspace: Optional[str] = None) -> dict[str, Any]:
             binary=binary,
         )
 
+    _write_management_marker(port)
     return _status_payload(
         ok=True,
         running=True,
@@ -391,20 +547,27 @@ def get_status(
     ensure: bool = False,
     auto_start: bool = True,
 ) -> dict[str, Any]:
+    try:
+        import vscode_extensions
+
+        vscode_extensions.ensure_bundled_extensions()
+    except OSError:
+        pass
+
     port = _port()
     url = build_workspace_url(workspace, port=port)
     binary = resolve_binary()
 
     if _server_responding(port):
-        return _status_payload(
-            ok=True,
-            running=True,
+        status = _running_status(
             port=port,
             url=url,
             workspace=workspace,
-            message="VS Code 服务已运行",
             binary=binary,
         )
+        if status.get("foreign_server") and (ensure or auto_start):
+            return ensure_started(workspace)
+        return status
 
     if ensure or auto_start:
         return ensure_started(workspace)
@@ -434,16 +597,8 @@ def stop() -> dict[str, Any]:
     global _process, _managed_by_us
 
     port = _port()
-    if _process and _process.poll() is None:
-        try:
-            _process.terminate()
-            _process.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            _process.kill()
-        except OSError:
-            pass
-        _process = None
-        _managed_by_us = False
+    _release_vscode_port(port)
+    _clear_management_marker()
 
     return {
         "ok": True,

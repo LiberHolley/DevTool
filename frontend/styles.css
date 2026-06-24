@@ -2702,12 +2702,34 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   padding: 0;
 }
 
+.app-root.has-wallpaper .page-vscode.active {
+  padding: 8px 10px 10px;
+}
+
 .vscode-page-shell {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  color: var(--text-primary);
+}
+
+.app-root.has-wallpaper .vscode-page-shell {
+  background: color-mix(
+    in srgb,
+    var(--theme-surface-base, var(--surface-base)) var(--wp-glass-surface-opacity, 86%),
+    transparent
+  );
+  border-color: color-mix(in srgb, var(--theme-border, var(--border)) 55%, transparent);
+  backdrop-filter: blur(var(--wp-glass-blur, 16px)) saturate(1.08);
+  -webkit-backdrop-filter: blur(var(--wp-glass-blur, 16px)) saturate(1.08);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent) inset,
+    0 8px 28px color-mix(in srgb, var(--theme-bg-primary, #000) 18%, transparent);
 }
 
 .vscode-page-header {
@@ -2715,9 +2737,21 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
   flex-shrink: 0;
+  min-height: 36px;
+}
+
+.app-root.has-wallpaper .vscode-page-header {
+  background: color-mix(
+    in srgb,
+    var(--theme-bg-secondary, var(--bg-secondary)) var(--wp-popup-surface-opacity, 92%),
+    transparent
+  );
+  border-bottom-color: color-mix(in srgb, var(--theme-border, var(--border)) 45%, transparent);
+  backdrop-filter: blur(var(--wp-popup-blur, 12px)) saturate(1.12);
+  -webkit-backdrop-filter: blur(var(--wp-popup-blur, 12px)) saturate(1.12);
 }
 
 .vscode-page-title {
@@ -2767,12 +2801,31 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   padding: 24px;
 }
 
+.app-root.has-wallpaper .vscode-loading,
+.app-root.has-wallpaper .vscode-error {
+  background: color-mix(
+    in srgb,
+    var(--theme-surface-base, var(--surface-base)) var(--wp-surface-opacity, 92%),
+    transparent
+  );
+}
+
 .vscode-error-card {
   max-width: 520px;
   padding: 20px 24px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
+}
+
+.app-root.has-wallpaper .vscode-error-card {
+  background: color-mix(
+    in srgb,
+    var(--theme-bg-secondary, var(--bg-secondary)) var(--wp-popup-surface-opacity, 92%),
+    transparent
+  );
+  backdrop-filter: blur(var(--wp-popup-blur, 12px)) saturate(1.12);
+  -webkit-backdrop-filter: blur(var(--wp-popup-blur, 12px)) saturate(1.12);
 }
 
 .vscode-error-card h3 {
@@ -2803,6 +2856,39 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   flex: 1;
   min-height: 0;
   display: flex;
+  padding: 8px;
+}
+
+.app-root.has-wallpaper .vscode-frame-wrap {
+  padding: 8px 10px 10px;
+  background: color-mix(
+    in srgb,
+    var(--theme-surface-base, var(--surface-base)) var(--wp-surface-opacity, 92%),
+    transparent
+  );
+  backdrop-filter: blur(var(--wp-glass-blur, 16px)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--wp-glass-blur, 16px)) saturate(1.06);
+}
+
+.vscode-iframe-chrome {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-sm) + 2px);
+  overflow: hidden;
+  background: var(--surface-base, var(--bg-primary));
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--text-primary) 4%, transparent) inset;
+}
+
+.app-root.has-wallpaper .vscode-iframe-chrome {
+  border-color: color-mix(in srgb, var(--theme-border, var(--border)) 50%, transparent);
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text-primary) 5%, transparent) inset,
+    0 10px 24px color-mix(in srgb, var(--theme-bg-primary, #000) 12%, transparent);
 }
 
 .vscode-iframe {
@@ -2810,7 +2896,11 @@ body.app-wallpaper-active .cursor-chat-picker-menu {
   width: 100%;
   height: 100%;
   border: 0;
-  background: #1e1e1e;
+  background: var(--surface-base, #1e1e1e);
+}
+
+.app-root.has-wallpaper .vscode-iframe {
+  background: transparent;
 }
 
 .page-vault.active {

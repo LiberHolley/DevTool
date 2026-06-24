@@ -50,6 +50,15 @@ Windows 额外要求
 
   powershell -ExecutionPolicy Bypass -File packaging\fetch-openvscode.ps1 -Root D:\Work\DevTool
 
+可选主题扩展（GitHub Theme 等）：
+
+  powershell -ExecutionPolicy Bypass -File packaging\fetch-vscode-extensions.ps1 -Root D:\Work\DevTool
+
+下载后重启 VS Code 服务（DevTool 内点「重新加载」或重启后端）。
+
+内置 DevTool Sync Theme 会在首次打开 VS Code 页时自动安装，与 DevTool 主题/壁纸颜色联动。
+注意：OpenVSCode（Web 版）不支持真正的半透明壁纸穿透，会以合成后的不透明色尽量贴近 DevTool 外观。
+
 环境变量（高级）
 ----------------
   DEVTOOL_OPENVSCODE_BIN  指定 openvscode-server 可执行文件路径

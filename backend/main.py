@@ -41,6 +41,7 @@ import ui_state
 import netassist_manager
 import everything_search
 import vscode_server
+import vscode_theme
 import request_scope
 import lan_access
 import backup_manager
@@ -367,6 +368,15 @@ class KnowledgeImportBody(BaseModel):
 
 class KnowledgeDeleteBody(BaseModel):
     password: str = ""
+
+
+class VscodeAppearanceBody(BaseModel):
+    theme: Optional[str] = None
+    wallpaper: Optional[bool] = None
+    surfaceOpacity: Optional[int] = None
+    fontSize: Optional[int] = None
+    fontFamily: Optional[str] = None
+    colors: Optional[dict[str, str]] = None
 
 
 class FileCreateBody(BaseModel):
@@ -1612,11 +1622,31 @@ def _resolve_vscode_workspace() -> Optional[str]:
     return project_manager.ensure_project_workspace(project["id"])
 
 
+_VSCODE_APPEARANCE_HEADER = "X-DevTool-Vscode-Appearance"
+
+
+def _apply_vscode_appearance_header(request: Request) -> bool:
+    raw = request.headers.get(_VSCODE_APPEARANCE_HEADER)
+    if not raw:
+        return False
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    vscode_theme.sync_appearance(payload)
+    return True
+
+
 @app.get("/api/vscode/status")
 def vscode_status(
+    request: Request,
     ensure: bool = Query(False, description="未运行时尝试启动 VS Code 服务"),
     auto_start: bool = Query(True, description="进入页面时自动启动"),
 ):
+    if not _apply_vscode_appearance_header(request) and ensure:
+        vscode_theme.sync_appearance()
     workspace = _resolve_vscode_workspace()
     return vscode_server.get_status(workspace=workspace, ensure=ensure, auto_start=auto_start)
 
@@ -1630,6 +1660,11 @@ def vscode_start():
 @app.post("/api/vscode/stop")
 def vscode_stop():
     return vscode_server.stop()
+
+
+@app.post("/api/vscode/sync-appearance")
+def vscode_sync_appearance(body: VscodeAppearanceBody):
+    return vscode_theme.sync_appearance(body.model_dump(exclude_none=True))
 
 
 @app.get("/api/everything/status")

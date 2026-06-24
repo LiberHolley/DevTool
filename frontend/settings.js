@@ -368,6 +368,8 @@ function syncWallpaperDependentSurfaces() {
   requestAnimationFrame(() => {
     if (typeof syncMonacoEditorThemes === 'function') syncMonacoEditorThemes();
     if (typeof applyTerminalThemes === 'function') applyTerminalThemes();
+    if (typeof applyVscodeShellAppearance === 'function') applyVscodeShellAppearance();
+    if (typeof syncVscodeAppearanceIfActive === 'function') syncVscodeAppearanceIfActive();
   });
 }
 
@@ -856,6 +858,8 @@ function applyPreferences() {
   if (typeof applyTerminalThemes === 'function') applyTerminalThemes();
   if (typeof fitAllTerminals === 'function') fitAllTerminals();
   applyWallpaper();
+  if (typeof applyVscodeShellAppearance === 'function') applyVscodeShellAppearance();
+  if (typeof syncVscodeAppearanceIfActive === 'function') syncVscodeAppearanceIfActive();
 }
 
 function shouldConfirmExit() {

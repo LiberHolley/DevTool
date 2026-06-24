@@ -17,7 +17,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=161">
+  <link rel="stylesheet" href="styles.css?v=163">
 </head>
 <body>
   <!-- 未登录门控 -->
@@ -664,7 +664,9 @@
           </div>
         </div>
         <div id="vscode-frame-wrap" class="vscode-frame-wrap hidden">
-          <iframe id="vscode-iframe" class="vscode-iframe" title="VS Code" allow="clipboard-read; clipboard-write"></iframe>
+          <div class="vscode-iframe-chrome">
+            <iframe id="vscode-iframe" class="vscode-iframe" title="VS Code" allow="clipboard-read; clipboard-write"></iframe>
+          </div>
         </div>
       </div>
     </section>
@@ -2851,7 +2853,7 @@
   <script src="files.js?v=43"></script>
   <script src="workspace-explorer.js?v=3"></script>
   <script src="cursor.js?v=49"></script>
-  <script src="vscode.js?v=5"></script>
+  <script src="vscode.js?v=11"></script>
   <script src="chatgpt.js?v=5"></script>
   <script src="dbmgr.js?v=4"></script>
   <script src="netassist.js?v=1"></script>
