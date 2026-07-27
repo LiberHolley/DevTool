@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DevTool 中心服务器 · 管理后台</title>
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <div id="login-screen" class="screen">
+    <div class="login-card">
+      <h1>DevTool 中心服务器</h1>
+      <p class="subtitle">管理后台</p>
+      <form id="login-form">
+        <label>用户名<input type="text" id="login-username" class="input" value="admin" autocomplete="username" required></label>
+        <label>密码<input type="password" id="login-password" class="input" autocomplete="current-password" required></label>
+        <p id="login-error" class="error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">登录</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-screen" class="screen hidden">
+    <aside class="sidebar">
+      <div class="brand">DevTool Center</div>
+      <nav>
+        <button type="button" class="nav-item active" data-page="dashboard">概览</button>
+        <button type="button" class="nav-item" data-page="users">用户</button>
+        <button type="button" class="nav-item" data-page="messages">消息</button>
+        <button type="button" class="nav-item" data-page="notifications">通知配置</button>
+        <button type="button" class="nav-item" data-page="smtp">邮箱 SMTP</button>
+        <button type="button" class="nav-item" data-page="backup">数据备份</button>
+        <button type="button" class="nav-item" data-page="admins">管理员</button>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="admin-name">—</span>
+        <button type="button" id="logout-btn" class="btn btn-ghost btn-sm">退出</button>
+      </div>
+    </aside>
+    <main class="main">
+      <section id="page-dashboard" class="page">
+        <h2>概览</h2>
+        <div id="stats-grid" class="stats-grid"></div>
+      </section>
+
+      <section id="page-users" class="page hidden">
+        <h2>用户账户</h2>
+        <p class="hint">在线用户注册信息。用户本地数据仍保存在各自 DevTool 实例，中心服务器不存储。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>昵称</th><th>头像</th><th>邮箱</th><th>账户状态</th><th>在线状态</th><th>累计使用</th><th>注册时间</th><th>最近登录</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="page-messages" class="page hidden">
+        <h2>用户消息</h2>
+        <p class="hint">经中心服务器转发的用户消息记录。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th><th>发送方</th><th>接收方</th><th>内容</th>
+              </tr>
+            </thead>
+            <tbody id="messages-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="page-notifications" class="page hidden">
+        <h2>通知配置</h2>
+        <form id="notifications-form" class="form-card">
+          <h3>版本更新通知</h3>
+          <label class="check-row"><input type="checkbox" id="update-enabled"> 启用更新通知</label>
+          <label>版本号<input type="text" id="update-version" class="input" placeholder="0.0.2"></label>
+          <label>标题<input type="text" id="update-title" class="input" placeholder="新版本可用"></label>
+          <label>说明<textarea id="update-body" class="input" rows="3"></textarea></label>
+          <label>下载链接<input type="url" id="update-url" class="input" placeholder="https://..."></label>
+
+          <h3>普通公告</h3>
+          <p class="hint">每行一条公告，格式：标题 | 内容（可选链接作为第三段）</p>
+          <textarea id="announcements-text" class="input" rows="6" placeholder="维护通知 | 今晚 22:00 服务器维护&#10;活动 | 欢迎注册在线账号"></textarea>
+
+          <p id="notifications-msg" class="msg hidden"></p>
+          <button type="submit" class="btn btn-primary">保存通知</button>
+        </form>
+      </section>
+
+      <section id="page-smtp" class="page hidden">
+        <h2>邮箱 SMTP</h2>
+        <p class="hint">配置注册验证码发信。未启用 SMTP 时，若开启开发模式，验证码会打印在服务器控制台。</p>
+        <form id="smtp-form" class="form-card">
+          <label class="check-row"><input type="checkbox" id="smtp-enabled"> 启用 SMTP 发信</label>
+          <label class="check-row"><input type="checkbox" id="smtp-dev-mode"> 开发模式（验证码显示在控制台，并返回给客户端调试）</label>
+
+          <label>SMTP 服务器<input type="text" id="smtp-host" class="input" placeholder="smtp.qq.com"></label>
+          <label>端口<input type="number" id="smtp-port" class="input" min="1" max="65535" value="587"></label>
+          <label class="check-row"><input type="checkbox" id="smtp-use-tls" checked> 使用 STARTTLS（587 端口通常勾选；465 请取消并改用 SSL 端口）</label>
+          <label>登录邮箱<input type="text" id="smtp-user" class="input" placeholder="your@email.com" autocomplete="username"></label>
+          <label>邮箱密码 / 授权码<input type="password" id="smtp-password" class="input" placeholder="留空表示不修改已保存的密码" autocomplete="new-password"></label>
+          <p id="smtp-password-hint" class="hint hidden">已保存密码，留空则不修改</p>
+          <label>发件人地址<input type="text" id="smtp-from" class="input" placeholder="默认同登录邮箱"></label>
+
+          <h3>IMAP 收件箱</h3>
+          <p class="hint">读取邮件使用 IMAP，默认根据 SMTP 地址推断（如 smtp.qq.com → imap.qq.com）。QQ/163 邮箱需开启 IMAP 并使用授权码。</p>
+          <label>IMAP 服务器<input type="text" id="smtp-imap-host" class="input" placeholder="留空则自动推断"></label>
+          <label>IMAP 端口<input type="number" id="smtp-imap-port" class="input" min="1" max="65535" value="993"></label>
+          <label class="check-row"><input type="checkbox" id="smtp-imap-ssl" checked> IMAP 使用 SSL（993 端口通常勾选）</label>
+          <p id="smtp-imap-hint" class="hint"></p>
+
+          <h3 class="form-subtitle">用户反馈</h3>
+          <p class="hint">DevTool 客户端通过 SMTP 发送用户反馈；每位用户每天最多可发送指定条数。</p>
+          <label>每日发送上限<input type="number" id="smtp-feedback-daily-limit" class="input" min="1" max="100" value="10"></label>
+          <label>反馈收件邮箱<input type="text" id="smtp-feedback-to" class="input" placeholder="留空则使用上方登录邮箱"></label>
+
+          <p id="smtp-msg" class="msg hidden"></p>
+          <div class="form-actions row">
+            <button type="submit" class="btn btn-primary">保存配置</button>
+          </div>
+        </form>
+
+        <form id="smtp-test-form" class="form-card">
+          <h3>发送测试邮件</h3>
+          <div class="row">
+            <input type="email" id="smtp-test-email" class="input" placeholder="测试收件邮箱" required>
+            <button type="submit" class="btn btn-ghost">发送测试</button>
+          </div>
+          <p id="smtp-test-msg" class="msg hidden"></p>
+        </form>
+
+        <div class="form-card" id="smtp-inbox-card">
+          <div class="inbox-head">
+            <h3>收件箱</h3>
+            <button type="button" id="smtp-inbox-refresh" class="btn btn-ghost btn-sm">刷新</button>
+          </div>
+          <p id="smtp-inbox-msg" class="msg hidden"></p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>发件人</th><th>主题</th><th>时间</th></tr>
+              </thead>
+              <tbody id="smtp-inbox-tbody">
+                <tr><td colspan="3" class="hint">加载中…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="page-backup" class="page hidden">
+        <h2>数据备份</h2>
+        <p class="hint">打包中心服务器 <code>data/</code> 目录（用户、会话、SMTP 配置、头像等），在服务器保留副本并下载 ZIP。解压时将 <code>data/</code> 还原到 <code>center_server/</code> 目录即可。</p>
+        <div class="form-card">
+          <div class="backup-summary" id="backup-summary">
+            <p class="hint">加载中…</p>
+          </div>
+          <div class="form-actions row">
+            <button type="button" id="backup-create-btn" class="btn btn-primary">备份并下载</button>
+          </div>
+          <p id="backup-msg" class="msg hidden"></p>
+        </div>
+        <div class="form-card">
+          <h3>服务器上的备份</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>文件名</th><th>大小</th><th>创建时间</th><th>操作</th></tr>
+              </thead>
+              <tbody id="backup-tbody">
+                <tr><td colspan="4" class="hint">暂无备份</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="page-admins" class="page hidden">
+        <h2>管理员</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>用户名</th><th>角色</th><th>创建时间</th><th>操作</th></tr></thead>
+            <tbody id="admins-tbody"></tbody>
+          </table>
+        </div>
+        <form id="admin-create-form" class="form-card inline-form">
+          <h3>添加管理员</h3>
+          <div class="row">
+            <input type="text" id="new-admin-user" class="input" placeholder="用户名" required>
+            <input type="password" id="new-admin-pass" class="input" placeholder="密码（至少6位）" required>
+            <button type="submit" class="btn btn-primary">添加</button>
+          </div>
+          <p id="admin-create-msg" class="msg hidden"></p>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <div id="delete-user-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-delete-user></div>
+    <div class="modal-card">
+      <h3>删除用户</h3>
+      <p id="delete-user-desc" class="hint">此操作不可恢复，将永久删除中心服务器上的该用户账号。</p>
+      <form id="delete-user-form">
+        <label>管理员密码
+          <input type="password" id="delete-user-password" class="input" autocomplete="current-password" required>
+        </label>
+        <p id="delete-user-error" class="error hidden"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-delete-user>取消</button>
+          <button type="submit" class="btn btn-danger">确认删除</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="mail-view-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close-mail-view></div>
+    <div class="modal-card modal-card-wide">
+      <div class="mail-view-header">
+        <h3 id="mail-view-subject">—</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-mail-view>关闭</button>
+      </div>
+      <p class="mail-view-meta"><strong>发件人</strong> <span id="mail-view-from">—</span></p>
+      <p class="mail-view-meta"><strong>时间</strong> <span id="mail-view-date">—</span></p>
+      <pre id="mail-view-body" class="mail-view-body"></pre>
+    </div>
+  </div>
+
+  <script src="admin.js"></script>
+</body>
+</html>

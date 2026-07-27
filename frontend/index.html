@@ -1,147 +1,2879 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DevTool - 本地开发助手</title>
-  <link rel="stylesheet" href="styles.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <title data-i18n-doc="app.title">DevTool - 本地开发助手</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <script>
+    (function () {
+      var LEGACY = { blue: 'slate' };
+      var VALID = ['light', 'soft', 'dark', 'slate', 'warm', 'contrast'];
+      var raw = localStorage.getItem('devtools_theme') || 'light';
+      if (LEGACY[raw]) raw = LEGACY[raw];
+      if (VALID.indexOf(raw) === -1) raw = 'light';
+      document.documentElement.setAttribute('data-theme', raw);
+    })();
+  </script>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="styles.css?v=163">
 </head>
 <body>
-  <div class="app">
-  <aside class="sidebar">
-    <div class="logo">
-      <span class="logo-icon">⚡</span>
-      <span class="logo-text">DevTool</span>
-    </div>
-    <nav class="nav">
-      <button class="nav-item active" data-page="dashboard">
-        <span class="nav-icon">◉</span> 概览
-      </button>
-      <button class="nav-item" data-page="terminal">
-        <span class="nav-icon">▸</span> 命令行
-      </button>
-      <button class="nav-item" data-page="files">
-        <span class="nav-icon">▤</span> 文件浏览
-      </button>
-      <button class="nav-item" data-page="notes">
-        <span class="nav-icon">✎</span> 笔记
-      </button>
-    </nav>
-    <div class="sidebar-footer">
-      <span id="status-dot" class="status-dot"></span>
-      <span id="status-text">连接中...</span>
-    </div>
-  </aside>
+  <!-- 未登录门控 -->
+  <div id="user-gate" class="user-gate">
+    <div class="user-gate-panel">
+      <div class="user-gate-brand">
+        <span class="user-gate-icon">⚡</span>
+        <h1>DevTool</h1>
+        <p class="user-gate-sub" data-i18n="gate.subtitle">本地看板 · 快速定位文件与项目</p>
+      </div>
 
-  <main class="main">
-    <!-- Dashboard -->
-    <section id="page-dashboard" class="page active">
-      <header class="page-header">
-        <h1>概览</h1>
-        <p class="subtitle">本地开发助手 — 命令执行、文件浏览、笔记管理</p>
-      </header>
-      <div class="cards">
-        <div class="card" onclick="switchPage('terminal')">
-          <div class="card-icon">▸</div>
-          <h3>命令行</h3>
-          <p>在本机执行 Shell 命令，查看输出结果</p>
+      <div id="user-gate-central-log" class="user-gate-central-log user-gate-central-log-pending" role="status" aria-live="polite">
+        正在检测中心服务器…
+      </div>
+
+      <div class="user-gate-tabs" role="tablist">
+        <button type="button" class="user-gate-tab active" id="user-gate-tab-login" data-gate-tab="login" data-i18n="gate.login">登录</button>
+        <button type="button" class="user-gate-tab" data-gate-tab="create" data-i18n="gate.create">注册</button>
+      </div>
+
+      <div id="user-gate-login" class="user-gate-section">
+        <form id="user-gate-login-form" class="project-form user-gate-form" autocomplete="off">
+          <div class="form-row">
+            <label for="user-gate-login-name" data-i18n="gate.displayName">昵称</label>
+            <div id="user-gate-login-name-wrap"></div>
+          </div>
+          <div class="form-row">
+            <input type="password" id="user-gate-login-password" class="input" autocomplete="new-password" placeholder="密码" data-i18n-placeholder="gate.password" required>
+          </div>
+          <div class="form-row form-row-check">
+            <label class="checkbox-label">
+              <input type="checkbox" id="user-gate-login-revoke-others">
+              单设备登录（踢掉该账户的其他登录）
+            </label>
+          </div>
+          <p id="user-gate-login-error" class="vault-lock-error hidden"></p>
+          <button type="submit" class="btn btn-primary btn-block">登录</button>
+        </form>
+      </div>
+
+      <div id="user-gate-create" class="user-gate-section hidden">
+        <form id="user-gate-create-form" class="project-form user-gate-form">
+          <fieldset id="user-gate-create-fieldset">
+          <p class="user-gate-hint" id="user-gate-create-hint">注册需绑定邮箱，昵称在全平台唯一；发送验证码后请在弹窗中填写 6 位验证码完成注册。</p>
+          <div class="form-row">
+            <input type="text" id="user-gate-create-name" class="input" maxlength="40" placeholder="昵称" data-i18n-placeholder="gate.displayName" required>
+          </div>
+          <div class="form-row">
+            <input type="email" id="user-gate-create-email" class="input" placeholder="邮箱" autocomplete="email" required>
+          </div>
+          <div class="form-row">
+            <input type="password" id="user-gate-create-password" class="input" autocomplete="new-password" placeholder="密码（至少 6 位）" data-i18n-placeholder="gate.passwordMin" required>
+          </div>
+          <div class="form-row">
+            <input type="password" id="user-gate-create-confirm" class="input" autocomplete="new-password" placeholder="确认密码" data-i18n-placeholder="gate.confirmPassword" required>
+          </div>
+          <p id="user-gate-create-error" class="vault-lock-error hidden"></p>
+          <button type="submit" class="btn btn-primary btn-block" id="user-gate-create-submit">发送验证码</button>
+          </fieldset>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 未设置密码：强制设置 -->
+  <div id="user-password-gate" class="user-gate hidden">
+    <div class="user-gate-panel">
+      <div class="user-gate-brand user-password-gate-brand">
+        <h1>设置登录密码</h1>
+        <p class="user-gate-sub">当前账户「<span id="user-set-password-name">—</span>」尚未设置密码，请先设置后才能使用 DevTool。</p>
+      </div>
+      <form id="user-set-password-form" class="project-form user-gate-form">
+        <div class="form-row">
+          <input type="password" id="user-set-password" class="input" autocomplete="new-password" placeholder="新密码（至少 6 位）" data-i18n-placeholder="gate.setPasswordNewPlaceholder" required>
         </div>
-        <div class="card" onclick="switchPage('files')">
-          <div class="card-icon">▤</div>
-          <h3>文件浏览</h3>
-          <p>浏览本地目录，快速定位项目文件</p>
+        <div class="form-row">
+          <input type="password" id="user-set-password-confirm" class="input" autocomplete="new-password" placeholder="确认密码" data-i18n-placeholder="gate.confirmPassword" required>
         </div>
-        <div class="card" onclick="switchPage('notes')">
-          <div class="card-icon">✎</div>
-          <h3>笔记</h3>
-          <p>记录开发过程中的想法与备忘</p>
+        <p id="user-set-password-error" class="vault-lock-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">设置并继续</button>
+        <button type="button" id="user-set-password-logout" class="btn btn-block">退出登录</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 局域网 PIN 门控 -->
+  <div id="lan-gate" class="user-gate hidden">
+    <div class="user-gate-panel">
+      <div class="user-gate-brand">
+        <h1>局域网访问验证</h1>
+        <p class="user-gate-sub">请输入服务端启动时显示的 PIN，以访问局域网上的 DevTool。</p>
+      </div>
+      <form id="lan-pin-form" class="project-form user-gate-form">
+        <div class="form-row">
+          <input type="password" id="lan-pin-input" class="input" autocomplete="off" inputmode="numeric" pattern="[0-9]*" placeholder="PIN（6 位数字）" required>
+        </div>
+        <p id="lan-pin-error" class="vault-lock-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">验证</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 注册：邮箱验证码（须在门控 z-index 之上） -->
+  <div id="online-verify-modal" class="modal modal-glass modal-over-gate hidden" role="dialog" aria-modal="true" aria-labelledby="online-verify-title">
+    <div class="modal-backdrop" data-close-online-verify></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 id="online-verify-title">邮箱验证</h2>
+        <button type="button" class="modal-close" data-close-online-verify>×</button>
+      </div>
+      <div class="modal-body project-form">
+        <p id="online-verify-desc" class="form-hint">验证码已发送至您的邮箱，请填写 6 位数字验证码。</p>
+        <p id="online-verify-dev-hint" class="form-hint hidden"></p>
+        <div class="form-row">
+          <label for="online-verify-code">验证码</label>
+          <input type="text" id="online-verify-code" class="input online-verify-code-input" maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="6 位验证码">
+        </div>
+        <p id="online-verify-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary" id="online-verify-confirm-btn">确认验证码</button>
+          <button type="button" class="btn" data-close-online-verify>取消</button>
         </div>
       </div>
-      <div class="info-panel">
-        <h3>快速信息</h3>
-        <div class="info-grid">
-          <div class="info-item">
-            <label>后端状态</label>
-            <span id="health-status">—</span>
+    </div>
+  </div>
+
+  <!-- 全局命令面板 -->
+  <div id="command-palette-modal" class="command-palette-modal hidden" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="command-palette-backdrop"></div>
+    <div class="command-palette-panel">
+      <input type="text" id="command-palette-input" class="command-palette-input input" placeholder="搜索页面、项目、笔记、知识库…" autocomplete="off">
+      <div id="command-palette-list" class="command-palette-list"></div>
+    </div>
+  </div>
+
+  <div class="app-root">
+  <div id="app-wallpaper" class="app-wallpaper" aria-hidden="true"></div>
+  <div id="remote-access-banner" class="remote-access-banner hidden" role="status">
+    <span>你正在通过局域网访问 DevTool：终端、命令与文件操作均在<strong>服务端电脑</strong>上执行，而非本机。</span>
+  </div>
+  <div class="app user-gate-hidden" id="app-layout">
+  <div class="sidebar-shell" id="sidebar-shell">
+  <aside class="sidebar">
+    <div class="logo-row">
+    <button type="button" class="logo" id="sidebar-logo-btn" data-i18n-title="nav.dashboard" title="概览">
+      <span class="logo-icon" aria-hidden="true">⚡</span>
+      <span class="logo-text">DevTool</span>
+    </button>
+    <div class="logo-row-actions" id="logo-row-actions">
+      <button type="button" id="locale-toggle-btn" class="logo-action-btn locale-toggle-btn" data-i18n-title="locale.switch" data-i18n-aria-label="locale.switch" title="切换语言" aria-label="切换语言" aria-haspopup="true" aria-expanded="false">
+        <svg class="logo-action-icon locale-toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M3 12h18M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button type="button" id="guide-toggle-btn" class="logo-action-btn locale-toggle-btn" data-i18n-title="nav.guide" data-i18n-aria-label="nav.guide" title="使用指南" aria-label="使用指南">
+        <span class="logo-action-glyph" aria-hidden="true">?</span>
+      </button>
+    </div>
+    </div>
+
+    <!-- 当前项目（全局唯一上下文） -->
+    <div class="project-bar">
+      <div class="project-bar-row">
+        <div id="project-current" class="project-current" title="">
+          <span id="project-color-dot" class="project-color-dot"></span>
+          <span id="project-current-name" class="project-current-name">未选择项目</span>
+        </div>
+      </div>
+    </div>
+
+    <nav class="nav" id="main-nav" data-i18n-aria-label="nav.main" aria-label="主导航">
+      <button type="button" class="nav-item nav-item-pinned" data-page="apps">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="6.5" height="6.5" rx="1.25" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.25" stroke="currentColor" stroke-width="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.25" stroke="currentColor" stroke-width="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.25" stroke="currentColor" stroke-width="1.5"/></svg></span>
+        <span class="nav-item-label-row">
+          <span class="nav-item-label" data-i18n="nav.apps">启动台</span>
+          <span class="nav-item-flyout-chevron" aria-hidden="true" data-i18n-title="nav.appsFlyoutHint" title="悬浮打开">›</span>
+        </span>
+      </button>
+      <button type="button" class="nav-item" data-page="boards" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="5" height="16" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="9.5" y="4" width="5" height="16" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="16" y="4" width="5" height="16" rx="1" stroke="currentColor" stroke-width="1.5"/></svg></span>
+        <span data-i18n="nav.boards">看板</span>
+      </button>
+      <button type="button" class="nav-item" data-page="notes" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M12 20h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+        <span data-i18n="nav.notes">笔记</span>
+      </button>
+      <button type="button" class="nav-item" data-page="files" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M4 20h16a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-5l-2-2H4a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+        <span data-i18n="nav.files">文件</span>
+      </button>
+      <button type="button" class="nav-item" data-page="code" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span data-i18n="nav.code">工作台</span>
+      </button>
+      <button type="button" class="nav-item" data-page="repos" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><circle cx="6" cy="6" r="2.25" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="18" r="2.25" stroke="currentColor" stroke-width="1.5"/><circle cx="18" cy="12" r="2.25" stroke="currentColor" stroke-width="1.5"/><path d="M6 8.25v7.5M8.25 6h5a2.75 2.75 0 0 1 2.75 2.75V15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.repos">代码仓库</span>
+      </button>
+      <button type="button" class="nav-item" data-page="terminal" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M4 17l5.5-5.5L4 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 17h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.terminal">终端</span>
+      </button>
+      <button type="button" class="nav-item" data-page="vscode" draggable="true">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M15.5 3.5L20.5 7.5L9 19H4V14L15.5 3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 6L18 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.vscode">VS Code</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-section-divider" aria-hidden="true"></div>
+
+    <!-- 全局工具（随账号，非项目） -->
+    <div class="global-bar">
+      <button type="button" class="nav-item" data-page="chatgpt" id="chatgpt-sidebar-btn">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+        <span data-i18n="nav.chatgpt">ChatGPT</span>
+      </button>
+      <button type="button" class="nav-item" data-page="dbmgr" id="dbmgr-sidebar-btn">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="6" rx="7" ry="3" stroke="currentColor" stroke-width="1.5"/><path d="M5 6v12c0 1.66 3.13 3 7 3s7-1.34 7-3V6M5 12c0 1.66 3.13 3 7 3s7-1.34 7-3" stroke="currentColor" stroke-width="1.5"/></svg></span>
+        <span data-i18n="nav.dbmgr">数据库</span>
+      </button>
+      <button type="button" class="nav-item" data-page="netassist" id="netassist-sidebar-btn">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/><path d="M3 12h18M8 8l8 8M16 8l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.netassist">网络助手</span>
+      </button>
+      <button type="button" class="nav-item" data-page="everything" id="everything-sidebar-btn">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.everything">Everything</span>
+      </button>
+      <button type="button" class="nav-item" data-page="computer" id="computer-sidebar-btn">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="12" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 20h8M12 16v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.computer">此电脑</span>
+      </button>
+      <button type="button" class="nav-item" data-page="taskmgr" id="taskmgr-sidebar-btn">
+        <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="14" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M7 9h10M7 12h6M7 15h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span data-i18n="nav.taskmgr">任务管理器</span>
+      </button>
+    </div>
+
+    <div class="sidebar-section-divider" aria-hidden="true"></div>
+
+    <!-- 用户个人数据 -->
+    <div class="sidebar-section-personal">
+      <div class="personal-bar">
+        <button type="button" class="nav-item" data-page="knowledge" id="knowledge-sidebar-btn">
+          <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v20H7.5A2.5 2.5 0 0 1 5 19.5v-15z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+          <span data-i18n="nav.knowledge">知识库</span>
+        </button>
+        <button type="button" class="nav-item nav-item-gallery gallery-state-checking" data-page="gallery" id="gallery-sidebar-btn">
+          <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="10" r="1.8" stroke="currentColor" stroke-width="1.2"/><path d="M21 16l-5.2-5.2a1.2 1.2 0 0 0-1.7 0L3 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="nav-gallery-label" data-i18n="nav.gallery">图库</span>
+        </button>
+        <button type="button" class="nav-item nav-item-vault vault-state-checking" data-page="vault" id="vault-sidebar-btn">
+          <span class="nav-icon" aria-hidden="true"><svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none"><rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+          <span class="nav-vault-label" data-i18n="nav.vault">密码库</span>
+        </button>
+      </div>
+
+      <div class="sidebar-footer">
+      <button type="button" id="sidebar-user-btn" class="sidebar-user-area" data-i18n-title="sidebar.openSettings" title="打开设置">
+        <span class="sidebar-user-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 1.5c-2.67 0-8 1.34-8 4v1.5h16V13.5c0-2.66-5.33-4-8-4z"/>
+          </svg>
+        </span>
+        <span id="sidebar-user-name" class="sidebar-user-name">—</span>
+      </button>
+      </div>
+    </div>
+  </aside>
+  <div class="sidebar-collapse-hit" id="sidebar-collapse-hit">
+    <button type="button" id="sidebar-collapse-btn" class="sidebar-edge-btn" data-i18n-title="sidebar.collapse" data-i18n-aria-label="sidebar.collapse" title="收起侧边栏" aria-label="收起侧边栏">
+      <span aria-hidden="true">‹</span>
+    </button>
+  </div>
+  </div>
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true" hidden></div>
+  <div class="sidebar-expand-hit" id="sidebar-expand-hit">
+    <button type="button" id="sidebar-expand-btn" class="sidebar-edge-btn" data-i18n-title="sidebar.expand" data-i18n-aria-label="sidebar.expand" title="展开侧边栏" aria-label="展开侧边栏">
+      <span aria-hidden="true">›</span>
+    </button>
+  </div>
+
+  <main class="main">
+    <div id="project-empty-state" class="project-empty-state hidden" aria-live="polite">
+      <div class="project-empty-card">
+        <div class="project-empty-icon" aria-hidden="true">📁</div>
+        <h2 class="project-empty-title" data-i18n="project.emptyTitle">还没有项目</h2>
+        <p class="project-empty-desc" data-i18n="project.emptyDesc">请先创建一个项目。创建后可使用概览、终端、文件浏览、代码仓库、启动软件与笔记等功能。</p>
+        <button type="button" id="project-empty-create-btn" class="btn btn-primary" data-i18n="project.emptyCreate">+ 新建项目</button>
+      </div>
+    </div>
+
+    <!-- Dashboard -->
+    <section id="page-dashboard" class="page page-dashboard">
+      <div class="dashboard-shell">
+        <div class="dashboard-scroll">
+          <header class="dashboard-hero">
+            <div class="dashboard-hero-main">
+              <h1 data-i18n="nav.dashboard">概览</h1>
+              <p id="dashboard-greeting" class="dashboard-greeting">—</p>
+            </div>
+            <div id="dashboard-health-badge" class="dashboard-health-badge" aria-live="polite">—</div>
+          </header>
+
+          <div id="central-notifications" class="central-notifications hidden" aria-live="polite"></div>
+
+          <div class="dashboard-grid">
+            <div class="dashboard-row-top">
+            <article class="dashboard-card dashboard-card-user">
+              <header class="dashboard-card-header">
+                <span class="dashboard-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                    <circle cx="8" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div>
+                  <h2 class="dashboard-card-title">当前用户</h2>
+                  <p class="dashboard-card-desc">本机登录的 DevTool 账户与项目</p>
+                </div>
+              </header>
+              <div class="dashboard-card-body">
+                <div id="dashboard-user-loading" class="dashboard-card-loading">加载中…</div>
+                <div id="dashboard-user-error" class="dashboard-card-error hidden"></div>
+                <dl id="dashboard-user-list" class="dashboard-kv-list hidden"></dl>
+              </div>
+            </article>
+
+            <article class="dashboard-card dashboard-card-online">
+              <header class="dashboard-card-header dashboard-card-header-split">
+                <div class="dashboard-card-header-left">
+                  <span class="dashboard-card-icon dashboard-card-icon-online" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                      <circle cx="8" cy="8" r="2.5" fill="currentColor"/>
+                      <path d="M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z" stroke="currentColor" stroke-width="1.2" opacity="0.5"/>
+                    </svg>
+                  </span>
+                  <div>
+                    <h2 class="dashboard-card-title">登录状态</h2>
+                    <p class="dashboard-card-desc">全部账户及当前登录会话</p>
+                  </div>
+                </div>
+                <span id="dashboard-online-updated" class="dashboard-stats-meta">—</span>
+              </header>
+              <div class="dashboard-card-body">
+                <div id="dashboard-online-loading" class="dashboard-card-loading">加载中…</div>
+                <div id="dashboard-online-error" class="dashboard-card-error hidden"></div>
+                <div id="dashboard-online-content" class="dashboard-online-body hidden">
+                  <div id="dashboard-online-stats" class="dashboard-online-stats"></div>
+                  <div id="dashboard-online-list" class="dashboard-online-list"></div>
+                </div>
+              </div>
+            </article>
+
+            <article class="dashboard-card dashboard-card-app">
+              <header class="dashboard-card-header">
+                <span class="dashboard-card-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                    <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M5 6h6M5 8.5h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <div>
+                  <h2 class="dashboard-card-title">应用</h2>
+                  <p class="dashboard-card-desc">全局配置与运行环境</p>
+                </div>
+              </header>
+              <div class="dashboard-card-body">
+                <div id="dashboard-app-loading" class="dashboard-card-loading">加载中…</div>
+                <div id="dashboard-app-error" class="dashboard-card-error hidden"></div>
+                <dl id="dashboard-app-list" class="dashboard-kv-list hidden"></dl>
+                <div id="dashboard-central-strip" class="dashboard-central-strip">
+                  <span class="dashboard-central-label" data-i18n="dashboard.centralServer">中心服务</span>
+                  <span id="dashboard-central-address" class="dashboard-central-address mono" title="">—</span>
+                  <span id="dashboard-central-status"></span>
+                </div>
+              </div>
+            </article>
+            </div>
+
+            <article class="dashboard-card dashboard-card-server">
+              <header class="dashboard-card-header dashboard-card-header-split">
+                <div class="dashboard-card-header-left">
+                  <span class="dashboard-card-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+                      <rect x="2" y="3" width="12" height="9" rx="1.2" stroke="currentColor" stroke-width="1.2"/>
+                      <path d="M5.5 12h5M8 12V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
+                  </span>
+                  <div>
+                    <h2 class="dashboard-card-title">服务器</h2>
+                    <p class="dashboard-card-desc">运行后端的计算机硬件与资源占用</p>
+                  </div>
+                </div>
+                <span id="system-stats-updated" class="dashboard-stats-meta">—</span>
+              </header>
+              <div class="dashboard-card-body dashboard-card-body-server">
+                <div id="system-stats-error" class="dashboard-card-error hidden"></div>
+                <div id="system-stats-loading" class="dashboard-card-loading hidden">加载中…</div>
+                <div id="system-stats-content" class="dashboard-server-body hidden">
+                  <dl id="system-hardware-grid" class="dashboard-kv-list dashboard-kv-compact"></dl>
+                  <h3 class="dashboard-usage-title">资源占用</h3>
+                  <div class="system-usage-list" id="system-usage-list"></div>
+                </div>
+              </div>
+            </article>
           </div>
-          <div class="info-item">
-            <label>数据目录</label>
-            <span>./data/</span>
-          </div>
-          <div class="info-item">
-            <label>笔记数量</label>
-            <span id="note-count">—</span>
-          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- User guide (full-page help) -->
+    <section id="page-guide" class="page page-guide">
+      <div class="guide-shell">
+        <div class="guide-scroll">
+          <div id="guide-loading" class="guide-loading">加载中…</div>
+          <div id="guide-error" class="guide-error hidden"></div>
+          <div id="guide-content" class="guide-content markdown-body hidden"></div>
         </div>
       </div>
     </section>
 
     <!-- Terminal -->
-    <section id="page-terminal" class="page">
-      <header class="page-header">
-        <h1>命令行</h1>
-        <p class="subtitle">在本机执行 Shell 命令（PowerShell / CMD）</p>
-      </header>
-      <div class="terminal-panel">
-        <div class="terminal-controls">
-          <label>工作目录</label>
-          <input type="text" id="terminal-cwd" class="input" placeholder="留空则使用用户主目录">
+    <section id="page-terminal" class="page page-subtab">
+      <div id="terminal-subtabs" class="subtab-host"></div>
+    </section>
+
+    <!-- Files -->
+    <section id="page-files" class="page page-subtab">
+      <div id="files-subtabs" class="subtab-host"></div>
+    </section>
+
+    <!-- Code workspace (Monaco / VS Code layout + bottom terminal) -->
+    <section id="page-code" class="page page-code">
+      <div class="cursor-page-shell code-page-shell">
+        <div class="repo-tabs-bar cursor-folder-tabs-bar">
+          <div id="cursor-folder-tabs" class="git-repo-tabs-list"></div>
+          <button type="button" id="cursor-folder-add" class="repo-tab-add" aria-label="添加文件夹">+</button>
         </div>
-        <div class="terminal-input-row">
-          <span class="prompt">$</span>
-          <input type="text" id="terminal-command" class="terminal-input" placeholder="输入命令，按 Enter 执行..." autocomplete="off">
-          <button id="terminal-run" class="btn btn-primary">执行</button>
-        </div>
-        <div id="terminal-output" class="terminal-output">
-          <div class="terminal-placeholder">命令输出将显示在这里...</div>
+        <div id="cursor-empty-msg" class="cursor-empty-banner hidden"></div>
+        <div id="cursor-shell" class="cursor-shell code-shell-stack">
+          <div id="cursor-shell-disabled-overlay" class="git-shell-disabled-overlay hidden">
+            <p id="cursor-shell-disabled-msg" class="git-shell-disabled-msg"></p>
+          </div>
+          <div class="code-main-stack">
+            <div id="cursor-workbench" class="cursor-workbench code-workbench-layout">
+            <aside class="cursor-sidebar code-explorer-sidebar" data-i18n-aria-label="code.sidebar.explorer" aria-label="文件"></aside>
+            <div class="code-center-stack">
+              <div class="cursor-editor-area">
+                <div class="cursor-editor-toolbar">
+                  <div id="cursor-editor-tabs" class="cursor-editor-tabs"></div>
+                  <button type="button" id="cursor-chat-toolbar-toggle" class="btn btn-sm cursor-toolbar-btn cursor-chat-toolbar-toggle" title="Cursor" aria-pressed="false">Cursor</button>
+                  <button type="button" id="cursor-save-btn" class="btn btn-sm cursor-toolbar-btn" title="保存 (Ctrl+S)">保存</button>
+                </div>
+                <div id="cursor-editor-host" class="cursor-editor-host"></div>
+                <footer class="cursor-status-bar">
+                  <span id="cursor-status-root" class="cursor-status-item cursor-status-root"></span>
+                  <button type="button" id="cursor-status-git" class="cursor-status-item cursor-status-git" title="Git 状态">—</button>
+                  <span id="cursor-status-path" class="cursor-status-item cursor-status-path"></span>
+                  <span class="cursor-status-spacer"></span>
+                  <span id="cursor-status-lang" class="cursor-status-item"></span>
+                  <span id="cursor-status-pos" class="cursor-status-item"></span>
+                </footer>
+              </div>
+              <div id="code-bottom-panel" class="code-bottom-panel" data-collapsed="false">
+                <div class="code-bottom-resizer" id="code-bottom-resizer" title="拖动调整高度" aria-hidden="true"></div>
+                <header class="code-bottom-header">
+                  <div class="code-bottom-tabs" role="tablist" aria-label="底部面板">
+                    <button type="button" class="code-bottom-tab active" data-panel="terminal" role="tab" aria-selected="true">Terminal</button>
+                  </div>
+                  <button type="button" id="code-bottom-toggle" class="code-bottom-icon-btn" title="折叠面板" aria-expanded="true" aria-label="折叠面板">
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                </header>
+                <div class="code-bottom-body" id="code-bottom-body">
+                  <div id="code-terminal-host" class="code-bottom-host" data-panel="terminal"></div>
+                </div>
+              </div>
+            </div>
+            <aside class="cursor-chat-panel" id="cursor-chat-panel" aria-label="Cursor">
+              <div class="cursor-chat-resizer" id="cursor-chat-resizer" title="拖动调整宽度" aria-hidden="true"></div>
+              <header class="cursor-chat-header">
+                <div class="cursor-chat-header-main">
+                  <span class="cursor-chat-title" id="cursor-chat-title">Cursor</span>
+                </div>
+                <div class="cursor-chat-header-actions">
+                  <button type="button" id="cursor-chat-settings" class="cursor-chat-icon-btn" data-i18n-title="cursorChat.settings.open" title="Cursor 设置" aria-label="Cursor 设置">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z" stroke="currentColor" stroke-width="1.2"/>
+                      <path d="M12.5 8.8l1 .58a1 1 0 0 1 .37 1.36l-.38.66a1 1 0 0 1-1.22.44l-1-.5a3.5 3.5 0 0 1-.86.5l-.15 1.08a1 1 0 0 1-.99.86h-.76a1 1 0 0 1-.99-.86l-.15-1.08a3.5 3.5 0 0 1-.86-.5l-1 .5a1 1 0 0 1-1.22-.44l-.38-.66a1 1 0 0 1 .37-1.36l1-.58a3.5 3.5 0 0 1 0-1.6l-1-.58a1 1 0 0 1-.37-1.36l.38-.66a1 1 0 0 1 1.22-.44l1 .5a3.5 3.5 0 0 1 .86-.5l.15-1.08A1 1 0 0 1 7.84 2h.76a1 1 0 0 1 .99.86l.15 1.08a3.5 3.5 0 0 1 .86.5l1-.5a1 1 0 0 1 1.22.44l.38.66a1 1 0 0 1-.37 1.36l-1 .58a3.5 3.5 0 0 1 0 1.6l1 .58a1 1 0 0 1 .37 1.36l-.38.66a1 1 0 0 1-1.22.44l-1-.5a3.5 3.5 0 0 1-.86.5l-.15 1.08a1 1 0 0 1-.99.86h-.76a1 1 0 0 1-.99-.86l-.15-1.08a3.5 3.5 0 0 1-.86-.5l-1 .5a1 1 0 0 1-1.22-.44l-.38-.66a1 1 0 0 1 .37-1.36l1-.58a3.5 3.5 0 0 1 0-1.6Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <button type="button" id="cursor-chat-export" class="cursor-chat-icon-btn" title="导出 Markdown" aria-label="导出 Markdown">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M8 2v8M5 7l3 3 3-3M3 13h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <button type="button" id="cursor-chat-close" class="cursor-chat-icon-btn" title="关闭" aria-label="关闭对话面板">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    </svg>
+                  </button>
+                </div>
+              </header>
+              <div id="cursor-chat-messages" class="cursor-chat-messages"></div>
+              <div id="cursor-chat-thinking-status" class="cursor-chat-thinking-status hidden" role="status" aria-live="polite" aria-label="正在思考">
+                <span class="cursor-chat-thinking-indicator-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              </div>
+              <div id="cursor-chat-connect" class="cursor-chat-connect hidden">
+                <p class="cursor-chat-connect-title" data-i18n="cursorChat.connect.title">尚未连接 Cursor</p>
+                <p class="cursor-chat-connect-desc" data-i18n="cursorChat.connect.settingsHint">请在 Cursor 设置中配置 API Key 与代理。</p>
+                <button type="button" id="cursor-chat-open-settings" class="btn btn-primary btn-sm" data-i18n="cursorChat.settings.open">打开 Cursor 设置</button>
+              </div>
+              <div id="cursor-chat-queue" class="cursor-chat-queue hidden" aria-live="polite">
+                <div class="cursor-chat-queue-header" data-i18n="cursorChat.queueTitle">消息队列</div>
+                <ol id="cursor-chat-queue-list" class="cursor-chat-queue-list"></ol>
+              </div>
+              <footer class="cursor-chat-footer">
+                <div class="cursor-chat-compose">
+                  <div class="cursor-chat-compose-files">
+                    <div id="cursor-chat-changes" class="cursor-chat-changes is-collapsed hidden">
+                      <button type="button" id="cursor-chat-changes-toggle" class="cursor-chat-changes-toggle" aria-expanded="false">
+                        <svg class="cursor-chat-changes-chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                          <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                        </svg>
+                        <span id="cursor-chat-changes-label" class="cursor-chat-changes-label" data-i18n="cursorChat.changesNone">无更改的文件</span>
+                      </button>
+                      <ul id="cursor-chat-changes-list" class="cursor-chat-changes-list hidden" aria-label="Changed files"></ul>
+                    </div>
+                    <div id="cursor-chat-attachments" class="cursor-chat-attachments hidden" aria-live="polite"></div>
+                  </div>
+                  <div class="cursor-chat-input-area">
+                    <textarea id="cursor-chat-input" class="cursor-chat-input" data-i18n-placeholder="cursorChat.inputPlaceholder" placeholder="Enter 发送 · Shift+Enter 换行" rows="1" autocomplete="off"></textarea>
+                  </div>
+                  <div class="cursor-chat-compose-toolbar">
+                    <div class="cursor-chat-compose-left">
+                      <div class="cursor-chat-picker" id="cursor-chat-mode-picker">
+                        <button type="button" id="cursor-chat-mode-btn" class="cursor-chat-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+                          <span class="cursor-chat-picker-icon" aria-hidden="true">∞</span>
+                          <span id="cursor-chat-mode-label">Agent</span>
+                          <svg class="cursor-chat-picker-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                            <path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                          </svg>
+                        </button>
+                        <div id="cursor-chat-mode-menu" class="cursor-chat-picker-menu hidden" role="listbox" aria-label="Mode">
+                          <button type="button" class="cursor-chat-picker-option active" data-mode="agent" role="option">
+                            <span class="cursor-chat-picker-option-title" data-i18n="cursorChat.mode.agent">Agent</span>
+                            <span class="cursor-chat-picker-option-desc" data-i18n="cursorChat.mode.agentDesc">实现功能、重构与修复</span>
+                          </button>
+                          <button type="button" class="cursor-chat-picker-option" data-mode="plan" role="option">
+                            <span class="cursor-chat-picker-option-title" data-i18n="cursorChat.mode.plan">Plan</span>
+                            <span class="cursor-chat-picker-option-desc" data-i18n="cursorChat.mode.planDesc">先规划方案，再执行修改</span>
+                          </button>
+                          <button type="button" class="cursor-chat-picker-option" data-mode="debug" role="option">
+                            <span class="cursor-chat-picker-option-title" data-i18n="cursorChat.mode.debug">Debug</span>
+                            <span class="cursor-chat-picker-option-desc" data-i18n="cursorChat.mode.debugDesc">收集证据定位根因</span>
+                          </button>
+                          <button type="button" class="cursor-chat-picker-option" data-mode="multitask" role="option">
+                            <span class="cursor-chat-picker-option-title" data-i18n="cursorChat.mode.multitask">Multitask</span>
+                            <span class="cursor-chat-picker-option-desc" data-i18n="cursorChat.mode.multitaskDesc">并行拆分复杂任务</span>
+                          </button>
+                          <button type="button" class="cursor-chat-picker-option" data-mode="ask" role="option">
+                            <span class="cursor-chat-picker-option-title" data-i18n="cursorChat.mode.ask">Ask</span>
+                            <span class="cursor-chat-picker-option-desc" data-i18n="cursorChat.mode.askDesc">只读分析，不修改文件</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="cursor-chat-picker" id="cursor-chat-model-picker">
+                        <button type="button" id="cursor-chat-model-btn" class="cursor-chat-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+                          <span id="cursor-chat-model-label">Auto</span>
+                          <svg class="cursor-chat-picker-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                            <path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                          </svg>
+                        </button>
+                        <div id="cursor-chat-model-menu" class="cursor-chat-picker-menu cursor-chat-model-menu hidden" role="listbox" aria-label="Model">
+                          <div id="cursor-chat-model-menu-scroll" class="cursor-chat-model-menu-scroll"></div>
+                          <button type="button" id="cursor-chat-model-config-btn" class="cursor-chat-model-config-btn" data-i18n="cursorChat.model.configure">配置显示模型</button>
+                        </div>
+                      </div>
+                      <div class="cursor-chat-picker cursor-chat-prompt-picker" id="cursor-chat-prompt-picker">
+                        <button type="button" id="cursor-chat-prompt-btn" class="cursor-chat-picker-btn cursor-chat-prompt-btn" aria-haspopup="listbox" aria-expanded="false">
+                          <span id="cursor-chat-prompt-label" data-i18n="cursorChat.promptPlaceholder">选择提示词…</span>
+                          <svg class="cursor-chat-picker-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                            <path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                          </svg>
+                        </button>
+                        <div id="cursor-chat-prompt-menu" class="cursor-chat-picker-menu cursor-chat-prompt-menu hidden" role="listbox" aria-label="提示词"></div>
+                      </div>
+                    </div>
+                    <div class="cursor-chat-compose-actions">
+                      <button type="button" id="cursor-chat-add-file" class="cursor-chat-action-btn" data-i18n="cursorChat.addFile" title="添加文件" aria-label="添加文件">添加文件</button>
+                      <button type="button" id="cursor-chat-context-usage" class="cursor-chat-action-btn cursor-chat-context-usage-btn" data-i18n-title="cursorChat.contextUsageTitle" title="Context Usage" aria-label="Context Usage">
+                        <span class="cursor-context-ring" aria-hidden="true">
+                          <svg class="cursor-context-ring-svg" viewBox="0 0 24 24" focusable="false">
+                            <circle class="cursor-context-ring-track" cx="12" cy="12" r="9"></circle>
+                            <circle class="cursor-context-ring-progress" cx="12" cy="12" r="9" transform="rotate(-90 12 12)"></circle>
+                          </svg>
+                          <span class="cursor-context-ring-label">0%</span>
+                        </span>
+                      </button>
+                    </div>
+                    <button type="button" id="cursor-chat-send" class="cursor-chat-send" title="发送" aria-label="发送">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M8 12V4M8 4l-3 3M8 4l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </footer>
+            </aside>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Files -->
-    <section id="page-files" class="page">
-      <header class="page-header">
-        <h1>文件浏览</h1>
-        <p class="subtitle">浏览本地目录结构</p>
-      </header>
-      <div class="files-panel">
-        <div class="files-toolbar">
-          <input type="text" id="files-path" class="input" placeholder="目录路径">
-          <button id="files-go" class="btn btn-primary">打开</button>
-          <button id="files-up" class="btn">上级</button>
+    <!-- VS Code (OpenVSCode Server iframe) -->
+    <section id="page-vscode" class="page page-vscode">
+      <div class="vscode-page-shell">
+        <header class="vscode-page-header">
+          <div class="vscode-page-title">
+            <h2 data-i18n="nav.vscode">VS Code</h2>
+            <span id="vscode-workspace-path" class="vscode-workspace-path" title=""></span>
+          </div>
+          <div class="vscode-page-actions">
+            <span id="vscode-status-text" class="vscode-status-text"></span>
+            <button type="button" id="vscode-reload-btn" class="btn btn-sm btn-ghost" data-i18n="vscode.reload">重新加载</button>
+            <button type="button" id="vscode-open-external-btn" class="btn btn-sm btn-ghost" data-i18n="vscode.openExternal">新窗口打开</button>
+          </div>
+        </header>
+        <div id="vscode-loading" class="vscode-loading hidden">
+          <p data-i18n="vscode.starting">正在启动 VS Code…</p>
         </div>
-        <div id="files-breadcrumb" class="breadcrumb"></div>
-        <div id="files-list" class="files-list">
-          <div class="loading">加载中...</div>
+        <div id="vscode-error" class="vscode-error hidden">
+          <div class="vscode-error-card">
+            <h3 id="vscode-error-message" data-i18n="vscode.error">无法加载 VS Code</h3>
+            <p id="vscode-error-details" class="vscode-error-details"></p>
+            <p id="vscode-error-hint" class="vscode-error-hint hidden"></p>
+            <a id="vscode-download-link" class="vscode-error-link hidden" href="https://github.com/gitpod-io/openvscode-server/releases/download/openvscode-server-v1.96.4/openvscode-server-v1.96.4-linux-x64.tar.gz" target="_blank" rel="noopener noreferrer" data-i18n="vscode.download">下载 OpenVSCode Server (Linux x64)</a>
+            <button type="button" id="vscode-retry-btn" class="btn btn-primary" data-i18n="vscode.retry">重试</button>
+          </div>
+        </div>
+        <div id="vscode-frame-wrap" class="vscode-frame-wrap hidden">
+          <div class="vscode-iframe-chrome">
+            <iframe id="vscode-iframe" class="vscode-iframe" title="VS Code" allow="clipboard-read; clipboard-write"></iframe>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Repos (Git - Sublime Merge style) -->
+    <section id="page-repos" class="page page-git">
+      <div class="repos-page-shell">
+        <div class="repo-tabs-bar">
+          <div id="git-repo-tabs" class="git-repo-tabs-list"></div>
+          <button type="button" id="repo-tab-add" class="repo-tab-add" aria-label="添加仓库">+</button>
+        </div>
+        <div class="git-shell" id="git-shell">
+          <div id="git-shell-disabled-overlay" class="git-shell-disabled-overlay hidden">
+            <p id="git-shell-disabled-msg" class="git-shell-disabled-msg"></p>
+          </div>
+        <div class="git-body">
+          <aside class="git-sidebar">
+            <div class="git-sidebar-branch-bar">
+              <div class="git-sidebar-toolbar-row">
+                <button id="repo-refresh" class="btn btn-sm git-refresh-btn" type="button">刷新</button>
+                <div class="git-remote-actions" role="group" aria-label="远程操作">
+                  <button id="repo-fetch" class="btn btn-sm btn-ghost git-remote-btn" type="button" title="从远程获取更新 (git fetch)">Fetch</button>
+                  <button id="repo-pull" class="btn btn-sm btn-ghost git-remote-btn" type="button" title="拉取并合并 (git pull)">Pull</button>
+                  <button id="repo-push" class="btn btn-sm btn-ghost git-remote-btn" type="button" title="推送到远程 (git push)">Push</button>
+                </div>
+              </div>
+              <div class="git-sidebar-branch-row">
+                <span class="git-branch-label">分支</span>
+                <select id="repo-branch" class="app-picker-select branch-select"></select>
+              </div>
+            </div>
+            <div class="git-sidebar-history">
+              <div id="git-wd-row" class="git-wd-row active" data-hash="WORKING">
+                <div id="git-wd-graph-spacer" class="git-wd-graph-spacer"></div>
+                <span class="git-wd-icon">◎</span>
+                <div class="git-wd-text">
+                  <div class="git-wd-title">工作区</div>
+                  <div id="git-wd-sub" class="git-wd-sub">未暂存更改</div>
+                </div>
+                <span id="git-wd-count" class="git-file-badge">0</span>
+              </div>
+              <div id="git-commit-tree" class="git-commit-tree">
+                <div class="loading">加载提交历史...</div>
+              </div>
+            </div>
+          </aside>
+          <div class="git-main">
+            <div class="git-toolbar git-file-tabs-bar">
+              <div id="git-file-tabs-list" class="git-file-tabs-list"></div>
+            </div>
+            <div id="git-detail-panel" class="git-detail-panel">
+              <div id="git-commit-meta" class="git-commit-meta hidden"></div>
+              <div id="git-working-controls" class="git-working-controls hidden">
+                <textarea id="repo-commit-msg" class="commit-input git-commit-msg-input" placeholder="提交信息..." rows="3"></textarea>
+                <div class="git-working-author-row">
+                  <span id="git-commit-author" class="git-commit-author"></span>
+                  <div class="git-working-author-actions">
+                    <div class="git-diff-mode-switch" role="group" aria-label="Diff 显示方式">
+                      <button type="button" class="git-diff-mode-btn active" data-diff-mode="inline">内联</button>
+                      <button type="button" class="git-diff-mode-btn" data-diff-mode="split">并排</button>
+                    </div>
+                    <button id="repo-commit-btn" class="btn btn-primary">提交</button>
+                  </div>
+                </div>
+                <div class="git-diff-toolbar">
+                  <button type="button" class="btn btn-sm git-fold-all-btn" id="git-fold-all-btn">折叠全部</button>
+                  <button type="button" class="btn btn-sm git-collapse-files-btn hidden" id="git-collapse-files-btn">收起列表</button>
+                  <div class="git-diff-toolbar-right">
+                    <button id="repo-discard-all" class="btn btn-sm btn-danger-outline">丢弃全部</button>
+                    <button id="repo-stage-all" class="btn btn-sm">暂存全部</button>
+                  </div>
+                </div>
+              </div>
+              <div id="git-diff-stack" class="git-diff-stack">
+                <div class="git-diff-empty">选择左侧提交或工作区查看变更</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 启动台 -->
+    <section id="page-apps" class="page page-subtab">
+      <div class="launchpad-shell">
+        <header class="launchpad-header">
+          <div>
+            <h1 class="launchpad-title" data-i18n="launchpad.title">启动台</h1>
+            <p class="launchpad-subtitle" data-i18n="launchpad.subtitle">一键打开终端、常用页面与本地软件</p>
+          </div>
+        </header>
+        <div class="launchpad-body">
+          <section class="launchpad-section">
+            <div class="launchpad-section-head">
+              <h2 class="launchpad-section-title" data-i18n="launchpad.systemTitle">系统</h2>
+            </div>
+            <div id="launchpad-system-grid" class="launchpad-grid"></div>
+          </section>
+          <section class="launchpad-section launchpad-section-project">
+            <div class="launchpad-section-head">
+              <h2 class="launchpad-section-title" data-i18n="launchpad.appsTitle">我的软件</h2>
+            </div>
+            <div id="apps-grid" class="launchpad-grid apps-grid">
+              <div class="loading">加载中...</div>
+            </div>
+          </section>
+          <section class="launchpad-section launchpad-section-project">
+            <h2 class="launchpad-section-title" data-i18n="launchpad.customTitle">自定义按钮</h2>
+            <p class="launchpad-section-hint" data-i18n="launchpad.customHint">可将指定目录终端、程序或页面保存为一键启动按钮；拖动图标可调整顺序</p>
+            <div id="launchpad-custom-grid" class="launchpad-grid"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- Gallery (global, encrypted album config) -->
+    <section id="page-gallery" class="page page-gallery">
+      <div class="vault-page-shell">
+        <div id="gallery-lock-panel" class="vault-lock-panel">
+          <div class="vault-lock-card user-gate-panel">
+            <div class="user-gate-brand">
+              <span class="user-gate-icon" aria-hidden="true">🖼</span>
+              <h1 id="gallery-lock-title" data-i18n="gallery.unlockTitle">解锁图库</h1>
+              <p id="gallery-lock-desc" class="user-gate-sub" data-i18n="gallery.unlockDesc">输入图库独立密码以查看和管理本地图片与媒体文件</p>
+            </div>
+            <form id="gallery-unlock-form" class="project-form user-gate-form">
+              <div id="gallery-setup-fields" class="hidden">
+                <div class="form-row">
+                  <input type="password" id="gallery-master-new" class="input" autocomplete="new-password" data-i18n-placeholder="gallery.setupPasswordPlaceholder" placeholder="设置图库独立密码（至少 6 位）">
+                </div>
+                <div class="form-row">
+                  <input type="password" id="gallery-master-confirm" class="input" autocomplete="new-password" data-i18n-placeholder="gallery.confirmPasswordPlaceholder" placeholder="确认图库独立密码">
+                </div>
+              </div>
+              <div id="gallery-unlock-fields">
+                <div class="form-row">
+                  <input type="password" id="gallery-master-input" class="input" autocomplete="current-password" data-i18n-placeholder="gallery.unlockPasswordPlaceholder" placeholder="输入图库独立密码">
+                </div>
+              </div>
+              <p id="gallery-lock-error" class="vault-lock-error hidden"></p>
+              <button type="submit" id="gallery-lock-submit" class="btn btn-primary btn-block" data-i18n="gallery.unlockSubmit">解锁</button>
+            </form>
+          </div>
+        </div>
+
+        <div id="gallery-main-panel" class="gallery-main-panel hidden">
+          <div class="entity-tabs-bar gallery-tabs-bar">
+            <div id="gallery-tabs" class="entity-tabs-list gallery-tabs-list"></div>
+            <button type="button" id="gallery-tab-add" class="entity-tab-add" aria-label="新建图库" data-i18n-title="gallery.newAlbum">+</button>
+          </div>
+
+          <div id="gallery-panel-root" class="gallery-panel-root" data-panel-key="gallery">
+            <div class="files-panel" id="gallery-files-panel">
+              <div class="files-nav-bar">
+                <div class="files-nav-buttons">
+                  <button type="button" class="files-nav-btn gallery-nav-root" data-i18n-title="files.goRoot" title="回到相册根目录" aria-label="回到相册根目录">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M8 1.5 2.5 6.5V13a1 1 0 0 0 1 1h3v-4.5h3V14h3a1 1 0 0 0 1-1V6.5L8 1.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="files-nav-btn gallery-nav-back" title="后退" aria-label="后退">←</button>
+                  <button type="button" class="files-nav-btn gallery-nav-forward" title="前进" aria-label="前进">→</button>
+                  <button type="button" class="files-nav-btn gallery-nav-up" title="上级文件夹" aria-label="上级文件夹">↑</button>
+                </div>
+                <div class="files-address-bar">
+                  <nav id="gallery-breadcrumb" class="files-breadcrumb" aria-label="路径"></nav>
+                </div>
+                <button type="button" class="files-preview-toggle gallery-preview-toggle" aria-pressed="false" title="文件预览">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h11A1.5 1.5 0 0 1 15 3.5v8A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5v-8z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M5 6.5 7 8.5 11 4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span data-i18n="files.preview">预览</span>
+                </button>
+                <div class="files-view-modes gallery-view-modes" role="group" aria-label="视图">
+                  <button type="button" class="files-view-btn" data-view="details" title="详细信息">☰</button>
+                  <button type="button" class="files-view-btn" data-view="icons-md" title="中等图标">▦</button>
+                  <button type="button" class="files-view-btn" data-view="thumb" title="缩略图">▣</button>
+                  <button type="button" class="files-view-btn" data-view="masonry" title="瀑布流">▥</button>
+                </div>
+                <div class="gallery-nav-actions">
+                  <button type="button" id="gallery-change-master-btn" class="btn btn-sm" data-i18n="gallery.changePassword">修改图库密码</button>
+                  <button type="button" id="gallery-lock-btn" class="btn btn-sm" data-i18n="gallery.lock">锁定</button>
+                </div>
+              </div>
+              <div class="files-body files-split">
+                <div class="files-list-wrap">
+                  <div id="gallery-grid" class="files-list"></div>
+                </div>
+                <div class="files-preview-shell hidden">
+                  <div class="files-preview-resizer" title="拖动调整预览宽度" aria-hidden="true"></div>
+                  <aside class="files-preview" aria-label="文件预览">
+                    <div class="files-preview-header">
+                      <span class="files-preview-title">预览</span>
+                    </div>
+                    <div class="files-preview-body">
+                      <div class="files-preview-empty" data-i18n="files.previewEmpty">选择文件或文件夹以预览</div>
+                    </div>
+                  </aside>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Vault (global password manager) -->
+    <section id="page-vault" class="page page-vault">
+      <div class="vault-page-shell">
+        <div id="vault-lock-panel" class="vault-lock-panel">
+          <div class="vault-lock-card user-gate-panel">
+            <div class="user-gate-brand">
+              <span class="user-gate-icon" aria-hidden="true">🔐</span>
+              <h1 id="vault-lock-title">解锁密码库</h1>
+              <p id="vault-lock-desc" class="user-gate-sub">输入密码库独立密码以查看和管理各平台账号密码</p>
+            </div>
+            <form id="vault-unlock-form" class="project-form user-gate-form">
+              <div id="vault-setup-fields" class="hidden">
+                <div class="form-row">
+                  <input type="password" id="vault-master-new" class="input" autocomplete="new-password" placeholder="设置密码库独立密码（至少 6 位）">
+                </div>
+                <div class="form-row">
+                  <input type="password" id="vault-master-confirm" class="input" autocomplete="new-password" placeholder="确认密码库独立密码">
+                </div>
+              </div>
+              <div id="vault-unlock-fields">
+                <div class="form-row">
+                  <input type="password" id="vault-master-input" class="input" autocomplete="current-password" placeholder="输入密码库独立密码">
+                </div>
+              </div>
+              <p id="vault-lock-error" class="vault-lock-error hidden"></p>
+              <button type="submit" id="vault-lock-submit" class="btn btn-primary btn-block">解锁</button>
+            </form>
+          </div>
+        </div>
+
+        <div id="vault-main-panel" class="vault-main-panel hidden">
+          <header class="vault-toolbar">
+            <div>
+              <h1>密码库</h1>
+              <p class="vault-toolbar-sub">全局账号密码，切换项目后数据不变</p>
+            </div>
+            <div class="vault-toolbar-actions">
+              <button type="button" id="vault-change-master-btn" class="btn btn-sm">修改密码库独立密码</button>
+              <button type="button" id="vault-lock-btn" class="btn btn-sm">锁定</button>
+              <button type="button" id="vault-add-btn" class="btn btn-primary btn-sm">+ 新增</button>
+            </div>
+          </header>
+          <div class="vault-security-banner">
+            已解锁 · AES-256-GCM 加密存储 · 会话仅保留在服务端内存（约 30 分钟无操作自动过期）
+          </div>
+          <div class="vault-table-wrap">
+            <table class="vault-table">
+              <thead>
+                <tr>
+                  <th class="vault-col-index">序号</th>
+                  <th class="vault-col-name">平台</th>
+                  <th class="vault-col-label">标识</th>
+                  <th class="vault-col-value">内容</th>
+                  <th class="vault-col-actions" aria-label="操作"></th>
+                </tr>
+              </thead>
+            </table>
+            <div id="vault-empty" class="vault-empty hidden">暂无密码，点击右上角「+ 新增」添加</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ChatGPT -->
+    <section id="page-chatgpt" class="page page-chatgpt">
+      <div class="chatgpt-page-shell">
+        <header class="chatgpt-page-header">
+          <div class="chatgpt-page-title">
+            <h2>ChatGPT</h2>
+            <select id="chatgpt-model" class="app-picker-select chatgpt-model-select" title="模型" disabled>
+              <option value="gpt-4o-mini">gpt-4o-mini</option>
+              <option value="gpt-4o">gpt-4o</option>
+            </select>
+          </div>
+          <div class="chatgpt-page-actions">
+            <button type="button" id="chatgpt-export" class="btn btn-sm" title="导出 Markdown">导出</button>
+            <button type="button" id="chatgpt-new-chat" class="btn btn-sm" title="新对话">新对话</button>
+            <button type="button" id="chatgpt-disconnect" class="btn btn-sm hidden" title="断开连接">断开</button>
+          </div>
+        </header>
+        <div id="chatgpt-connect" class="chatgpt-connect">
+          <div class="chatgpt-connect-card">
+            <h3>连接 OpenAI</h3>
+            <p>使用 OpenAI API Key 在页面内与 GPT 对话。API Key 与对话历史绑定当前账号，切换项目后仍保留。</p>
+            <label class="chatgpt-connect-label" for="chatgpt-api-key-input">API Key</label>
+            <input type="password" id="chatgpt-api-key-input" class="input chatgpt-api-key-input" placeholder="sk-…" autocomplete="off">
+            <a class="chatgpt-connect-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">在 OpenAI 控制台获取 API Key</a>
+            <button type="button" id="chatgpt-api-key-save" class="btn btn-primary">连接</button>
+            <p id="chatgpt-api-key-error" class="chatgpt-connect-error hidden"></p>
+          </div>
+        </div>
+        <div id="chatgpt-messages" class="chatgpt-messages hidden"></div>
+        <footer id="chatgpt-footer" class="chatgpt-footer hidden">
+          <div class="chatgpt-input-wrap">
+            <textarea id="chatgpt-input" class="chatgpt-input" placeholder="向 ChatGPT 提问…" rows="1" autocomplete="off"></textarea>
+            <button type="button" id="chatgpt-send" class="chatgpt-send" title="发送" aria-label="发送">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 12V4M8 4l-3 3M8 4l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+          <p class="chatgpt-hint">Enter 发送 · Shift+Enter 换行 · 历史保存在当前账号</p>
+        </footer>
+      </div>
+    </section>
+
+    <!-- 数据库管理 -->
+    <section id="page-dbmgr" class="page page-subtab page-dbmgr">
+      <div class="dbmgr-page-shell notes-page-shell">
+        <div class="entity-tabs-bar dbmgr-tabs-bar">
+          <div id="dbmgr-tabs" class="entity-tabs-list dbmgr-tabs-list"></div>
+          <button type="button" id="dbmgr-tab-add" class="entity-tab-add dbmgr-tab-add" aria-label="添加连接" data-i18n-title="dbmgr.addConnection">+</button>
+        </div>
+        <div class="dbmgr-workspace-panel" id="dbmgr-workspace-panel">
+          <div id="dbmgr-empty-overlay" class="dbmgr-empty-overlay notes-empty-overlay hidden">
+            <p id="dbmgr-empty-message" class="notes-empty-message" data-i18n="dbmgr.noConnections">暂无连接，点击右侧 + 添加数据库连接</p>
+          </div>
+          <div class="dbmgr-workspace-toolbar">
+            <div class="dbmgr-workspace-toolbar-left">
+              <span id="dbmgr-status" class="dbmgr-status"></span>
+              <span class="dbmgr-header-db"><span data-i18n="dbmgr.currentDb">当前库</span>: <strong id="dbmgr-current-db">—</strong></span>
+            </div>
+            <div class="dbmgr-workspace-toolbar-actions">
+              <button type="button" id="dbmgr-test-connection" class="btn btn-sm btn-ghost" data-i18n="dbmgr.test">测试连接</button>
+              <button type="button" id="dbmgr-edit-connection" class="btn btn-sm btn-ghost" data-i18n="dbmgr.edit">编辑</button>
+            </div>
+          </div>
+          <div class="dbmgr-body">
+          <aside class="dbmgr-sidebar">
+            <div class="dbmgr-tree-head" data-i18n="dbmgr.browse">浏览</div>
+            <div id="dbmgr-tree" class="dbmgr-tree"></div>
+            <nav class="dbmgr-side-tabs">
+              <button type="button" class="dbmgr-side-tab active" data-panel="history" data-i18n="dbmgr.history">最近查询</button>
+              <button type="button" class="dbmgr-side-tab" data-panel="backup" data-i18n="dbmgr.backup">备份</button>
+            </nav>
+            <div class="dbmgr-side-panels">
+              <div class="dbmgr-side-panel active" data-panel="history">
+                <div id="dbmgr-history-list" class="dbmgr-history-list"></div>
+              </div>
+              <div class="dbmgr-side-panel" data-panel="backup">
+                <div class="dbmgr-backup-actions">
+                  <button type="button" id="dbmgr-backup-btn" class="btn btn-sm btn-primary" data-i18n="dbmgr.backupNow">立即备份</button>
+                  <label class="btn btn-sm btn-ghost dbmgr-restore-label">
+                    <span data-i18n="dbmgr.restore">恢复</span>
+                    <input type="file" id="dbmgr-restore-file" hidden>
+                  </label>
+                </div>
+                <div id="dbmgr-backups-list" class="dbmgr-backups-list"></div>
+              </div>
+            </div>
+          </aside>
+          <div class="dbmgr-main">
+            <div class="dbmgr-sql-toolbar">
+              <h3 data-i18n="dbmgr.query">执行 SQL</h3>
+              <button type="button" id="dbmgr-run-query" class="btn btn-sm btn-primary" data-i18n="dbmgr.run">运行</button>
+            </div>
+            <p id="dbmgr-sql-hint" class="dbmgr-sql-hint"></p>
+            <textarea id="dbmgr-sql-input" class="dbmgr-sql-input input" spellcheck="false" placeholder="SELECT 1;"></textarea>
+            <div id="dbmgr-result-meta" class="dbmgr-result-meta"></div>
+            <div id="dbmgr-result" class="dbmgr-result"></div>
+          </div>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="dbmgr-connection-modal" class="modal hidden">
+      <div class="modal-backdrop" data-close-dbmgr-modal></div>
+      <div class="modal-panel dbmgr-modal-panel">
+        <header class="modal-header">
+          <h2 id="dbmgr-connection-modal-title" data-i18n="dbmgr.addConnection">添加连接</h2>
+          <button type="button" class="modal-close" data-close-dbmgr-modal aria-label="关闭">×</button>
+        </header>
+        <div class="modal-body dbmgr-modal-body">
+          <div id="dbmgr-driver-pick" class="dbmgr-driver-pick">
+            <p class="dbmgr-driver-pick-hint" data-i18n="dbmgr.pickDriver">选择数据库类型</p>
+            <div id="dbmgr-driver-pick-grid" class="dbmgr-driver-pick-grid"></div>
+          </div>
+          <div id="dbmgr-conn-form-wrap" class="dbmgr-conn-form-wrap hidden">
+          <label class="dbmgr-field"><span data-i18n="dbmgr.name">名称</span><input type="text" id="dbmgr-conn-name" class="input"></label>
+          <label class="dbmgr-field"><span data-i18n="dbmgr.driver">类型</span><select id="dbmgr-conn-driver" class="input"></select></label>
+          <div id="dbmgr-conn-network-fields">
+            <label class="dbmgr-field"><span data-i18n="dbmgr.host">主机</span><input type="text" id="dbmgr-conn-host" class="input"></label>
+            <label class="dbmgr-field"><span data-i18n="dbmgr.port">端口</span><input type="number" id="dbmgr-conn-port" class="input"></label>
+            <label class="dbmgr-field"><span data-i18n="dbmgr.user">用户名</span><input type="text" id="dbmgr-conn-user" class="input"></label>
+            <label class="dbmgr-field"><span data-i18n="dbmgr.password">密码</span><input type="password" id="dbmgr-conn-password" class="input" autocomplete="off"></label>
+            <label class="dbmgr-field"><span data-i18n="dbmgr.database">默认数据库</span><input type="text" id="dbmgr-conn-database" class="input"></label>
+          </div>
+          <label id="dbmgr-conn-sqlite-field" class="dbmgr-field hidden"><span data-i18n="dbmgr.sqlitePath">SQLite 文件路径</span><input type="text" id="dbmgr-conn-sqlite-path" class="input" placeholder="C:\data\app.db"></label>
+          </div>
+        </div>
+        <footer class="form-actions modal-footer">
+          <button type="button" id="dbmgr-conn-back" class="btn btn-ghost hidden" data-i18n="dbmgr.backToDriverPick">重新选择类型</button>
+          <button type="button" id="dbmgr-conn-test" class="btn btn-ghost" data-i18n="dbmgr.test">测试连接</button>
+          <button type="button" class="btn btn-ghost" data-close-dbmgr-modal data-i18n="launchpad.cancel">取消</button>
+          <button type="button" id="dbmgr-conn-save" class="btn btn-primary" data-i18n="dbmgr.confirm">确定</button>
+        </footer>
+      </div>
+    </div>
+
+    <section id="page-netassist" class="page page-netassist">
+      <div class="netassist-shell">
+        <header class="netassist-header">
+          <div class="netassist-header-title">
+            <h2 data-i18n="netassist.title">网络助手</h2>
+            <span id="netassist-status" class="netassist-status">未连接</span>
+          </div>
+          <div class="netassist-header-actions">
+            <button type="button" id="netassist-clear-log" class="btn btn-sm" data-i18n="netassist.clearLog">清空日志</button>
+            <button type="button" id="netassist-export-log" class="btn btn-sm" data-i18n="netassist.exportLog">导出日志</button>
+            <button type="button" id="netassist-toggle-btn" class="btn btn-sm btn-primary" data-i18n="netassist.connect">连接</button>
+          </div>
+        </header>
+        <div class="netassist-body">
+          <aside class="netassist-config" aria-label="网络设置">
+            <h3 class="netassist-panel-title" data-i18n="netassist.networkSettings">网络设置</h3>
+            <div class="netassist-mode-group" role="radiogroup" aria-label="协议类型">
+              <label class="netassist-mode-option">
+                <input type="radio" name="netassist-mode" value="tcp_server" checked>
+                <span data-i18n="netassist.modeTcpServer">TCP Server</span>
+              </label>
+              <label class="netassist-mode-option">
+                <input type="radio" name="netassist-mode" value="tcp_client">
+                <span data-i18n="netassist.modeTcpClient">TCP Client</span>
+              </label>
+              <label class="netassist-mode-option">
+                <input type="radio" name="netassist-mode" value="udp">
+                <span data-i18n="netassist.modeUdp">UDP</span>
+              </label>
+            </div>
+            <div id="netassist-fields-tcp-server" class="netassist-fields">
+              <label class="netassist-field">
+                <span data-i18n="netassist.localHost">本地地址</span>
+                <input type="text" id="netassist-tcp-server-host" class="input" value="0.0.0.0">
+              </label>
+              <label class="netassist-field">
+                <span data-i18n="netassist.localPort">本地端口</span>
+                <input type="number" id="netassist-tcp-server-port" class="input" min="1" max="65535" value="8080">
+              </label>
+            </div>
+            <div id="netassist-fields-tcp-client" class="netassist-fields hidden">
+              <label class="netassist-field">
+                <span data-i18n="netassist.remoteHost">远程地址</span>
+                <input type="text" id="netassist-tcp-client-host" class="input" value="127.0.0.1">
+              </label>
+              <label class="netassist-field">
+                <span data-i18n="netassist.remotePort">远程端口</span>
+                <input type="number" id="netassist-tcp-client-port" class="input" min="1" max="65535" value="8080">
+              </label>
+            </div>
+            <div id="netassist-fields-udp" class="netassist-fields hidden">
+              <label class="netassist-field">
+                <span data-i18n="netassist.localPort">本地端口</span>
+                <input type="number" id="netassist-udp-local-port" class="input" min="1" max="65535" value="8888">
+              </label>
+              <label class="netassist-field">
+                <span data-i18n="netassist.remoteHost">远程地址</span>
+                <input type="text" id="netassist-udp-remote-host" class="input" value="127.0.0.1">
+              </label>
+              <label class="netassist-field">
+                <span data-i18n="netassist.remotePort">远程端口</span>
+                <input type="number" id="netassist-udp-remote-port" class="input" min="1" max="65535" value="9999">
+              </label>
+              <label class="netassist-check-row">
+                <input type="checkbox" id="netassist-udp-broadcast">
+                <span data-i18n="netassist.broadcast">广播 (255.255.255.255)</span>
+              </label>
+            </div>
+            <div id="netassist-clients-wrap" class="netassist-clients-wrap hidden">
+              <h4 class="netassist-subtitle" data-i18n="netassist.clients">已连接客户端</h4>
+              <div id="netassist-clients-list" class="netassist-clients-list">
+                <p class="form-hint" data-i18n="netassist.noClients">暂无客户端连接</p>
+              </div>
+            </div>
+            <p id="netassist-config-error" class="netassist-inline-error hidden"></p>
+          </aside>
+          <div class="netassist-main">
+            <section class="netassist-log-panel">
+              <div class="netassist-log-toolbar">
+                <h3 class="netassist-panel-title" data-i18n="netassist.dataLog">数据日志</h3>
+                <label class="netassist-format-select">
+                  <span data-i18n="netassist.displayFormat">显示</span>
+                  <select id="netassist-recv-format" class="input input-sm">
+                    <option value="ascii">ASCII</option>
+                    <option value="hex">HEX</option>
+                  </select>
+                </label>
+                <label class="netassist-check-row netassist-log-toolbar-check">
+                  <input type="checkbox" id="netassist-log-timestamp" checked>
+                  <span data-i18n="netassist.showTimestamp">时间戳</span>
+                </label>
+                <label class="netassist-check-row netassist-log-toolbar-check">
+                  <input type="checkbox" id="netassist-log-autoscroll" checked>
+                  <span data-i18n="netassist.autoScroll">自动滚动</span>
+                </label>
+              </div>
+              <div id="netassist-log" class="netassist-log" tabindex="0"></div>
+              <div id="netassist-stats" class="netassist-stats">收 0 B / 0 包 · 发 0 B / 0 包</div>
+            </section>
+            <section class="netassist-send-panel">
+              <div class="netassist-send-toolbar">
+                <h3 class="netassist-panel-title" data-i18n="netassist.dataSend">数据发送</h3>
+                <label class="netassist-format-select">
+                  <span data-i18n="netassist.sendFormat">发送</span>
+                  <select id="netassist-send-format" class="input input-sm">
+                    <option value="ascii">ASCII</option>
+                    <option value="hex">HEX</option>
+                  </select>
+                </label>
+                <label class="netassist-format-select">
+                  <span data-i18n="netassist.checksum">校验</span>
+                  <select id="netassist-checksum" class="input input-sm">
+                    <option value="none" data-i18n="netassist.checksumNone">无</option>
+                    <option value="sum" data-i18n="netassist.checksumSum">累加和</option>
+                    <option value="xor" data-i18n="netassist.checksumXor">异或</option>
+                    <option value="crc16_modbus" data-i18n="netassist.checksumCrc16">CRC16 Modbus</option>
+                  </select>
+                </label>
+              </div>
+              <textarea id="netassist-send-input" class="netassist-send-input input" rows="4" placeholder="输入要发送的数据…" data-i18n-placeholder="netassist.sendPlaceholder"></textarea>
+              <div class="netassist-send-options">
+                <label class="netassist-check-row">
+                  <input type="checkbox" id="netassist-append-newline">
+                  <span data-i18n="netassist.appendNewline">附加 CR+LF</span>
+                </label>
+                <label class="netassist-check-row">
+                  <input type="checkbox" id="netassist-loop-send">
+                  <span data-i18n="netassist.loopSend">循环发送</span>
+                </label>
+                <label class="netassist-field netassist-field-inline">
+                  <span data-i18n="netassist.loopInterval">间隔 ms</span>
+                  <input type="number" id="netassist-loop-interval" class="input input-sm" min="100" step="100" value="1000">
+                </label>
+                <label class="netassist-field netassist-field-inline">
+                  <span data-i18n="netassist.loopCount">次数</span>
+                  <input type="number" id="netassist-loop-count" class="input input-sm" min="0" value="0" title="0 = 无限">
+                </label>
+                <button type="button" id="netassist-send-btn" class="btn btn-primary btn-sm" data-i18n="netassist.send">发送</button>
+              </div>
+              <div class="netassist-presets">
+                <div class="netassist-presets-head">
+                  <span data-i18n="netassist.presets">快捷指令</span>
+                  <button type="button" id="netassist-save-preset" class="btn btn-sm btn-ghost" data-i18n="netassist.savePreset">保存当前</button>
+                </div>
+                <div id="netassist-presets-list" class="netassist-presets-list"></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Everything 文件搜索（服务器 SDK） -->
+    <section id="page-everything" class="page page-everything">
+      <div class="everything-shell">
+        <header class="everything-header">
+          <div class="everything-header-title">
+            <h2 data-i18n="everything.title">Everything</h2>
+            <span id="everything-status" class="everything-status" data-i18n="everything.checking">检测中…</span>
+          </div>
+          <p class="everything-subtitle" data-i18n="everything.subtitle">在服务器电脑上通过 Everything 快速搜索文件</p>
+        </header>
+        <div class="everything-toolbar">
+          <input type="search" id="everything-query" class="input everything-query-input" data-i18n-placeholder="everything.queryPlaceholder" placeholder="输入文件名或 Everything 语法，如 ext:pdf;docx" autocomplete="off" spellcheck="false">
+          <button type="button" id="everything-search-btn" class="btn btn-primary" data-i18n="everything.search">搜索</button>
+        </div>
+        <div class="everything-options">
+          <label class="everything-option">
+            <span data-i18n="everything.maxResults">最大结果</span>
+            <input type="number" id="everything-limit" class="input input-sm" min="1" max="5000" value="200">
+          </label>
+          <label class="everything-option everything-option-check">
+            <input type="checkbox" id="everything-match-path">
+            <span data-i18n="everything.matchPath">匹配完整路径</span>
+          </label>
+          <label class="everything-option everything-option-grow">
+            <span data-i18n="everything.pathFilter">限定目录</span>
+            <input type="text" id="everything-path-filter" class="input input-sm" data-i18n-placeholder="everything.pathFilterPlaceholder" placeholder="可选，如 D:\Work">
+          </label>
+        </div>
+        <div class="everything-meta">
+          <span id="everything-result-summary" class="everything-result-summary"></span>
+          <span id="everything-sdk-info" class="everything-sdk-info"></span>
+        </div>
+        <div id="everything-unavailable" class="everything-unavailable hidden">
+          <p id="everything-unavailable-msg" class="everything-unavailable-msg"></p>
+        </div>
+        <div id="everything-version-notice" class="everything-version-notice hidden">
+          <p id="everything-version-notice-msg" class="everything-version-notice-msg"></p>
+        </div>
+        <div class="everything-results-wrap">
+          <table class="everything-results" aria-label="搜索结果">
+            <thead>
+              <tr>
+                <th data-i18n="everything.colName">名称</th>
+                <th data-i18n="everything.colPath">路径</th>
+                <th data-i18n="everything.colSize">大小</th>
+                <th data-i18n="everything.colModified">修改时间</th>
+                <th data-i18n="everything.colActions">操作</th>
+              </tr>
+            </thead>
+            <tbody id="everything-results-body">
+              <tr class="everything-results-empty">
+                <td colspan="5" data-i18n="everything.emptyHint">输入关键词后搜索服务器上的文件</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 此电脑 -->
+    <section id="page-computer" class="page page-subtab page-computer">
+      <div id="computer-subtabs" class="subtab-host"></div>
+    </section>
+
+    <!-- 任务管理器 -->
+    <section id="page-taskmgr" class="page page-taskmgr">
+      <div class="taskmgr-shell">
+        <header class="taskmgr-header">
+          <div class="taskmgr-header-title">
+            <h2 data-i18n="taskmgr.title">任务管理器</h2>
+            <span id="taskmgr-status" class="taskmgr-status"></span>
+          </div>
+          <div class="taskmgr-toolbar">
+            <input type="search" id="taskmgr-filter" class="input taskmgr-filter" data-i18n-placeholder="taskmgr.filterPlaceholder" placeholder="筛选名称、PID、路径…" autocomplete="off" spellcheck="false">
+            <label class="taskmgr-sort-wrap">
+              <span data-i18n="taskmgr.sort">排序</span>
+              <select id="taskmgr-sort" class="input input-sm">
+                <option value="cpu" data-i18n="taskmgr.sortCpu">CPU</option>
+                <option value="memory" data-i18n="taskmgr.sortMemory">内存</option>
+                <option value="name" data-i18n="taskmgr.sortName">名称</option>
+                <option value="pid" data-i18n="taskmgr.sortPid">PID</option>
+              </select>
+            </label>
+            <button type="button" id="taskmgr-end-task-btn" class="btn btn-sm btn-ghost" data-i18n="taskmgr.endTask">结束任务</button>
+            <button type="button" id="taskmgr-end-task-tree-btn" class="btn btn-sm btn-ghost" data-i18n="taskmgr.endTaskForce">强制结束</button>
+            <button type="button" id="taskmgr-open-location-btn" class="btn btn-sm btn-ghost" data-i18n="taskmgr.openLocation">打开位置</button>
+            <button type="button" id="taskmgr-refresh-btn" class="btn btn-sm btn-primary" data-i18n="taskmgr.refresh">刷新</button>
+          </div>
+        </header>
+        <nav class="taskmgr-tabs" role="tablist">
+          <button type="button" class="taskmgr-tab active" data-tab="processes" data-i18n="taskmgr.tab.processes">进程</button>
+          <button type="button" class="taskmgr-tab" data-tab="performance" data-i18n="taskmgr.tab.performance">性能</button>
+          <button type="button" class="taskmgr-tab" data-tab="details" data-i18n="taskmgr.tab.details">详细信息</button>
+          <button type="button" class="taskmgr-tab" data-tab="services" data-i18n="taskmgr.tab.services">服务</button>
+          <button type="button" class="taskmgr-tab" data-tab="startup" data-i18n="taskmgr.tab.startup">启动项</button>
+          <button type="button" class="taskmgr-tab" data-tab="users" data-i18n="taskmgr.tab.users">用户</button>
+        </nav>
+        <div class="taskmgr-panels">
+          <div class="taskmgr-panel active" data-panel="processes">
+            <div id="taskmgr-processes-summary" class="taskmgr-summary"></div>
+            <div class="taskmgr-table-wrap">
+              <table class="taskmgr-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="taskmgr.col.name">名称</th>
+                    <th data-i18n="taskmgr.col.cpu">CPU</th>
+                    <th data-i18n="taskmgr.col.memory">内存</th>
+                    <th data-i18n="taskmgr.col.memoryPct">内存%</th>
+                    <th data-i18n="taskmgr.col.pid">PID</th>
+                    <th data-i18n="taskmgr.col.user">用户</th>
+                    <th data-i18n="taskmgr.col.status">状态</th>
+                  </tr>
+                </thead>
+                <tbody id="taskmgr-processes-body" class="taskmgr-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="taskmgr-panel" data-panel="performance">
+            <div id="taskmgr-performance-uptime" class="taskmgr-summary"></div>
+            <div id="taskmgr-performance-grid" class="taskmgr-performance-grid"></div>
+          </div>
+          <div class="taskmgr-panel" data-panel="details">
+            <div class="taskmgr-table-wrap">
+              <table class="taskmgr-table taskmgr-table-wide">
+                <thead>
+                  <tr>
+                    <th data-i18n="taskmgr.col.name">名称</th>
+                    <th data-i18n="taskmgr.col.pid">PID</th>
+                    <th data-i18n="taskmgr.col.status">状态</th>
+                    <th data-i18n="taskmgr.col.user">用户</th>
+                    <th data-i18n="taskmgr.col.cpu">CPU</th>
+                    <th data-i18n="taskmgr.col.memory">内存</th>
+                    <th data-i18n="taskmgr.col.threads">线程</th>
+                    <th data-i18n="taskmgr.col.path">路径</th>
+                    <th data-i18n="taskmgr.col.command">命令行</th>
+                  </tr>
+                </thead>
+                <tbody id="taskmgr-details-body" class="taskmgr-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="taskmgr-panel" data-panel="services">
+            <div class="taskmgr-table-wrap">
+              <table class="taskmgr-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="taskmgr.col.displayName">显示名称</th>
+                    <th data-i18n="taskmgr.col.serviceName">服务名</th>
+                    <th data-i18n="taskmgr.col.status">状态</th>
+                    <th data-i18n="taskmgr.col.startType">启动类型</th>
+                    <th data-i18n="taskmgr.col.pid">PID</th>
+                  </tr>
+                </thead>
+                <tbody id="taskmgr-services-body" class="taskmgr-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="taskmgr-panel" data-panel="startup">
+            <div class="taskmgr-table-wrap">
+              <table class="taskmgr-table taskmgr-table-wide">
+                <thead>
+                  <tr>
+                    <th data-i18n="taskmgr.col.name">名称</th>
+                    <th data-i18n="taskmgr.col.command">命令</th>
+                    <th data-i18n="taskmgr.col.location">位置</th>
+                    <th data-i18n="taskmgr.col.user">用户</th>
+                  </tr>
+                </thead>
+                <tbody id="taskmgr-startup-body" class="taskmgr-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="taskmgr-panel" data-panel="users">
+            <div class="taskmgr-table-wrap">
+              <table class="taskmgr-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="taskmgr.col.user">用户</th>
+                    <th data-i18n="taskmgr.col.authPackage">登录包</th>
+                    <th data-i18n="taskmgr.col.logonId">登录 ID</th>
+                    <th data-i18n="taskmgr.col.started">开始时间</th>
+                  </tr>
+                </thead>
+                <tbody id="taskmgr-users-body" class="taskmgr-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Knowledge base (Code layout without terminal / chat) -->
+    <section id="page-knowledge" class="page page-knowledge page-code">
+      <div class="cursor-page-shell code-page-shell knowledge-page-shell">
+        <div class="repo-tabs-bar cursor-folder-tabs-bar">
+          <div id="knowledge-tabs" class="git-repo-tabs-list"></div>
+          <button type="button" id="knowledge-tab-add" class="repo-tab-add" aria-label="新建知识库">+</button>
+        </div>
+        <div id="knowledge-empty-banner" class="cursor-empty-banner hidden"></div>
+        <div id="knowledge-shell" class="cursor-shell code-shell-stack knowledge-shell-stack">
+          <div id="knowledge-shell-disabled-overlay" class="git-shell-disabled-overlay hidden">
+            <p id="knowledge-shell-disabled-msg" class="git-shell-disabled-msg"></p>
+          </div>
+          <div class="code-main-stack">
+            <div id="knowledge-workbench" class="cursor-workbench code-workbench-layout knowledge-workbench-layout">
+              <aside class="cursor-sidebar code-explorer-sidebar" data-i18n-aria-label="code.sidebar.explorer" aria-label="文件"></aside>
+              <div class="code-center-stack knowledge-center-stack">
+                <div class="cursor-editor-area">
+                  <div class="cursor-editor-toolbar">
+                    <div id="knowledge-editor-tabs" class="cursor-editor-tabs"></div>
+                    <button type="button" id="knowledge-save-btn" class="btn btn-sm cursor-toolbar-btn" title="保存 (Ctrl+S)">保存</button>
+                    <button type="button" id="knowledge-preview-toggle" class="note-preview-toggle cursor-toolbar-preview" aria-pressed="false" title="Markdown 预览">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h11A1.5 1.5 0 0 1 15 3.5v8A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5v-8z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+                        <path d="M5 6.5 7 8.5 11 4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                      <span>预览</span>
+                    </button>
+                    <span id="knowledge-save-status" class="note-save-status knowledge-save-status"></span>
+                  </div>
+                  <div id="knowledge-editor-host" class="cursor-editor-host knowledge-editor-host">
+                    <div id="knowledge-empty-overlay" class="notes-empty-overlay hidden">
+                      <p class="knowledge-empty-message notes-empty-message"></p>
+                    </div>
+                    <div id="knowledge-split" class="notes-split knowledge-editor-split">
+                      <div id="knowledge-monaco-wrap" class="knowledge-monaco-wrap notes-editor-pane">
+                        <div id="knowledge-monaco-host" class="knowledge-monaco-host"></div>
+                      </div>
+                      <div id="knowledge-preview-pane" class="notes-preview-pane hidden">
+                        <div class="notes-preview-header">Markdown 预览</div>
+                        <div id="knowledge-preview" class="note-preview-content markdown-body"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <footer class="cursor-status-bar">
+                    <span id="knowledge-status-root" class="cursor-status-item cursor-status-root"></span>
+                    <span id="knowledge-status-path" class="cursor-status-item cursor-status-path"></span>
+                    <span class="cursor-status-spacer"></span>
+                    <span id="knowledge-status-lang" class="cursor-status-item"></span>
+                    <span id="knowledge-status-pos" class="cursor-status-item"></span>
+                  </footer>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Boards (Kanban) -->
+    <section id="page-boards" class="page page-subtab">
+      <div class="boards-page-shell">
+        <div class="entity-tabs-bar board-tabs-bar">
+          <div id="board-tabs" class="entity-tabs-list board-tabs-list"></div>
+          <button type="button" id="board-tab-add" class="entity-tab-add board-tab-add" aria-label="新建看板">+</button>
+        </div>
+        <div class="boards-toolbar" id="boards-toolbar">
+          <div class="boards-toolbar-tools">
+            <button type="button" id="board-columns-settings" class="btn btn-sm btn-ghost" title="列设置">列设置</button>
+            <button type="button" id="board-card-config-btn" class="btn btn-sm btn-ghost" title="卡片配置">卡片配置</button>
+            <div class="board-toolbar-popover-anchor">
+              <button type="button" id="board-filter-btn" class="btn btn-sm btn-ghost board-toolbar-chip" title="筛选">筛选</button>
+              <div id="board-filter-popover" class="board-view-popover hidden" role="dialog" aria-label="筛选"></div>
+            </div>
+            <div class="board-toolbar-popover-anchor">
+              <button type="button" id="board-sort-btn" class="btn btn-sm btn-ghost board-toolbar-chip" title="排序">排序</button>
+              <div id="board-sort-popover" class="board-view-popover hidden" role="dialog" aria-label="排序"></div>
+            </div>
+          </div>
+          <div id="board-view-pending" class="board-view-pending hidden">
+            <span class="board-view-pending-text">你调整了筛选配置</span>
+            <button type="button" id="board-view-cancel" class="btn btn-sm btn-ghost">取消</button>
+            <button type="button" id="board-view-save" class="btn btn-sm btn-primary">保存</button>
+          </div>
+          <span id="board-sync-status" class="board-sync-status"></span>
+        </div>
+        <div class="boards-workspace" id="boards-workspace">
+          <div class="boards-kanban-area">
+            <div id="boards-kanban" class="boards-kanban"></div>
+          </div>
+          <aside id="board-detail-panel" class="board-detail-panel">
+            <div id="board-detail-empty" class="board-detail-empty">
+              <p>点击卡片查看详情</p>
+            </div>
+            <div id="board-detail-body" class="board-detail-body hidden">
+              <div class="board-detail-header">
+                <h3 id="board-detail-title" class="board-detail-title">卡片详情</h3>
+                <button type="button" id="board-detail-edit-btn" class="btn btn-sm btn-primary">编辑</button>
+              </div>
+              <dl id="board-detail-fields" class="board-detail-fields"></dl>
+            </div>
+          </aside>
+        </div>
+        <div id="boards-empty-overlay" class="boards-empty-overlay hidden">
+          <p id="boards-empty-message" class="boards-empty-message"></p>
         </div>
       </div>
     </section>
 
     <!-- Notes -->
-    <section id="page-notes" class="page">
-      <header class="page-header">
-        <h1>笔记</h1>
-        <p class="subtitle">记录开发备忘与想法</p>
-      </header>
-      <div class="notes-layout">
-        <div class="notes-sidebar">
-          <button id="note-new" class="btn btn-primary btn-block">+ 新建笔记</button>
-          <div id="notes-list" class="notes-list"></div>
+    <section id="page-notes" class="page page-subtab">
+      <div class="notes-page-shell">
+        <div class="entity-tabs-bar note-tabs-bar">
+          <div id="note-tabs" class="entity-tabs-list note-tabs-list"></div>
+          <button type="button" id="note-tab-add" class="entity-tab-add note-tab-add" aria-label="新建笔记">+</button>
         </div>
-        <div class="notes-editor">
-          <input type="text" id="note-title" class="input note-title-input" placeholder="标题">
-          <input type="text" id="note-tags" class="input" placeholder="标签（逗号分隔）">
-          <textarea id="note-content" class="note-content" placeholder="开始写笔记..."></textarea>
-          <div class="notes-actions">
-            <button id="note-save" class="btn btn-primary">保存</button>
-            <button id="note-delete" class="btn btn-danger">删除</button>
+        <div class="notes-editor-panel" id="notes-editor-panel">
+          <div id="notes-empty-overlay" class="notes-empty-overlay hidden">
+            <p id="notes-empty-message" class="notes-empty-message"></p>
+          </div>
+          <div class="notes-editor-toolbar">
+            <div class="note-title-field">
+              <input type="text" id="note-title" class="note-title-input" placeholder="点击输入笔记标题…" maxlength="80" />
+            </div>
+            <div class="note-toolbar-actions">
+              <button type="button" id="note-preview-toggle" class="note-preview-toggle" aria-pressed="false" title="Markdown 预览">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h11A1.5 1.5 0 0 1 15 3.5v8A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5v-8z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+                  <path d="M5 6.5 7 8.5 11 4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>预览</span>
+              </button>
+              <span id="note-save-status" class="note-save-status"></span>
+            </div>
+          </div>
+          <div id="notes-split" class="notes-split">
+            <div class="notes-editor-pane">
+              <textarea id="note-content" class="note-content" placeholder="支持 Markdown · Ctrl+B 加粗 · Ctrl+I 斜体 · Ctrl+K 链接 · Ctrl+` 行内代码 · Enter 智能续行 · Shift+Enter 换行 · Tab 列表缩进"></textarea>
+            </div>
+            <div id="note-preview-pane" class="notes-preview-pane hidden">
+              <div class="notes-preview-header">Markdown 预览</div>
+              <div id="note-preview" class="note-preview-content markdown-body"></div>
+            </div>
           </div>
         </div>
       </div>
     </section>
   </main>
+  <script>
+    (function () {
+      var VALID = ['dashboard', 'guide', 'terminal', 'files', 'code', 'vscode', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'netassist', 'knowledge'];
+      var page = localStorage.getItem('devtools_active_page');
+      if (page === 'cursor') page = 'code';
+      if (!VALID.includes(page)) page = 'dashboard';
+      // 密码库页由登录后 JS 按初始化状态决定是否恢复，避免未初始化时先展示解锁/初始化界面
+      if (page === 'vault') page = 'dashboard';
+      document.querySelectorAll('.page').forEach(function (el) { el.classList.remove('active'); });
+      document.querySelectorAll('.nav-item').forEach(function (el) { el.classList.remove('active'); });
+      var pageEl = document.getElementById('page-' + page);
+      var navEl = document.querySelector('.nav-item[data-page="' + page + '"]');
+      if (pageEl) pageEl.classList.add('active');
+      if (navEl) navEl.classList.add('active');
+      if (page === 'dashboard') {
+        var logoBtn = document.getElementById('sidebar-logo-btn');
+        if (logoBtn) logoBtn.classList.add('active');
+      }
+      if (page === 'guide') {
+        var guideBtn = document.getElementById('guide-toggle-btn');
+        if (guideBtn) guideBtn.classList.add('active');
+      }
+    })();
+  </script>
+  </div>
   </div>
 
-  <script src="app.js"></script>
+  <!-- Cursor 设置 -->
+  <div id="cursor-settings-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-cursor-settings></div>
+    <div class="modal-panel cursor-settings-modal-panel">
+      <header class="settings-modal-header">
+        <div class="settings-modal-title-wrap">
+          <h2 data-i18n="cursorChat.settings.title">Cursor 设置</h2>
+          <p class="settings-modal-subtitle" data-i18n="cursorChat.settings.subtitle">API Key 与代理配置</p>
+        </div>
+        <button type="button" class="modal-close" data-close-cursor-settings data-i18n-aria-label="cursorChat.settings.close" aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body settings-body cursor-settings-body">
+        <section class="settings-section">
+          <h3 class="user-settings-block-title" data-i18n="cursorChat.settings.apiKey">API Key</h3>
+          <p class="form-hint settings-section-hint" data-i18n="cursorChat.connect.desc">每位登录用户使用各自的 Cursor API Key，对话在本地工作区运行。</p>
+          <div id="cursor-settings-connected" class="cursor-settings-connected hidden">
+            <p class="cursor-settings-status">
+              <span data-i18n="cursorChat.settings.connected">已连接</span>
+              <span id="cursor-settings-key-hint" class="settings-mono"></span>
+            </p>
+            <button type="button" id="cursor-settings-disconnect" class="btn btn-sm btn-ghost" data-i18n="cursorChat.settings.disconnect">断开连接</button>
+          </div>
+          <div id="cursor-settings-connect-form" class="cursor-settings-connect-form">
+            <label class="cursor-chat-connect-label" for="cursor-api-key-input" data-i18n="cursorChat.settings.apiKeyLabel">API Key</label>
+            <input type="password" id="cursor-api-key-input" class="input cursor-api-key-input" placeholder="crsr_…" autocomplete="off">
+            <a class="cursor-chat-connect-link" href="https://cursor.com/dashboard" target="_blank" rel="noopener noreferrer" data-i18n="cursorChat.settings.apiKeyLink">在 Cursor 控制台 → API Keys 获取</a>
+            <button type="button" id="cursor-api-key-save" class="btn btn-primary btn-sm cursor-api-key-save" data-i18n="cursorChat.settings.connect">连接</button>
+            <p id="cursor-api-key-error" class="cursor-chat-connect-error hidden"></p>
+          </div>
+        </section>
+        <section class="settings-section settings-section-divider">
+          <h3 class="user-settings-block-title" data-i18n="cursorChat.settings.proxy">代理</h3>
+          <p class="form-hint settings-section-hint" data-i18n="cursorChat.proxy.hint">会写入 Cursor 用户设置（http.proxy），本地 Agent 桥接通过代理访问 Cursor API。请确认代理软件已运行且端口正确。</p>
+          <label class="cursor-chat-proxy-toggle" for="cursor-proxy-enabled">
+            <input type="checkbox" id="cursor-proxy-enabled">
+            <span data-i18n="cursorChat.proxy.enable">启用代理</span>
+          </label>
+          <div id="cursor-proxy-fields" class="cursor-chat-proxy-fields">
+            <div class="cursor-settings-field-row">
+              <label class="cursor-chat-connect-label" for="cursor-proxy-host" data-i18n="cursorChat.proxy.host">主机</label>
+              <input type="text" id="cursor-proxy-host" class="input input-sm" value="127.0.0.1" autocomplete="off">
+            </div>
+            <div class="cursor-settings-field-row">
+              <label class="cursor-chat-connect-label" for="cursor-proxy-port" data-i18n="cursorChat.proxy.port">端口</label>
+              <input type="number" id="cursor-proxy-port" class="input input-sm" value="7890" min="1" max="65535" autocomplete="off">
+            </div>
+            <label class="cursor-chat-proxy-toggle cursor-chat-proxy-gpt-only" for="cursor-proxy-gpt-only">
+              <input type="checkbox" id="cursor-proxy-gpt-only" checked>
+              <span data-i18n="cursorChat.proxy.gptOnly">仅 API 校验使用代理（对话在启用代理后始终走代理）</span>
+            </label>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cursor 提示词自定义 -->
+  <div id="cursor-prompts-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-cursor-prompts-modal></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 data-i18n="cursorChat.promptsModalTitle">自定义提示词</h2>
+        <button type="button" class="modal-close" data-close-cursor-prompts-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint settings-section-hint" data-i18n="cursorChat.promptsModalHint">拖拽左侧手柄调整顺序。每行一条提示词，选择后会填入输入框。</p>
+        <div id="cursor-prompts-list" class="cursor-prompts-list"></div>
+        <button type="button" id="cursor-prompts-add-row" class="btn btn-sm" data-i18n="cursorChat.promptsAddRow">添加一行</button>
+        <div class="form-actions">
+          <button type="button" id="cursor-prompts-save" class="btn btn-primary" data-i18n="cursorChat.promptsSave">保存</button>
+          <button type="button" id="cursor-prompts-cancel" class="btn" data-i18n="cursorChat.promptsCancel">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cursor 模型显示配置 -->
+  <div id="cursor-models-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-cursor-models-modal></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 data-i18n="cursorChat.model.modalTitle">显示模型</h2>
+        <button type="button" class="modal-close" data-close-cursor-models-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint settings-section-hint" data-i18n="cursorChat.model.modalHint">勾选要在下拉框中显示的模型。默认按系列保留最新型号（GPT 2 个，Flash 等 3 个）。</p>
+        <div id="cursor-models-list" class="cursor-models-list"></div>
+        <div class="form-actions cursor-models-modal-actions">
+          <button type="button" id="cursor-models-reset" class="btn btn-sm" data-i18n="cursorChat.model.resetDefault">恢复默认</button>
+          <button type="button" id="cursor-models-save" class="btn btn-primary btn-sm" data-i18n="cursorChat.model.save">保存</button>
+          <button type="button" id="cursor-models-cancel" class="btn btn-sm" data-i18n="cursorChat.model.cancel">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cursor Context Usage -->
+  <div id="cursor-context-usage-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-cursor-context-usage></div>
+    <div class="modal-panel cursor-context-usage-panel">
+      <div class="cursor-context-usage-header">
+        <h2 class="cursor-context-usage-title" data-i18n="cursorChat.contextUsageTitle">Context Usage</h2>
+        <div class="cursor-context-usage-header-actions">
+          <button type="button" id="cursor-context-usage-refresh" class="cursor-context-usage-link" data-i18n="cursorChat.contextUsageRefresh">Refresh</button>
+          <button type="button" class="modal-close cursor-context-usage-close" data-close-cursor-context-usage aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="cursor-context-usage-body">
+        <div class="cursor-context-usage-summary">
+          <span id="cursor-context-usage-percent">0% Full</span>
+          <span id="cursor-context-usage-total">~0 / 200K Tokens</span>
+        </div>
+        <div id="cursor-context-usage-bar" class="cursor-context-usage-bar" role="presentation"></div>
+        <ul id="cursor-context-usage-list" class="cursor-context-usage-list"></ul>
+        <p id="cursor-context-usage-note" class="cursor-context-usage-note form-hint hidden"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 添加 Cursor 工作文件夹弹窗 -->
+  <div id="cursor-folder-add-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-cursor-folder-modal></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>添加文件夹</h2>
+        <button type="button" class="modal-close" data-close-cursor-folder-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <form id="cursor-folder-add-form" class="project-form">
+          <div class="form-row">
+            <label>文件夹路径 <span class="required">*</span></label>
+            <div class="path-picker" data-path-id="cursor-folder-add-path">
+              <button type="button" class="path-picker-btn" data-path-id="cursor-folder-add-path">
+                <span class="path-picker-placeholder" data-i18n="pathPicker.folder">点击选择文件夹</span>
+                <span class="path-picker-value" id="cursor-folder-add-path-display"></span>
+              </button>
+              <input type="hidden" id="cursor-folder-add-path" value="">
+            </div>
+          </div>
+          <div class="form-row">
+            <label>显示名称</label>
+            <input type="text" id="cursor-folder-add-name" class="input" placeholder="可选，默认使用文件夹名">
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">添加</button>
+            <button type="button" id="cursor-folder-add-cancel" class="btn">取消</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 知识库：创建 / 导入 -->
+  <div id="knowledge-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-knowledge-modal></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>知识库</h2>
+        <button type="button" class="modal-close" data-close-knowledge-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="knowledge-modal-tabs" role="tablist">
+          <button type="button" class="knowledge-modal-tab active" data-kb-tab="create">创建</button>
+          <button type="button" class="knowledge-modal-tab" data-kb-tab="import" data-i18n="knowledge.modal.importTab">从文件夹导入</button>
+        </div>
+        <div id="knowledge-create-panel">
+          <form id="knowledge-create-form" class="project-form">
+            <div class="form-row">
+              <label>知识库名称 <span class="required">*</span></label>
+              <input type="text" id="knowledge-create-name" class="input" maxlength="60" placeholder="例如：技术笔记" required>
+            </div>
+            <p class="form-hint" data-i18n="knowledge.modal.createHint">将在服务器 data 目录下为本账号创建专属文件夹，并生成欢迎文档。</p>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">创建</button>
+              <button type="button" class="btn" data-close-knowledge-modal>取消</button>
+            </div>
+          </form>
+        </div>
+        <div id="knowledge-import-panel" class="hidden">
+          <form id="knowledge-import-form" class="project-form">
+            <div class="form-row">
+              <label>显示名称 <span class="required">*</span></label>
+              <input type="text" id="knowledge-import-name" class="input" maxlength="60" placeholder="知识库名称" required>
+            </div>
+            <div class="form-row">
+              <label data-i18n="knowledge.modal.importSourceLabel">源文件夹 <span class="required">*</span></label>
+              <div class="path-picker" data-path-id="knowledge-import-path">
+                <button type="button" class="path-picker-btn" data-path-id="knowledge-import-path">
+                  <span class="path-picker-placeholder" data-i18n="pathPicker.folder">点击选择文件夹</span>
+                  <span class="path-picker-value" id="knowledge-import-path-display"></span>
+                </button>
+                <input type="hidden" id="knowledge-import-path" value="">
+              </div>
+            </div>
+            <p class="form-hint" data-i18n="knowledge.modal.importHint">将把所选文件夹的内容复制到服务器上的知识库目录，不会关联或修改原文件夹。自动跳过 .obsidian、.git 等配置与缓存目录；云盘未下载的占位文件会跳过。</p>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" data-i18n="knowledge.modal.importSubmit">复制并创建</button>
+              <button type="button" class="btn" data-close-knowledge-modal>取消</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 删除知识库（需密码，永久删除 data 内文件） -->
+  <div id="knowledge-delete-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-knowledge-delete></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 data-i18n="knowledge.deleteModalTitle">删除知识库</h2>
+        <button type="button" class="modal-close" data-close-knowledge-delete aria-label="关闭">×</button>
+      </div>
+      <form id="knowledge-delete-form" class="modal-body project-form">
+        <p class="form-hint" id="knowledge-delete-hint">此操作将永久删除该知识库及其在服务器上的全部文件，无法恢复。</p>
+        <div class="form-row">
+          <label for="knowledge-delete-password" data-i18n="knowledge.deletePasswordLabel">账号密码</label>
+          <input type="password" id="knowledge-delete-password" class="input" autocomplete="current-password" data-i18n-placeholder="knowledge.deletePasswordPlaceholder" placeholder="请输入密码以确认" required>
+        </div>
+        <p id="knowledge-delete-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-danger" data-i18n="knowledge.deleteConfirm">永久删除</button>
+          <button type="button" class="btn" data-close-knowledge-delete>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 添加 Git 仓库弹窗 -->
+  <div id="repo-add-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-repo-modal></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>添加仓库</h2>
+        <button type="button" class="modal-close" data-close-repo-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <form id="repo-add-form" class="project-form">
+          <div class="form-row">
+            <label>Git 仓库路径 <span class="required">*</span></label>
+            <div class="path-picker" data-path-id="repo-add-path">
+              <button type="button" class="path-picker-btn" data-path-id="repo-add-path">
+                <span class="path-picker-placeholder" data-i18n="pathPicker.repo">点击选择 Git 仓库文件夹</span>
+                <span class="path-picker-value" id="repo-add-path-display"></span>
+              </button>
+              <input type="hidden" id="repo-add-path" value="">
+            </div>
+          </div>
+          <div class="form-row">
+            <label>显示名称</label>
+            <input type="text" id="repo-add-name" class="input" placeholder="可选，默认使用文件夹名">
+          </div>
+          <p class="form-hint">所选目录必须包含 .git 文件夹</p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">添加</button>
+            <button type="button" id="repo-add-cancel" class="btn">取消</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 非 Git 目录：初始化并添加 -->
+  <div id="repo-init-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-repo-init></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>不是 Git 仓库</h2>
+        <button type="button" class="modal-close" data-close-repo-init>×</button>
+      </div>
+      <div class="modal-body">
+        <p id="repo-init-message" class="repo-init-message"></p>
+        <p class="form-hint">可在该文件夹执行 <code>git init</code> 后添加为仓库。</p>
+        <div class="form-actions repo-init-actions">
+          <button type="button" id="repo-init-cancel" class="btn">取消</button>
+          <button type="button" id="repo-init-confirm" class="btn btn-primary">初始化仓库并添加</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div id="settings-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-settings></div>
+    <div class="modal-panel settings-modal-panel">
+      <header class="settings-modal-header">
+        <div class="settings-modal-title-wrap">
+          <h2 data-i18n="settings.title">设置</h2>
+          <p class="settings-modal-subtitle" data-i18n="settings.subtitle">管理账户、外观与全局偏好</p>
+        </div>
+        <button type="button" class="modal-close" data-close-settings data-i18n-aria-label="settings.close" aria-label="关闭">×</button>
+      </header>
+      <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button type="button" class="settings-tab active" data-settings-tab="account" role="tab" data-i18n="settings.tabAccount">账户信息</button>
+        <button type="button" class="settings-tab" data-settings-tab="appearance" role="tab" data-i18n="settings.tabAppearance">个性化</button>
+        <button type="button" class="settings-tab" data-settings-tab="global" role="tab" data-i18n="settings.tabGlobal">全局设置</button>
+        <button type="button" class="settings-tab" data-settings-tab="shortcuts" role="tab" data-i18n="settings.tabShortcuts">快捷键</button>
+        <button type="button" class="settings-tab" data-settings-tab="about" role="tab" data-i18n="settings.tabAbout">关于</button>
+      </nav>
+      <div class="modal-body settings-body">
+        <!-- 账号信息 -->
+        <div id="settings-panel-account" class="settings-tab-panel active" role="tabpanel">
+          <section class="user-settings-block user-settings-avatar-block">
+            <h3 class="user-settings-block-title" data-i18n="settings.avatarTitle">头像</h3>
+            <div class="user-avatar-settings-row">
+              <div class="user-avatar-preview-wrap" id="user-settings-avatar-wrap">
+                <img id="user-settings-avatar-img" class="user-avatar-preview-img hidden" alt="">
+                <span id="user-settings-avatar-fallback" class="user-avatar-preview-fallback" aria-hidden="true">
+                  <svg width="28" height="28" viewBox="0 0 16 16" fill="currentColor">
+                    <path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 1.5c-2.67 0-8 1.34-8 4v1.5h16V13.5c0-2.66-5.33-4-8-4z"/>
+                  </svg>
+                </span>
+              </div>
+              <div class="user-avatar-settings-actions">
+                <p class="form-hint user-avatar-settings-hint" data-i18n="settings.avatarHint">头像保存在中心服务器，上传图片后可拖动与缩放，裁剪为正方形后应用。</p>
+                <div class="user-avatar-settings-btns">
+                  <button type="button" id="user-avatar-upload-btn" class="btn btn-sm btn-primary" data-i18n="settings.avatarUpload">上传头像</button>
+                  <button type="button" id="user-avatar-remove-btn" class="btn btn-sm hidden" data-i18n="settings.avatarRemove">移除头像</button>
+                </div>
+                <input type="file" id="user-avatar-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+              </div>
+            </div>
+            <p id="user-settings-avatar-msg" class="user-settings-field-msg hidden"></p>
+          </section>
+          <dl class="settings-info-list settings-account-summary">
+            <div class="settings-info-row">
+              <dt>用户 ID</dt>
+              <dd id="user-settings-id" class="settings-mono">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>绑定邮箱</dt>
+              <dd id="user-settings-email">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>在线状态</dt>
+              <dd id="user-settings-presence">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>累计使用</dt>
+              <dd id="user-settings-usage">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>账户状态</dt>
+              <dd id="user-settings-status">—</dd>
+            </div>
+            <div class="settings-info-row">
+              <dt>创建时间</dt>
+              <dd id="user-settings-created">—</dd>
+            </div>
+          </dl>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title">昵称</h3>
+            <form id="user-settings-name-form" class="user-settings-inline-form">
+              <input type="text" id="user-settings-name" class="input" maxlength="40" placeholder="显示名称" required>
+              <button type="submit" class="btn btn-primary btn-sm">保存</button>
+            </form>
+            <p id="user-settings-name-msg" class="user-settings-field-msg hidden"></p>
+          </section>
+          <section class="user-settings-block">
+            <h3 class="user-settings-block-title">登录密码</h3>
+            <form id="user-settings-password-form" class="user-settings-stack-form">
+              <div class="user-settings-field">
+                <label for="user-settings-pwd-old">当前密码</label>
+                <input type="password" id="user-settings-pwd-old" class="input" autocomplete="current-password" placeholder="未设置过密码可留空">
+              </div>
+              <div class="user-settings-field">
+                <label for="user-settings-pwd-new">新密码</label>
+                <input type="password" id="user-settings-pwd-new" class="input" autocomplete="new-password" placeholder="至少 6 位" required>
+              </div>
+              <div class="user-settings-field">
+                <label for="user-settings-pwd-confirm">确认新密码</label>
+                <input type="password" id="user-settings-pwd-confirm" class="input" autocomplete="new-password" required>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm user-settings-pwd-submit">更新密码</button>
+            </form>
+            <p id="user-settings-pwd-msg" class="user-settings-field-msg hidden"></p>
+            <p class="form-hint user-settings-pwd-hint">修改密码后将退出登录，需使用新密码重新登录。</p>
+          </section>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title">切换账户</h3>
+            <p class="form-hint user-settings-backup-hint">切换到本机其他账户，需输入目标账户密码。</p>
+            <div id="user-switch-list" class="user-switch-list">
+              <p class="form-hint">加载中…</p>
+            </div>
+          </section>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title">登录设备</h3>
+            <p class="form-hint user-settings-backup-hint">同一账户可在多台设备同时登录；可在此查看并注销其他设备。</p>
+            <div id="user-sessions-list" class="user-sessions-list">
+              <p class="form-hint">加载中…</p>
+            </div>
+            <button type="button" id="user-revoke-sessions-btn" class="btn btn-sm">注销其他设备</button>
+          </section>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title">配置备份</h3>
+            <p class="form-hint user-settings-backup-hint">导出或导入账户配置 JSON，可选择项目范围与是否包含密码库。</p>
+            <div class="user-settings-btn-group">
+              <button type="button" id="user-export-open-btn" class="btn btn-sm">导出配置…</button>
+              <button type="button" id="user-import-open-btn" class="btn btn-sm">导入配置…</button>
+            </div>
+          </section>
+          <section class="user-settings-block user-settings-block-divider">
+            <h3 class="user-settings-block-title" data-i18n="settings.uiCacheTitle">界面缓存</h3>
+            <p class="form-hint user-settings-backup-hint" data-i18n="settings.uiCacheHint">自动记住上次打开的主页面、各模块子标签、工作台文件夹与编辑器文件标签、本设置面板上次标签等；清除后需重新打开。</p>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-restore-page" checked>
+              <span data-i18n="settings.restorePage">启动时恢复上次打开的主页面</span>
+            </label>
+            <button type="button" id="settings-clear-cache-btn" class="btn btn-sm" data-i18n="settings.clearCacheBtn">清除界面缓存</button>
+          </section>
+          <section class="user-settings-block user-settings-block-divider user-settings-danger-zone">
+            <h3 class="user-settings-block-title" data-i18n="settings.deleteAccountTitle">注销账户</h3>
+            <div id="user-deletion-pending" class="user-deletion-pending hidden">
+              <p id="user-deletion-pending-text" class="user-deletion-pending-text"></p>
+              <button type="button" id="user-cancel-deletion-btn" class="btn btn-sm" data-i18n="settings.cancelDeletion">取消注销</button>
+            </div>
+            <p id="user-deletion-hint" class="form-hint user-settings-backup-hint" data-i18n="settings.deleteAccountHint">验证已设置的全部密码后，将立即永久删除本机账户数据，且无法恢复。</p>
+            <button type="button" id="user-delete-account-btn" class="btn btn-sm btn-danger-outline" data-i18n="settings.deleteAccountBtn">注销账户…</button>
+          </section>
+          <div class="user-settings-footer">
+            <button type="button" id="user-logout-btn" class="btn btn-block">退出登录</button>
+          </div>
+        </div>
+
+        <!-- 个性化 -->
+        <div id="settings-panel-appearance" class="settings-tab-panel hidden" role="tabpanel">
+          <section class="settings-section">
+            <h3 class="user-settings-block-title">主题</h3>
+            <p class="form-hint settings-section-hint" data-i18n="settings.themeHint">选择界面配色，立即生效并保存到账号。</p>
+            <div id="settings-theme-grid" class="settings-theme-grid"></div>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title">字体</h3>
+            <div class="settings-field-row">
+              <label for="settings-font-size">界面字号</label>
+              <select id="settings-font-size" class="input settings-select"></select>
+            </div>
+            <div class="settings-field-row">
+              <label for="settings-font-ui">界面字体</label>
+              <select id="settings-font-ui" class="input settings-select">
+                <option value="system">系统默认</option>
+                <option value="sans">中文黑体（雅黑 / 苹方）</option>
+                <option value="classic">Segoe 经典</option>
+              </select>
+            </div>
+            <div class="settings-field-row">
+              <label for="settings-font-mono">代码字体</label>
+              <select id="settings-font-mono" class="input settings-select">
+                <option value="cascadia">Cascadia / Fira Code</option>
+                <option value="consolas">Consolas</option>
+                <option value="jetbrains">JetBrains Mono</option>
+                <option value="source">Source Code Pro</option>
+              </select>
+            </div>
+            <p class="form-hint settings-section-hint">代码字体用于终端、Diff、文件路径等等宽区域。</p>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title">无障碍</h3>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-reduce-motion">
+              <span>减少动画效果</span>
+            </label>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title" data-i18n="settings.backgroundTitle">背景图片</h3>
+            <p class="form-hint settings-section-hint" data-i18n="settings.backgroundHint">选择预设或上传图片；选中后可调节界面通透度与壁纸模糊。</p>
+            <div id="settings-background-grid" class="settings-background-grid"></div>
+            <div id="settings-background-custom-wrap" class="settings-background-custom-wrap hidden">
+              <p class="settings-background-custom-label" data-i18n="settings.backgroundCustomTitle">我的图片</p>
+              <div id="settings-background-custom-grid" class="settings-background-grid"></div>
+            </div>
+            <div class="settings-background-actions">
+              <button type="button" id="settings-background-upload-btn" class="btn btn-sm" data-i18n="settings.backgroundUpload">上传图片</button>
+              <input type="file" id="settings-background-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            </div>
+            <div id="settings-background-opacity-wrap" class="settings-background-opacity-wrap hidden">
+              <div class="settings-range-field">
+                <div class="settings-range-label-row">
+                  <label for="settings-background-transparency" data-i18n="settings.backgroundTransparency">界面通透度</label>
+                  <output id="settings-background-transparency-value" class="settings-range-value" for="settings-background-transparency">20%</output>
+                </div>
+                <input type="range" id="settings-background-transparency" class="settings-range-input" min="0" max="100" step="1" value="20">
+                <p class="form-hint settings-range-hint" data-i18n="settings.backgroundTransparencyHint">越高壁纸越清晰，侧栏、编辑器与终端会更透明；系统自动叠加色调以保持文字可读。</p>
+              </div>
+              <div class="settings-range-field">
+                <div class="settings-range-label-row">
+                  <label for="settings-background-blur" data-i18n="settings.backgroundBlur">壁纸模糊</label>
+                  <output id="settings-background-blur-value" class="settings-range-value" for="settings-background-blur">0%</output>
+                </div>
+                <input type="range" id="settings-background-blur" class="settings-range-input" min="0" max="100" step="1" value="0">
+                <p class="form-hint settings-range-hint" data-i18n="settings.backgroundBlurHint">越高壁纸越模糊，可减轻背景细节带来的干扰。</p>
+              </div>
+            </div>
+            <div class="settings-range-field settings-popup-opacity-field">
+              <div class="settings-range-label-row">
+                <label for="settings-popup-opacity" data-i18n="settings.popupOpacity">弹出窗口通透性</label>
+                <output id="settings-popup-opacity-value" class="settings-range-value" for="settings-popup-opacity">8%</output>
+              </div>
+              <input type="range" id="settings-popup-opacity" class="settings-range-input" min="0" max="50" step="1" value="8">
+              <p class="form-hint settings-range-hint" data-i18n="settings.popupOpacityHint">调节设置、项目管理等弹窗与菜单面板背景的通透程度；数值越高越能透视下方内容。</p>
+            </div>
+            <p id="settings-background-msg" class="user-settings-field-msg hidden"></p>
+          </section>
+        </div>
+
+        <!-- 全局设置 -->
+        <div id="settings-panel-global" class="settings-tab-panel hidden" role="tabpanel">
+          <section class="settings-section">
+            <h3 class="user-settings-block-title">界面行为</h3>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-confirm-exit" checked>
+              <span data-i18n="settings.confirmExit">退出登录前确认</span>
+            </label>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title">自动备份</h3>
+            <p class="form-hint settings-section-hint">定时将 <code>data/users</code> 备份到本地目录，保留最近若干份。</p>
+            <label class="settings-check-row">
+              <input type="checkbox" id="settings-backup-enabled">
+              <span>启用自动备份</span>
+            </label>
+            <div class="settings-backup-dest-field">
+              <label class="settings-backup-dest-label" data-i18n="settings.backupDest">备份目录</label>
+              <div class="path-picker" data-path-id="settings-backup-dest">
+                <button type="button" class="path-picker-btn" data-path-id="settings-backup-dest" data-pick-kind="folder">
+                  <span class="path-picker-placeholder" data-i18n="pathPicker.folder">点击选择文件夹</span>
+                  <span class="path-picker-value" id="settings-backup-dest-display"></span>
+                </button>
+                <input type="hidden" id="settings-backup-dest" value="">
+              </div>
+            </div>
+            <div class="settings-field-row">
+              <label for="settings-backup-interval">间隔（小时）</label>
+              <input type="number" id="settings-backup-interval" class="input" min="1" max="168" value="24">
+            </div>
+            <div class="settings-field-row">
+              <label for="settings-backup-keep">保留份数</label>
+              <input type="number" id="settings-backup-keep" class="input" min="1" max="100" value="7">
+            </div>
+            <p id="settings-backup-status" class="form-hint settings-section-hint">—</p>
+            <button type="button" id="settings-backup-save-btn" class="btn btn-sm">保存备份设置</button>
+            <button type="button" id="settings-backup-run-btn" class="btn btn-sm">立即备份</button>
+          </section>
+          <section class="settings-section settings-section-divider">
+            <h3 class="user-settings-block-title">局域网安全</h3>
+            <p class="form-hint settings-section-hint">DevTool 不适合暴露公网。PIN 与白名单仅用于可信局域网；远程访问时终端与文件均在服务端执行。</p>
+            <p class="form-hint settings-section-hint">使用 <code>-l</code> 启动时生效。PIN 在首次启动时生成于服务端控制台。</p>
+            <div class="settings-field-row">
+              <label for="settings-lan-pin">新 PIN（可选）</label>
+              <input type="password" id="settings-lan-pin" class="input" placeholder="至少 4 位，留空不修改">
+            </div>
+            <div class="settings-field-row">
+              <label for="settings-lan-whitelist">IP 白名单</label>
+              <textarea id="settings-lan-whitelist" class="input" rows="3" placeholder="每行一个，支持 192.168.* 通配"></textarea>
+            </div>
+            <button type="button" id="settings-lan-save-btn" class="btn btn-sm">保存局域网设置</button>
+            <button type="button" id="settings-lan-regenerate-btn" class="btn btn-sm">重新生成 PIN</button>
+          </section>
+        </div>
+
+        <!-- 快捷键 -->
+        <div id="settings-panel-shortcuts" class="settings-tab-panel hidden" role="tabpanel">
+          <section class="settings-section">
+            <h3 class="user-settings-block-title" data-i18n="settings.shortcutsTitle">键盘快捷键</h3>
+            <p class="form-hint settings-section-hint" data-i18n="hotkeys.hint">按分类查看快捷键；点击「更改」可录制新的组合键，Esc 取消录制。</p>
+            <div id="settings-hotkeys-list" class="settings-hotkeys-list"></div>
+            <div class="settings-hotkeys-footer">
+              <button type="button" id="settings-hotkeys-reset-all" class="btn btn-sm" data-i18n="hotkeys.resetAll">恢复全部默认</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- 关于 -->
+        <div id="settings-panel-about" class="settings-tab-panel hidden" role="tabpanel">
+          <section class="settings-section">
+            <h3 class="user-settings-block-title">应用信息</h3>
+            <p class="form-hint settings-section-hint">
+              以下字段来自项目根目录配置文件
+              <code class="settings-config-path">app_config.json</code>
+              ，修改后需重启后端。
+            </p>
+            <dl id="settings-about-list" class="settings-info-list">
+              <div class="settings-info-row settings-about-loading">
+                <dd>加载中…</dd>
+              </div>
+            </dl>
+          </section>
+          <section class="settings-section settings-feedback-section">
+            <h3 class="user-settings-block-title" data-i18n="feedback.title">意见反馈</h3>
+            <p class="form-hint settings-section-hint" data-i18n="feedback.hint">向开发团队发送问题、建议或体验反馈，将通过中心服务器邮箱转发。</p>
+            <p id="feedback-quota-hint" class="form-hint feedback-quota-hint">—</p>
+            <form id="feedback-form" class="feedback-form">
+              <label class="feedback-label" for="feedback-message" data-i18n="feedback.messageLabel">反馈内容</label>
+              <textarea id="feedback-message" class="input feedback-textarea" rows="6" maxlength="8000" data-i18n-placeholder="feedback.messagePlaceholder" placeholder="请描述你遇到的问题或建议…"></textarea>
+              <div class="feedback-actions">
+                <button type="submit" id="feedback-submit-btn" class="btn btn-primary" data-i18n="feedback.send">发送反馈</button>
+              </div>
+              <p id="feedback-status" class="form-hint feedback-status hidden" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 头像裁剪 -->
+  <div id="avatar-crop-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-avatar-crop></div>
+    <div class="modal-panel modal-panel-sm avatar-crop-panel">
+      <div class="modal-header">
+        <h2 data-i18n="settings.avatarCropTitle">裁剪头像</h2>
+        <button type="button" class="modal-close" data-close-avatar-crop data-i18n-aria-label="settings.close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body avatar-crop-body">
+        <div class="avatar-crop-stage-wrap">
+          <canvas id="avatar-crop-canvas" class="avatar-crop-canvas" width="280" height="280" aria-label="头像裁剪区域"></canvas>
+        </div>
+        <div class="avatar-crop-zoom-row">
+          <label for="avatar-crop-zoom" data-i18n="settings.avatarCropZoom">缩放</label>
+          <input type="range" id="avatar-crop-zoom" class="avatar-crop-zoom" min="1" max="3" step="0.01" value="1">
+        </div>
+        <p class="form-hint" data-i18n="settings.avatarCropHint">拖动图片调整位置，裁剪区域为正方形。</p>
+        <p id="avatar-crop-error" class="user-settings-field-msg hidden"></p>
+      </div>
+      <div class="form-actions avatar-crop-actions">
+        <button type="button" id="avatar-crop-apply-btn" class="btn btn-primary" data-i18n="settings.avatarCropApply">应用</button>
+        <button type="button" class="btn" data-close-avatar-crop data-i18n="settings.cancel">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 导出配置弹窗 -->
+  <div id="user-export-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-user-export></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>导出配置</h2>
+        <button type="button" class="modal-close" data-close-user-export>×</button>
+      </div>
+      <form id="user-export-form" class="modal-body project-form user-export-form">
+        <div class="user-export-section">
+          <div class="user-export-section-head">
+            <h3 class="user-export-section-title">项目</h3>
+            <div class="user-export-section-actions">
+              <button type="button" id="user-export-select-all" class="btn btn-sm">全选</button>
+              <button type="button" id="user-export-select-none" class="btn btn-sm">全不选</button>
+            </div>
+          </div>
+          <div id="user-export-projects" class="user-export-check-list">
+            <p class="form-hint">加载中…</p>
+          </div>
+        </div>
+        <div class="user-export-section">
+          <h3 class="user-export-section-title">全局</h3>
+          <label class="settings-check-row">
+            <input type="checkbox" id="user-export-include-global" checked>
+            <span>全局数据（账号偏好、ChatGPT、知识库、Cursor 等，不含密码库）</span>
+          </label>
+          <label class="settings-check-row">
+            <input type="checkbox" id="user-export-include-vault">
+            <span>密码库（vault.enc 加密文件）</span>
+          </label>
+        </div>
+        <div class="user-export-section">
+          <label class="user-export-field-label" for="user-export-password">账号密码</label>
+          <input type="password" id="user-export-password" class="input" autocomplete="current-password" placeholder="验证身份以导出" required>
+        </div>
+        <p id="user-export-error" class="user-export-error hidden"></p>
+        <div class="form-actions user-export-actions">
+          <button type="button" id="user-export-download-btn" class="btn btn-primary">下载 JSON</button>
+          <button type="button" id="user-export-copy-btn" class="btn">复制到剪贴板</button>
+          <button type="button" class="btn" data-close-user-export>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 注销账户 -->
+  <div id="user-delete-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-user-delete></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 data-i18n="settings.deleteAccountModalTitle">注销账户</h2>
+        <button type="button" class="modal-close" data-close-user-delete aria-label="关闭">×</button>
+      </div>
+      <form id="user-delete-form" class="modal-body project-form user-delete-form">
+        <p class="form-hint" data-i18n="settings.deleteAccountFormHint">请输入已设置的全部密码以确认注销。未初始化的模块无需填写。</p>
+        <div class="form-row">
+          <label for="user-delete-account-password" data-i18n="settings.deleteAccountPassword">登录密码</label>
+          <input type="password" id="user-delete-account-password" class="input" autocomplete="current-password" required>
+        </div>
+        <div id="user-delete-vault-field" class="form-row hidden">
+          <label for="user-delete-vault-password" data-i18n="settings.deleteAccountVaultPassword">密码库密码</label>
+          <input type="password" id="user-delete-vault-password" class="input" autocomplete="off">
+        </div>
+        <div id="user-delete-gallery-field" class="form-row hidden">
+          <label for="user-delete-gallery-password" data-i18n="settings.deleteAccountGalleryPassword">图库密码</label>
+          <input type="password" id="user-delete-gallery-password" class="input" autocomplete="off">
+        </div>
+        <ul class="user-delete-warning-list">
+          <li data-i18n="settings.deleteAccountWarn1">所有项目与笔记将被删除</li>
+          <li data-i18n="settings.deleteAccountWarn2">密码库数据将被删除</li>
+          <li data-i18n="settings.deleteAccountWarnGallery">图库配置将被删除</li>
+          <li data-i18n="settings.deleteAccountWarn4">在线账户将同步注销中心服务器账号</li>
+        </ul>
+        <p id="user-delete-error" class="user-export-error hidden"></p>
+        <div class="form-actions user-delete-actions">
+          <button type="submit" id="user-delete-submit-btn" class="btn btn-danger" data-i18n="settings.deleteAccountConfirm">确认注销</button>
+          <button type="button" class="btn" data-close-user-delete data-i18n="settings.cancel">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 统一应用弹窗（alert / confirm / prompt） -->
+  <div id="app-dialog-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-app-dialog></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2 id="app-dialog-title">提示</h2>
+        <button type="button" class="modal-close" data-close-app-dialog aria-label="关闭">×</button>
+      </div>
+      <form id="app-dialog-form" class="modal-body project-form">
+        <p id="app-dialog-message" class="form-hint app-dialog-message"></p>
+        <div id="app-dialog-input-wrap" class="form-row hidden">
+          <label id="app-dialog-input-label" for="app-dialog-input">内容</label>
+          <input type="text" id="app-dialog-input" class="input">
+        </div>
+        <p id="app-dialog-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions" id="app-dialog-actions"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 删除看板（需密码） -->
+  <div id="board-delete-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-board-delete></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>删除看板</h2>
+        <button type="button" class="modal-close" data-close-board-delete>×</button>
+      </div>
+      <form id="board-delete-form" class="modal-body project-form">
+        <p class="form-hint" id="board-delete-hint">此操作将永久删除该看板及其全部卡片，无法恢复。</p>
+        <div class="form-row">
+          <label for="board-delete-password">账号密码</label>
+          <input type="password" id="board-delete-password" class="input" autocomplete="current-password" placeholder="请输入密码以确认" required>
+        </div>
+        <p id="board-delete-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-danger">永久删除</button>
+          <button type="button" class="btn" data-close-board-delete>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 看板卡片编辑 -->
+  <div id="board-card-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-board-card></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="board-card-modal-title">编辑卡片</h2>
+        <button type="button" class="modal-close" data-close-board-card>×</button>
+      </div>
+      <form id="board-card-form" class="modal-body project-form board-card-form">
+        <input type="hidden" id="board-card-id">
+        <div class="form-row board-card-field-row">
+          <label for="board-card-title">标题</label>
+          <input type="text" id="board-card-title" class="input" maxlength="120" placeholder="可选">
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-id-display">ID</label>
+          <input type="text" id="board-card-id-display" class="input input-readonly" readonly tabindex="-1">
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-stage">阶段</label>
+          <select id="board-card-stage" class="input" required></select>
+        </div>
+        <div class="form-row board-card-field-row">
+          <span class="board-card-field-label" id="board-card-priority-label">优先级</span>
+          <div
+            class="board-card-priority-picker"
+            id="board-card-priority-picker"
+            role="group"
+            aria-labelledby="board-card-priority-label"
+          >
+            <input type="hidden" id="board-card-priority" value="1">
+            <button type="button" class="board-priority-bolt active" data-level="1" aria-label="优先级 1" aria-pressed="true">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="2" aria-label="优先级 2" aria-pressed="false">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="3" aria-label="优先级 3" aria-pressed="false">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="4" aria-label="优先级 4" aria-pressed="false">⚡</button>
+            <button type="button" class="board-priority-bolt" data-level="5" aria-label="优先级 5" aria-pressed="false">⚡</button>
+          </div>
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-assignee">执行人</label>
+          <select id="board-card-assignee" class="input"></select>
+        </div>
+        <div class="form-row board-card-field-row">
+          <label for="board-card-due">截至时间</label>
+          <input type="datetime-local" id="board-card-due" class="input">
+        </div>
+        <div class="form-row board-card-field-row board-card-field-row-top">
+          <label for="board-card-details">详情</label>
+          <textarea id="board-card-details" class="input board-card-details-input" rows="6"></textarea>
+        </div>
+        <p id="board-card-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions board-card-form-actions">
+          <button type="button" id="board-card-delete-btn" class="btn btn-danger">删除卡片</button>
+          <div class="board-card-form-actions-right">
+            <button type="button" class="btn" data-close-board-card>取消</button>
+            <button type="submit" class="btn btn-primary">保存</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 看板卡片显示设置 -->
+  <div id="board-card-display-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-board-card-display></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>卡片配置</h2>
+        <button type="button" class="modal-close" data-close-board-card-display>×</button>
+      </div>
+      <form id="board-card-display-form" class="modal-body project-form">
+        <p class="form-hint">选择在列中卡片上显示的信息。标题、详情、截至时间等仅在卡片有内容时显示；创建/编辑卡片时请在右侧详情页查看完整信息。</p>
+        <div id="board-card-display-fields" class="board-card-display-fields"></div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">保存</button>
+          <button type="button" class="btn" data-close-board-card-display>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 看板列设置 -->
+  <div id="board-columns-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-board-columns></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>列设置</h2>
+        <button type="button" class="modal-close" data-close-board-columns>×</button>
+      </div>
+      <form id="board-columns-form" class="modal-body project-form">
+        <p class="form-hint">修改列名或增删列（最多 5 列）。删除列时，该列卡片会移到默认列。</p>
+        <div id="board-columns-list" class="board-columns-edit-list"></div>
+        <button type="button" id="board-column-add-row" class="btn btn-sm">+ 添加列</button>
+        <p id="board-columns-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">保存</button>
+          <button type="button" class="btn" data-close-board-columns>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 导入配置弹窗（登录后） -->
+  <div id="user-import-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-user-import></div>
+    <div class="modal-panel modal-panel-sm">
+      <div class="modal-header">
+        <h2>导入配置</h2>
+        <button type="button" class="modal-close" data-close-user-import>×</button>
+      </div>
+      <form id="user-import-form" class="modal-body project-form user-import-form">
+        <p class="form-hint user-import-hint">将导出的 JSON 合并到当前登录账号；同 ID 项目会被覆盖。</p>
+        <div class="user-import-section">
+          <label class="user-export-field-label" for="user-import-file">配置文件</label>
+          <input type="file" id="user-import-file" class="input" accept=".json,application/json">
+        </div>
+        <div class="user-import-section">
+          <div class="user-import-text-head">
+            <label class="user-export-field-label" for="user-import-text">配置 JSON</label>
+            <button type="button" id="user-import-paste-btn" class="btn btn-sm">从剪贴板粘贴</button>
+          </div>
+          <textarea id="user-import-text" class="input user-import-text" rows="8" placeholder="粘贴导出的 JSON 配置…"></textarea>
+        </div>
+        <div class="user-import-section">
+          <label class="user-export-field-label" for="user-import-password">配置密码</label>
+          <input type="password" id="user-import-password" class="input" autocomplete="current-password" placeholder="导出该配置时使用的账号密码" required>
+        </div>
+        <p id="user-import-error" class="user-export-error hidden"></p>
+        <div class="form-actions user-export-actions">
+          <button type="submit" class="btn btn-primary">导入</button>
+          <button type="button" class="btn" data-close-user-import>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 修改图库独立密码弹窗 -->
+  <div id="gallery-master-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-gallery-master></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 data-i18n="gallery.changePasswordTitle">修改图库独立密码</h2>
+        <button type="button" class="modal-close" data-close-gallery-master>×</button>
+      </div>
+      <form id="gallery-master-form" class="modal-body project-form">
+        <div class="form-row">
+          <label data-i18n="gallery.currentPassword">当前图库独立密码</label>
+          <input type="password" id="gallery-master-old" class="input" autocomplete="current-password" required>
+        </div>
+        <div class="form-row">
+          <label data-i18n="gallery.newPassword">新图库独立密码（至少 6 位）</label>
+          <input type="password" id="gallery-master-new2" class="input" autocomplete="new-password" required>
+        </div>
+        <div class="form-row">
+          <label data-i18n="gallery.confirmNewPassword">确认新图库独立密码</label>
+          <input type="password" id="gallery-master-confirm2" class="input" autocomplete="new-password" required>
+        </div>
+        <p id="gallery-master-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" data-i18n="gallery.confirmChange">确认修改</button>
+          <button type="button" class="btn" data-close-gallery-master data-i18n="gallery.cancel">取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 修改密码库独立密码弹窗 -->
+  <div id="vault-master-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-vault-master></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>修改密码库独立密码</h2>
+        <button type="button" class="modal-close" data-close-vault-master>×</button>
+      </div>
+      <form id="vault-master-form" class="modal-body project-form">
+        <div class="form-row">
+          <label>当前密码库独立密码</label>
+          <input type="password" id="vault-master-old" class="input" autocomplete="current-password" required>
+        </div>
+        <div class="form-row">
+          <label>新密码库独立密码（至少 6 位）</label>
+          <input type="password" id="vault-master-new2" class="input" autocomplete="new-password" required>
+        </div>
+        <div class="form-row">
+          <label>确认新密码库独立密码</label>
+          <input type="password" id="vault-master-confirm2" class="input" autocomplete="new-password" required>
+        </div>
+        <p id="vault-master-error" class="vault-lock-error hidden"></p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">确认修改</button>
+          <button type="button" class="btn" data-close-vault-master>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 启动台：自定义按钮 -->
+  <div id="launchpad-shortcut-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-launchpad-shortcut></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="launchpad-shortcut-modal-title" data-i18n="launchpad.shortcutModalTitle">添加启动按钮</h2>
+        <button type="button" class="modal-close" data-close-launchpad-shortcut aria-label="关闭">×</button>
+      </div>
+      <form id="launchpad-shortcut-form" class="modal-body project-form">
+        <div class="form-row">
+          <label for="launchpad-shortcut-kind" data-i18n="launchpad.shortcutKind">类型</label>
+          <select id="launchpad-shortcut-kind" class="input">
+            <option value="terminal" data-i18n="launchpad.kindTerminal">打开终端（指定目录）</option>
+            <option value="command" data-i18n="launchpad.kindCommand">执行命令</option>
+            <option value="ps1" data-i18n="launchpad.kindPs1">运行 PowerShell 脚本</option>
+            <option value="bat" data-i18n="launchpad.kindBat">运行批处理脚本</option>
+            <option value="path" data-i18n="launchpad.kindPath">启动程序 / 打开文件夹</option>
+            <option value="page" data-i18n="launchpad.kindPage">跳转到页面</option>
+            <option value="url" data-i18n="launchpad.kindUrl">浏览器页面</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="launchpad-shortcut-title" data-i18n="launchpad.shortcutName">按钮名称</label>
+          <input type="text" id="launchpad-shortcut-title" class="input" placeholder="显示在按钮上的名称" data-i18n-placeholder="launchpad.shortcutNamePlaceholder" required>
+        </div>
+        <div class="form-row" id="launchpad-shortcut-target-row">
+          <label for="launchpad-shortcut-target-url" id="launchpad-shortcut-target-label" data-i18n="launchpad.shortcutTarget">工作目录</label>
+          <div id="launchpad-shortcut-target-url-wrap" class="hidden">
+            <input type="text" id="launchpad-shortcut-target-url" class="input" placeholder="https://example.com" data-i18n-placeholder="launchpad.urlTargetPlaceholder">
+          </div>
+          <div id="launchpad-shortcut-target-picker-wrap" class="path-picker" data-path-id="launchpad-shortcut-target">
+            <button type="button" class="path-picker-btn" data-path-id="launchpad-shortcut-target" data-pick-kind="folder" data-pick-api="/apps/pick">
+              <span class="path-picker-placeholder" data-i18n="pathPicker.folder">点击选择文件夹</span>
+              <span class="path-picker-value" id="launchpad-shortcut-target-display"></span>
+            </button>
+            <input type="hidden" id="launchpad-shortcut-target" value="">
+          </div>
+        </div>
+        <div class="form-row hidden" id="launchpad-shortcut-command-row">
+          <label for="launchpad-shortcut-command" data-i18n="launchpad.commandTarget">命令</label>
+          <textarea id="launchpad-shortcut-command" class="input launchpad-shortcut-command" rows="3" placeholder="npm run dev" data-i18n-placeholder="launchpad.commandTargetPlaceholder"></textarea>
+        </div>
+        <div class="form-row hidden" id="launchpad-shortcut-cwd-row">
+          <label for="launchpad-shortcut-cwd" data-i18n="launchpad.scriptCwd">工作目录（可选）</label>
+          <div class="path-picker" data-path-id="launchpad-shortcut-cwd">
+            <button type="button" class="path-picker-btn" data-path-id="launchpad-shortcut-cwd" data-pick-kind="folder" data-pick-api="/apps/pick">
+              <span class="path-picker-placeholder" data-i18n="pathPicker.folderOptional">点击选择文件夹（可选）</span>
+              <span class="path-picker-value" id="launchpad-shortcut-cwd-display"></span>
+            </button>
+            <input type="hidden" id="launchpad-shortcut-cwd" value="">
+          </div>
+        </div>
+        <div class="form-row hidden" id="launchpad-shortcut-args-row">
+          <label for="launchpad-shortcut-args" data-i18n="launchpad.scriptArgs">启动参数（可选）</label>
+          <input type="text" id="launchpad-shortcut-args" class="input" placeholder="-Env dev" data-i18n-placeholder="launchpad.scriptArgsPlaceholder">
+        </div>
+        <div class="form-row form-row-check hidden" id="launchpad-shortcut-close-prev-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="launchpad-shortcut-close-previous">
+            <span data-i18n="launchpad.scriptClosePrevious">启动时关闭上一次运行的该脚本</span>
+          </label>
+        </div>
+        <div class="form-row hidden" id="launchpad-shortcut-page-row">
+          <label for="launchpad-shortcut-page" data-i18n="launchpad.shortcutPage">页面</label>
+          <select id="launchpad-shortcut-page" class="input">
+            <option value="terminal" data-i18n="nav.terminal">终端</option>
+            <option value="files" data-i18n="nav.files">文件</option>
+            <option value="code" data-i18n="nav.code">工作台</option>
+            <option value="repos" data-i18n="nav.repos">代码仓库</option>
+            <option value="boards" data-i18n="nav.boards">看板</option>
+            <option value="notes" data-i18n="nav.notes">笔记</option>
+            <option value="apps" data-i18n="nav.apps">启动台</option>
+            <option value="knowledge" data-i18n="nav.knowledge">知识库</option>
+          </select>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn" data-close-launchpad-shortcut data-i18n="launchpad.cancel">取消</button>
+          <button type="submit" id="launchpad-shortcut-submit" class="btn btn-primary" data-i18n="launchpad.confirmAdd">添加</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 添加软件弹窗 -->
+  <div id="apps-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-apps-modal></div>
+    <div class="modal-panel modal-panel-lg">
+      <div class="modal-header">
+        <h2 data-i18n="launchpad.addAppTitle">添加软件</h2>
+        <button type="button" class="modal-close" data-close-apps-modal>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="apps-modal-toolbar">
+          <input type="text" id="apps-search" class="input" placeholder="搜索已安装软件...">
+          <button id="apps-rescan" class="btn btn-sm">重新扫描</button>
+        </div>
+        <div class="apps-path-pickers">
+          <div class="path-picker apps-path-picker" data-path-id="apps-manual-exe">
+            <button type="button" class="path-picker-btn" data-path-id="apps-manual-exe" data-pick-kind="file" data-pick-api="/apps/pick">
+              <span class="path-picker-placeholder" data-i18n="pathPicker.exe">点击选择程序</span>
+              <span class="path-picker-value" id="apps-manual-exe-display"></span>
+            </button>
+            <input type="hidden" id="apps-manual-exe" value="">
+          </div>
+          <div class="path-picker apps-path-picker" data-path-id="apps-manual-folder">
+            <button type="button" class="path-picker-btn" data-path-id="apps-manual-folder" data-pick-kind="folder" data-pick-api="/apps/pick">
+              <span class="path-picker-placeholder" data-i18n="pathPicker.folder">点击选择文件夹</span>
+              <span class="path-picker-value" id="apps-manual-folder-display"></span>
+            </button>
+            <input type="hidden" id="apps-manual-folder" value="">
+          </div>
+        </div>
+        <p class="apps-modal-hint">从下方列表选择已安装软件，或使用上方按钮手动选择程序/文件夹</p>
+        <div id="apps-installed-list" class="apps-installed-list">
+          <div class="loading">正在扫描已安装软件...</div>
+        </div>
+        <div id="apps-manual-preview" class="apps-manual-preview hidden">
+          <div id="apps-manual-icon"></div>
+          <div class="apps-manual-fields">
+            <code id="apps-manual-path"></code>
+            <input type="text" id="apps-manual-name" class="input" placeholder="显示名称（可选）">
+            <button id="apps-manual-add" class="btn btn-primary btn-sm">添加到列表</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 项目管理弹窗 -->
+  <div id="project-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-panel modal-panel-lg">
+      <div class="modal-header">
+        <h2 id="project-modal-title">项目管理</h2>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+
+      <!-- 项目列表视图 -->
+      <div id="project-list-view" class="modal-body">
+        <div class="project-list-toolbar">
+          <span class="project-list-hint">同一时间仅打开一个项目，点击切换</span>
+          <button id="project-list-new-btn" class="btn btn-primary btn-sm">+ 新建项目</button>
+        </div>
+        <div id="project-list" class="project-list"></div>
+      </div>
+
+      <!-- 新建 / 编辑项目（同一表单） -->
+      <div id="project-form-view" class="modal-body hidden">
+        <form id="project-form" class="project-form">
+          <div class="form-row">
+            <label>项目名称 <span class="required">*</span></label>
+            <input type="text" id="pd-name" class="input" placeholder="例如：我的游戏项目" required>
+          </div>
+          <div class="form-row">
+            <label>项目描述 <span class="form-optional">（可选）</span></label>
+            <textarea id="pd-description" class="input" rows="3" placeholder="简要描述项目用途，悬停侧边栏项目名时可查看"></textarea>
+          </div>
+          <div class="form-row">
+            <label>标签</label>
+            <input type="text" id="pd-tags" class="input" placeholder="游戏, Unity，逗号分隔">
+          </div>
+          <div class="form-row">
+            <label>项目颜色</label>
+            <div id="pd-colors" class="color-picker"></div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" id="project-form-submit" class="btn btn-primary">保存</button>
+            <button type="button" id="project-form-cancel" class="btn">取消</button>
+            <button type="button" id="project-form-delete" class="btn btn-danger hidden">删除此项目</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 环境变量管理 -->
+  <div id="system-env-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-system-env></div>
+    <div class="modal-panel modal-panel-lg system-tool-modal">
+      <div class="modal-header">
+        <h2 data-i18n="launchpad.systemEnv">环境变量管理</h2>
+        <button type="button" class="modal-close" data-close-system-env aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body system-tool-body">
+        <div class="system-tool-toolbar">
+          <div class="system-env-scopes" role="tablist">
+            <button type="button" class="btn btn-sm system-env-scope active" data-env-scope="process" data-i18n="system.envScopeProcess">进程</button>
+            <button type="button" class="btn btn-sm system-env-scope" data-env-scope="user" data-i18n="system.envScopeUser">用户</button>
+            <button type="button" class="btn btn-sm system-env-scope" data-env-scope="machine" data-i18n="system.envScopeMachine">系统</button>
+          </div>
+          <input type="search" id="system-env-search" class="input system-tool-search" placeholder="搜索变量名或值..." data-i18n-placeholder="system.envSearchPlaceholder">
+          <button type="button" id="system-env-refresh" class="btn btn-sm" data-i18n="common.refresh">刷新</button>
+          <button type="button" id="system-env-add" class="btn btn-sm btn-primary" data-i18n="system.envAdd">添加</button>
+        </div>
+        <p id="system-env-status" class="system-tool-status"></p>
+        <div class="system-tool-table-wrap">
+          <table class="system-tool-table">
+            <thead>
+              <tr>
+                <th data-i18n="system.envName">变量名</th>
+                <th data-i18n="system.envValue">值</th>
+                <th class="system-tool-actions-col" data-i18n="common.actions">操作</th>
+              </tr>
+            </thead>
+            <tbody id="system-env-tbody">
+              <tr><td colspan="3" class="system-tool-empty" data-i18n="common.loading">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <form id="system-env-form" class="system-env-form hidden">
+          <h3 id="system-env-form-title" data-i18n="system.envAdd">添加</h3>
+          <div class="form-row">
+            <label for="system-env-form-name" data-i18n="system.envName">变量名</label>
+            <input type="text" id="system-env-form-name" class="input" required autocomplete="off">
+          </div>
+          <div class="form-row">
+            <label for="system-env-form-value" data-i18n="system.envValue">值</label>
+            <textarea id="system-env-form-value" class="input" rows="3"></textarea>
+          </div>
+          <div class="system-env-form-actions">
+            <button type="button" id="system-env-form-cancel" class="btn" data-i18n="launchpad.cancel">取消</button>
+            <button type="submit" class="btn btn-primary" data-i18n="launchpad.confirmSave">保存</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 局域网设备发现 -->
+  <div id="system-lan-modal" class="modal modal-glass hidden">
+    <div class="modal-backdrop" data-close-system-lan></div>
+    <div class="modal-panel modal-panel-lg system-tool-modal">
+      <div class="modal-header">
+        <h2 data-i18n="launchpad.systemLan">局域网设备发现</h2>
+        <button type="button" class="modal-close" data-close-system-lan aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body system-tool-body">
+        <div class="system-tool-toolbar">
+          <label class="system-lan-ping-check">
+            <input type="checkbox" id="system-lan-ping-sweep" checked>
+            <span data-i18n="system.lanPingSweep">Ping 扫描子网</span>
+          </label>
+          <button type="button" id="system-lan-scan" class="btn btn-sm btn-primary" data-i18n="system.lanScan">开始扫描</button>
+        </div>
+        <p id="system-lan-status" class="system-tool-status"></p>
+        <div id="system-lan-interfaces" class="system-lan-interfaces"></div>
+        <div class="system-tool-table-wrap">
+          <table class="system-tool-table">
+            <thead>
+              <tr>
+                <th data-i18n="system.lanIp">IP 地址</th>
+                <th data-i18n="system.lanMac">MAC</th>
+                <th data-i18n="system.lanHostname">主机名</th>
+                <th data-i18n="system.lanInterface">网卡</th>
+                <th data-i18n="system.lanState">状态</th>
+              </tr>
+            </thead>
+            <tbody id="system-lan-tbody">
+              <tr><td colspan="5" class="system-tool-empty" data-i18n="system.lanEmpty">点击「开始扫描」发现局域网设备</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="launchpad-hover-panel" class="launchpad-hover-panel hidden" aria-hidden="true">
+    <div class="launchpad-hover-panel-inner launchpad-shell launchpad-hover-shell">
+      <header class="launchpad-header">
+        <div>
+          <h2 class="launchpad-title" data-i18n="launchpad.title">启动台</h2>
+          <p class="launchpad-subtitle" data-i18n="launchpad.subtitle">一键打开终端、常用页面与本地软件</p>
+        </div>
+      </header>
+      <div class="launchpad-body">
+        <section class="launchpad-section">
+          <h3 class="launchpad-section-title" data-i18n="launchpad.systemTitle">系统</h3>
+          <div id="launchpad-hover-system-grid" class="launchpad-grid"></div>
+        </section>
+        <section class="launchpad-section">
+          <h3 class="launchpad-section-title" data-i18n="launchpad.appsTitle">我的软件</h3>
+          <div id="launchpad-hover-apps-grid" class="launchpad-grid"></div>
+        </section>
+        <section class="launchpad-section">
+          <h3 class="launchpad-section-title" data-i18n="launchpad.customTitle">自定义按钮</h3>
+          <div id="launchpad-hover-custom-grid" class="launchpad-grid"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/xterm/xterm.min.js"></script>
+  <script src="vendor/xterm/addon-fit.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
+  <script src="app.js?v=61"></script>
+  <script src="dialog.js?v=1"></script>
+  <script src="lan_gate.js?v=1"></script>
+  <script src="command_palette.js?v=1"></script>
+  <script src="ui-state.js?v=7"></script>
+  <script src="i18n.js?v=34"></script>
+  <script src="contextmenu.js?v=4"></script>
+  <script src="settings.js?v=29"></script>
+  <script src="users.js?v=33"></script>
+  <script src="subtabs.js?v=27"></script>
+  <script src="projects.js?v=32"></script>
+  <script src="files.js?v=43"></script>
+  <script src="workspace-explorer.js?v=3"></script>
+  <script src="cursor.js?v=49"></script>
+  <script src="vscode.js?v=11"></script>
+  <script src="chatgpt.js?v=5"></script>
+  <script src="dbmgr.js?v=4"></script>
+  <script src="netassist.js?v=1"></script>
+  <script src="everything.js?v=4"></script>
+  <script src="computer.js?v=1"></script>
+  <script src="taskmgr.js?v=1"></script>
+  <script src="knowledge.js?v=21"></script>
+  <script src="terminal.js?v=40"></script>
+  <script src="repos.js?v=49"></script>
+  <script src="gallery.js?v=8"></script>
+  <script src="vault.js?v=19"></script>
+  <script src="md-editor.js?v=2"></script>
+  <script src="notes.js?v=31"></script>
+  <script src="md-sync-scroll.js?v=1"></script>
+  <script src="boards.js?v=30"></script>
+  <script src="central.js?v=1"></script>
+  <script src="feedback.js?v=1"></script>
+  <script src="dashboard.js?v=11"></script>
+  <script src="system.js?v=2"></script>
+  <script src="apps.js?v=41"></script>
+  <script src="hotkeys.js?v=4"></script>
 </body>
 </html>

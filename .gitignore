@@ -1,4 +1,12 @@
 data/
+center_server/data/
+center_server/backups/
+center_server/log/
 __pycache__/
 *.pyc
 .venv/
+dist/
+vscode/*
+!vscode/README.txt
+packaging/.cache/
+packaging/launcher/out/
