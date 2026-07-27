@@ -717,7 +717,7 @@ let systemPathPickInFlight = false;
 
 async function pickSystemPath(kind = 'folder', apiPath = '/pick') {
   if (systemPathPickInFlight) {
-    return { path: null, cancelled: true };
+    return { path: null, cancelled: true, busy: true };
   }
   systemPathPickInFlight = true;
   try {
@@ -779,7 +779,11 @@ async function handlePathPickerButton(btn) {
   const apiPath = btn.dataset.pickApi || '/pick';
   try {
     const result = await pickSystemPath(kind, apiPath);
-    if (result.cancelled) return;
+    if (result?.busy) {
+      await showAlert('已有选择对话框正在打开，请先完成或关闭后再试');
+      return;
+    }
+    if (result?.cancelled) return;
     applyPathPickerResult(fieldId, result.path);
   } catch (e) {
     await showAlert(`选择失败: ${e.message}`);

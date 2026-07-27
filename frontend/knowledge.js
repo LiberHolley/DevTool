@@ -576,11 +576,9 @@ function updateKnowledgeShellState() {
   const base = getActiveKnowledgeBase();
 
   if (!knowledgeBases.length) {
-    if (banner) {
-      banner.textContent = '暂无知识库，点击 + 创建或导入文件夹';
-      banner.classList.remove('hidden');
-    }
-    if (overlay) overlay.classList.add('hidden');
+    if (banner) banner.classList.add('hidden');
+    if (overlay) overlay.classList.remove('hidden');
+    if (msgEl) msgEl.textContent = '暂无知识库，点击 + 创建或导入文件夹';
     if (shell) shell.classList.add('is-disabled');
     if (workbench) workbench.classList.add('is-empty');
     return;

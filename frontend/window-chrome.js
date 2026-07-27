@@ -155,10 +155,47 @@
 
   host.addEventListener('message', (event) => {
     const data = event?.data;
-    if (!data || data.type !== 'windowState') return;
-    setMaximized(!!data.maximized);
-    setPinned(!!data.pinned);
+    if (!data) return;
+    if (data.type === 'windowState') {
+      setMaximized(!!data.maximized);
+      setPinned(!!data.pinned);
+      return;
+    }
+    if (data.type === 'trayAction') {
+      handleTrayAction(data);
+    }
   });
+
+  function handleTrayAction(data) {
+    const action = String(data.action || 'show');
+    switch (action) {
+      case 'page':
+        if (data.page && typeof switchPage === 'function') switchPage(data.page);
+        break;
+      case 'terminal':
+        if (typeof openTerminalAt === 'function') openTerminalAt(data.cwd || '');
+        else if (typeof switchPage === 'function') switchPage('terminal');
+        break;
+      case 'command':
+        if (typeof runTerminalCommand === 'function' && data.command) {
+          runTerminalCommand(data.command, data.cwd || '');
+        } else if (typeof openTerminalAt === 'function') {
+          openTerminalAt(data.cwd || '');
+        }
+        break;
+      case 'systemLan':
+        if (typeof openSystemLanModal === 'function') openSystemLanModal();
+        else if (typeof switchPage === 'function') switchPage('apps');
+        break;
+      case 'systemEnv':
+        if (typeof openSystemEnvModal === 'function') openSystemEnvModal();
+        else if (typeof switchPage === 'function') switchPage('apps');
+        break;
+      case 'show':
+      default:
+        break;
+    }
+  }
 
   document.addEventListener('localechange', applyLabels);
   applyLabels();

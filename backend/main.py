@@ -199,7 +199,6 @@ class BoardRename(BaseModel):
 
 
 class BoardDelete(BaseModel):
-    password: str = ""
     expected_revision: RevisionField = None
 
 
@@ -417,7 +416,7 @@ class AppsReorder(BaseModel):
 
 
 class AppPickRequest(BaseModel):
-    kind: str = "exe"  # exe | folder | file
+    kind: str = "exe"  # exe | folder | file | path
 
 
 class VaultSetup(BaseModel):
@@ -1128,8 +1127,8 @@ def remove_user(user_id: str, password: str = ""):
 
 @app.post("/api/pick")
 def pick_system_path(body: AppPickRequest):
-    if body.kind not in ("exe", "folder", "file"):
-        raise HTTPException(400, "kind 必须是 exe、folder 或 file")
+    if body.kind not in ("exe", "folder", "file", "path"):
+        raise HTTPException(400, "kind 必须是 exe、folder、file 或 path")
     return app_manager.pick_path_dialog(body.kind)
 
 
@@ -1924,19 +1923,15 @@ def rename_board(board_id: str, body: BoardRename, project_id: Optional[str] = N
 @app.delete("/api/boards/{board_id}")
 def delete_board(
     board_id: str,
-    body: BoardDelete,
+    body: Optional[BoardDelete] = None,
     project_id: Optional[str] = None,
 ):
     pid = _require_project_id(project_id)
-    session_uid = request_scope.get_user_id()
-    if not session_uid:
-        raise HTTPException(401, "请先登录")
+    payload = body or BoardDelete()
     return board_manager.delete_board(
         pid,
         board_id,
-        body.password,
-        session_uid,
-        body.expected_revision,
+        payload.expected_revision,
     )
 
 
@@ -2368,8 +2363,8 @@ def rescan_installed_apps():
 
 @app.post("/api/apps/pick")
 def pick_app_path(body: AppPickRequest):
-    if body.kind not in ("exe", "folder", "file"):
-        raise HTTPException(400, "kind 必须是 exe、folder 或 file")
+    if body.kind not in ("exe", "folder", "file", "path"):
+        raise HTTPException(400, "kind 必须是 exe、folder、file 或 path")
     return app_manager.pick_path_dialog(body.kind)
 
 

@@ -33,17 +33,23 @@ def _with_hidden_powershell(cmd: Cmd) -> Cmd:
     return [cmd[0], "-WindowStyle", "Hidden", *list(cmd[1:])]
 
 
-def run(cmd: Cmd, **kwargs):
-    """subprocess.run with CREATE_NO_WINDOW on Windows (unless caller overrides)."""
-    cmd = _with_hidden_powershell(cmd)
+def run(cmd: Cmd, *, ui: bool = False, **kwargs):
+    """subprocess.run with CREATE_NO_WINDOW on Windows (unless caller overrides).
+
+    Pass ui=True for native file/folder dialogs: skip -WindowStyle Hidden so
+    WinForms / IFileDialog can actually appear above the WebView host.
+    """
+    if not ui:
+        cmd = _with_hidden_powershell(cmd)
     if sys.platform == "win32" and "creationflags" not in kwargs:
         kwargs = {**kwargs, "creationflags": CREATE_NO_WINDOW}
     return subprocess.run(cmd, **kwargs)
 
 
-def popen(cmd: Cmd, **kwargs):
+def popen(cmd: Cmd, *, ui: bool = False, **kwargs):
     """subprocess.Popen with CREATE_NO_WINDOW on Windows (unless caller overrides)."""
-    cmd = _with_hidden_powershell(cmd)
+    if not ui:
+        cmd = _with_hidden_powershell(cmd)
     if sys.platform == "win32" and "creationflags" not in kwargs:
         kwargs = {**kwargs, "creationflags": CREATE_NO_WINDOW}
     return subprocess.Popen(cmd, **kwargs)

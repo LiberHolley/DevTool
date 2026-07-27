@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .venv/
 dist/
+build/
 DevTool.exe
 DevTool.dll
 DevTool.deps.json

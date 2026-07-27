@@ -18,7 +18,7 @@
     })();
   </script>
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="styles.css?v=169">
+  <link rel="stylesheet" href="styles.css?v=172">
 </head>
 <body>
   <!-- WebView2 自定义标题栏（浏览器访问时隐藏） -->
@@ -1629,29 +1629,6 @@
     </div>
   </div>
 
-  <!-- 删除看板（需密码） -->
-  <div id="board-delete-modal" class="modal modal-glass hidden">
-    <div class="modal-backdrop" data-close-board-delete></div>
-    <div class="modal-panel modal-panel-sm">
-      <div class="modal-header">
-        <h2>删除看板</h2>
-        <button type="button" class="modal-close" data-close-board-delete>×</button>
-      </div>
-      <form id="board-delete-form" class="modal-body project-form">
-        <p class="form-hint" id="board-delete-hint">此操作将永久删除该看板及其全部卡片，无法恢复。</p>
-        <div class="form-row">
-          <label for="board-delete-password">账号密码</label>
-          <input type="password" id="board-delete-password" class="input" autocomplete="current-password" placeholder="请输入密码以确认" required>
-        </div>
-        <p id="board-delete-error" class="vault-lock-error hidden"></p>
-        <div class="form-actions">
-          <button type="submit" class="btn btn-danger">永久删除</button>
-          <button type="button" class="btn" data-close-board-delete>取消</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <!-- 看板卡片编辑 -->
   <div id="board-card-modal" class="modal modal-glass hidden">
     <div class="modal-backdrop" data-close-board-card></div>
@@ -2086,7 +2063,7 @@
   <script src="i18n.js?v=38"></script>
   <script src="contextmenu.js?v=4"></script>
   <script src="settings.js?v=33"></script>
-  <script src="users.js?v=35"></script>
+  <script src="users.js?v=36"></script>
   <script src="subtabs.js?v=27"></script>
   <script src="projects.js?v=32"></script>
   <script src="files.js?v=43"></script>
@@ -2095,19 +2072,19 @@
   <script src="dbmgr.js?v=4"></script>
   <script src="netassist.js?v=1"></script>
   <script src="everything.js?v=4"></script>
-  <script src="knowledge.js?v=21"></script>
+  <script src="knowledge.js?v=22"></script>
   <script src="terminal.js?v=40"></script>
   <script src="repos.js?v=49"></script>
   <script src="vault.js?v=19"></script>
   <script src="md-editor.js?v=2"></script>
   <script src="notes.js?v=31"></script>
   <script src="md-sync-scroll.js?v=1"></script>
-  <script src="boards.js?v=30"></script>
+  <script src="boards.js?v=31"></script>
   <script src="dashboard.js?v=13"></script>
   <script src="system.js?v=2"></script>
   <script src="apps.js?v=41"></script>
   <script src="hotkeys.js?v=5"></script>
   <script src="about.js?v=1"></script>
-  <script src="window-chrome.js?v=2"></script>
+  <script src="window-chrome.js?v=3"></script>
 </body>
 </html>

@@ -835,7 +835,9 @@ function syncLaunchpadShortcutForm() {
   if (pathPickerWrap) pathPickerWrap.classList.toggle('hidden', isUrl || !showTarget);
 
   if (pathPickerBtn && showTarget && !isUrl) {
-    const pickKind = (kind === 'path' || kind === 'ps1' || kind === 'bat') ? 'file' : 'folder';
+    let pickKind = 'folder';
+    if (kind === 'path') pickKind = 'path';
+    else if (kind === 'ps1' || kind === 'bat') pickKind = 'file';
     pathPickerBtn.dataset.pickKind = pickKind;
     pathPickerBtn.dataset.pickApi = '/apps/pick';
   }

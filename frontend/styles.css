@@ -3675,10 +3675,10 @@ img.user-gate-icon {
 }
 
 .guide-header h1 {
-  margin: 0 0 8px;
-  font-size: 26px;
+  margin: 0;
+  font-size: 1.15rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
 .guide-desc {
@@ -3747,16 +3747,16 @@ img.user-gate-icon {
 }
 
 .dashboard-hero-main h1 {
-  margin: 0 0 8px;
-  font-size: 26px;
+  margin: 0;
+  font-size: 1.15rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
 .dashboard-greeting {
-  margin: 0;
-  font-size: 14px;
-  color: var(--text-secondary);
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
   line-height: 1.5;
 }
 
@@ -6664,7 +6664,7 @@ body.files-preview-resizing {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.15);
+  background: var(--bg-secondary);
   pointer-events: none;
 }
 
@@ -6905,9 +6905,7 @@ body.files-preview-resizing {
 
 .notes-editor-panel.is-disabled .notes-editor-toolbar,
 .notes-editor-panel.is-disabled .notes-split {
-  pointer-events: none;
-  user-select: none;
-  opacity: 0.42;
+  display: none;
 }
 
 .notes-empty-overlay {
@@ -6918,12 +6916,12 @@ body.files-preview-resizing {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(15, 17, 23, 0.35);
+  background: var(--bg-secondary);
   pointer-events: none;
 }
 
 :is([data-theme="light"], [data-theme="soft"]) .notes-empty-overlay {
-  background: rgba(246, 248, 250, 0.55);
+  background: var(--bg-secondary);
 }
 
 .notes-empty-overlay.hidden {
@@ -7521,11 +7519,9 @@ body.code-bottom-resizing {
   flex-shrink: 0;
 }
 
-.cursor-shell.is-disabled .code-center-stack,
+.cursor-shell.is-disabled .code-main-stack,
 .cursor-shell.is-disabled .knowledge-center-stack {
-  pointer-events: none;
-  user-select: none;
-  opacity: 0.45;
+  display: none;
 }
 
 .cursor-workbench.is-empty .code-center-stack,
@@ -7546,6 +7542,10 @@ body.code-bottom-resizing {
   font-size: 13px;
 }
 
+.cursor-page-shell:has(.cursor-shell.is-disabled) .cursor-empty-banner {
+  display: none;
+}
+
 .cursor-workbench {
   display: flex;
   flex: 1;
@@ -7553,12 +7553,12 @@ body.code-bottom-resizing {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
-  background: var(--surface-base);
+  background: var(--bg-secondary);
   color: var(--text-primary);
 }
 
 :is([data-theme="light"], [data-theme="soft"]) .cursor-workbench {
-  background: var(--surface-base);
+  background: var(--bg-secondary);
 }
 
 .cursor-workbench.is-empty {
@@ -9939,9 +9939,7 @@ body.cursor-chat-resizing {
 
 .git-shell.is-disabled .git-toolbar,
 .git-shell.is-disabled .git-body {
-  pointer-events: none;
-  user-select: none;
-  opacity: 0.42;
+  display: none;
 }
 
 .git-shell-disabled-overlay {
@@ -9952,12 +9950,12 @@ body.cursor-chat-resizing {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(15, 17, 23, 0.35);
+  background: var(--bg-secondary);
   pointer-events: none;
 }
 
 :is([data-theme="light"], [data-theme="soft"]) .git-shell-disabled-overlay {
-  background: rgba(246, 248, 250, 0.55);
+  background: var(--bg-secondary);
 }
 
 .git-shell-disabled-overlay.hidden {
@@ -12133,6 +12131,116 @@ body.cursor-chat-resizing {
   color: var(--text-muted);
 }
 
+/* --- Shared page chrome: match Launchpad background + title tokens --- */
+
+:is(
+  .launchpad-shell,
+  .notes-page-shell,
+  .boards-page-shell,
+  .subtab-shell,
+  .dashboard-shell,
+  .guide-shell,
+  .vault-page-shell,
+  .netassist-shell,
+  .everything-shell,
+  .repos-page-shell,
+  .cursor-page-shell,
+  .chatgpt-page-shell
+) {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+}
+
+:is(
+  .launchpad-header,
+  .vault-toolbar,
+  .netassist-header,
+  .everything-header,
+  .dashboard-hero,
+  .guide-header
+) {
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border);
+}
+
+:is(
+  .launchpad-title,
+  .dashboard-hero-main h1,
+  .vault-toolbar h1,
+  .netassist-header-title h2,
+  .everything-header-title h2,
+  .guide-header h1
+) {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: normal;
+}
+
+:is(
+  .launchpad-subtitle,
+  .dashboard-greeting,
+  .vault-toolbar-sub,
+  .everything-subtitle,
+  .guide-desc
+) {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+:is(
+  .launchpad-section-title,
+  .netassist-panel-title
+) {
+  color: var(--text-muted);
+}
+
+.dashboard-hero {
+  margin: -24px -28px 24px;
+  padding: 16px 28px 14px;
+}
+
+.guide-header {
+  margin: -24px -28px 20px;
+  padding: 16px 28px 14px;
+}
+
+.vault-toolbar {
+  padding: 16px 18px 12px;
+}
+
+.netassist-header {
+  padding: 16px 18px 12px;
+}
+
+.cursor-workbench,
+.git-shell {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.repos-page-shell .repo-tabs-bar,
+.cursor-page-shell .repo-tabs-bar {
+  border-left: none;
+  border-right: none;
+  border-top: none;
+  border-radius: 0;
+}
+
+.page-git .git-shell,
+.cursor-page-shell .cursor-shell .cursor-workbench,
+.cursor-page-shell .code-shell-stack .cursor-workbench {
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  border-radius: 0;
+}
+
 .launchpad-section-disabled .launchpad-grid {
   opacity: 0.55;
   pointer-events: none;
@@ -12969,8 +13077,10 @@ body.cursor-chat-resizing {
 }
 
 .vault-toolbar h1 {
-  font-size: 22px;
-  margin-bottom: 4px;
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .vault-toolbar-sub {
@@ -14289,8 +14399,9 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
 
 .netassist-header-title h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 1.15rem;
   font-weight: 600;
+  color: var(--text-primary);
 }
 
 .netassist-status {
@@ -14628,6 +14739,7 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
   margin: 0;
   font-size: 1.15rem;
   font-weight: 600;
+  color: var(--text-primary);
 }
 
 .everything-status {
@@ -15776,3 +15888,73 @@ html[data-font-size] :is(#app-layout, .modal-panel) :is(
     border-bottom: 1px solid var(--border);
   }
 }
+
+/* --- Tray launchpad flyout (WebView2 popup) --- */
+
+html:has(body.tray-launchpad-page),
+body.tray-launchpad-page {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+body.tray-launchpad-page .tray-launchpad-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+body.tray-launchpad-page .tray-launchpad-shell {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.38);
+  overflow: hidden;
+}
+
+body.tray-launchpad-page .tray-launchpad-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+body.tray-launchpad-page .tray-launchpad-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 12px;
+}
+
+body.tray-launchpad-page .tray-launchpad-status {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 8px 14px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+body.tray-launchpad-page .tray-launchpad-status.is-error {
+  color: var(--danger, #e35d6a);
+}
+
+body.tray-launchpad-page .launchpad-grid {
+  gap: 8px;
+}
+
+body.tray-launchpad-page .launchpad-tile-title {
+  font-size: 12px;
+}
+

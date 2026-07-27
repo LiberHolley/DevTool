@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -20,6 +21,7 @@ internal static class DevToolLauncher
     private const string MutexName = "Local\\DevTool.Client.SingleInstance";
     private const string ActivateEventName = "Local\\DevTool.Client.Activate";
     private const string AppUrl = "http://127.0.0.1:55555";
+    private const string TrayFlyoutUrl = "http://127.0.0.1:55555/tray-launchpad.html";
     private const string HealthUrl = "http://127.0.0.1:55555/api/health";
     private const int StartupTimeoutSeconds = 90;
 
@@ -482,16 +484,21 @@ internal static class DevToolLauncher
 
         private void PostWindowState()
         {
-            if (_webView == null || _webView.CoreWebView2 == null)
-            {
-                return;
-            }
             bool maximized = WindowState == FormWindowState.Maximized;
             string json = string.Format(
                 "{{\"type\":\"windowState\",\"maximized\":{0},\"pinned\":{1}}}",
                 maximized ? "true" : "false",
                 _pinnedTopMost ? "true" : "false"
             );
+            PostJsonToWebView(json);
+        }
+
+        public void PostJsonToWebView(string json)
+        {
+            if (_webView == null || _webView.CoreWebView2 == null || string.IsNullOrEmpty(json))
+            {
+                return;
+            }
             try
             {
                 _webView.CoreWebView2.PostWebMessageAsJson(json);
@@ -500,6 +507,36 @@ internal static class DevToolLauncher
             {
                 // WebView may not be ready yet.
             }
+        }
+
+        public void DispatchTrayAction(string action, string page, string cwd, string command)
+        {
+            string safeAction = EscapeJson(action ?? "show");
+            string safePage = EscapeJson(page ?? "");
+            string safeCwd = EscapeJson(cwd ?? "");
+            string safeCommand = EscapeJson(command ?? "");
+            string json = string.Format(
+                "{{\"type\":\"trayAction\",\"action\":\"{0}\",\"page\":\"{1}\",\"cwd\":\"{2}\",\"command\":\"{3}\"}}",
+                safeAction,
+                safePage,
+                safeCwd,
+                safeCommand
+            );
+            ShowAndActivate();
+            PostJsonToWebView(json);
+        }
+
+        private static string EscapeJson(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return "";
+            }
+            return value
+                .Replace("\\", "\\\\")
+                .Replace("\"", "\\\"")
+                .Replace("\r", "\\r")
+                .Replace("\n", "\\n");
         }
 
         private static string ExtractJsonString(string json, string key)
@@ -622,13 +659,216 @@ internal static class DevToolLauncher
         }
     }
 
+    /// <summary>
+    /// Borderless WebView2 flyout near the tray icon — shows Launchpad with shared theme.
+    /// </summary>
+    private sealed class TrayFlyoutForm : Form
+    {
+        private readonly WebView2 _webView;
+        private readonly Action<string> _onMessage;
+        private bool _ready;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(
+            IntPtr hwnd,
+            int attr,
+            ref int attrValue,
+            int attrSize);
+
+        private const int DwmwaWindowCornerPreference = 33;
+        private const int DwmWcpRound = 2;
+
+        public TrayFlyoutForm(Action<string> onMessage)
+        {
+            _onMessage = onMessage;
+            Text = "DevTool Launchpad";
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            Width = 520;
+            Height = 560;
+            MinimumSize = new Size(360, 320);
+            BackColor = Color.FromArgb(0x0A, 0x0D, 0x1C);
+            Opacity = 0.99;
+
+            _webView = new WebView2 { Dock = DockStyle.Fill };
+            Controls.Add(_webView);
+            Load += async (s, e) => await InitWebViewAsync();
+            Shown += (s, e) =>
+            {
+                try
+                {
+                    int preference = DwmWcpRound;
+                    DwmSetWindowAttribute(Handle, DwmwaWindowCornerPreference, ref preference, sizeof(int));
+                }
+                catch
+                {
+                    // ignore
+                }
+            };
+            Deactivate += (s, e) =>
+            {
+                // Keep open while moving from tray → flyout; TrayAppContext timer decides hide.
+            };
+        }
+
+        protected override bool ShowWithoutActivation => true;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
+                return cp;
+            }
+        }
+
+        public bool IsReady => _ready;
+
+        private async System.Threading.Tasks.Task InitWebViewAsync()
+        {
+            try
+            {
+                var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DevTool",
+                    "webview2"
+                ));
+                await _webView.EnsureCoreWebView2Async(env);
+                _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                _webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+                _webView.CoreWebView2.NavigationCompleted += (sender, args) =>
+                {
+                    if (args.IsSuccess)
+                    {
+                        _ready = true;
+                        PostShow();
+                    }
+                };
+                _webView.CoreWebView2.Navigate(TrayFlyoutUrl);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Tray flyout WebView2 failed: " + ex.Message);
+            }
+        }
+
+        private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            string raw = null;
+            try { raw = e.TryGetWebMessageAsString(); }
+            catch
+            {
+                try { raw = e.WebMessageAsJson; } catch { /* ignore */ }
+            }
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+            if (_onMessage != null)
+            {
+                if (InvokeRequired)
+                {
+                    BeginInvoke(new Action(() => _onMessage(raw)));
+                }
+                else
+                {
+                    _onMessage(raw);
+                }
+            }
+        }
+
+        public void PostShow()
+        {
+            PostJson("{\"type\":\"trayShow\"}");
+        }
+
+        public void PostJson(string json)
+        {
+            if (_webView == null || _webView.CoreWebView2 == null || string.IsNullOrEmpty(json))
+            {
+                return;
+            }
+            try
+            {
+                _webView.CoreWebView2.PostWebMessageAsJson(json);
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+
+        public void ShowNear(Rectangle anchor)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => ShowNear(anchor)));
+                return;
+            }
+
+            Screen screen = Screen.FromPoint(new Point(anchor.Left + anchor.Width / 2, anchor.Top));
+            Rectangle wa = screen.WorkingArea;
+            int w = Width;
+            int h = Height;
+            int x = anchor.Left + (anchor.Width / 2) - (w / 2);
+            int y = anchor.Top - h - 10;
+            if (y < wa.Top + 8)
+            {
+                y = Math.Min(wa.Bottom - h - 8, anchor.Bottom + 10);
+            }
+            x = Math.Max(wa.Left + 8, Math.Min(x, wa.Right - w - 8));
+            y = Math.Max(wa.Top + 8, Math.Min(y, wa.Bottom - h - 8));
+            Location = new Point(x, y);
+
+            if (!Visible)
+            {
+                Show();
+            }
+            else
+            {
+                BringToFront();
+            }
+            PostShow();
+        }
+    }
+
     private sealed class TrayAppContext : ApplicationContext
     {
         private readonly Process _backend;
         private readonly NotifyIcon _tray;
         private readonly MainForm _form;
+        private readonly TrayFlyoutForm _flyout;
         private readonly Thread _activateWatcher;
+        private readonly System.Windows.Forms.Timer _hoverTimer;
         private volatile bool _exiting;
+        private bool _pointerOverFlyout;
+        private DateTime _lastTrayHoverUtc = DateTime.MinValue;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NotifyIconIdentifier
+        {
+            public uint CbSize;
+            public IntPtr HWnd;
+            public uint UId;
+            public Guid GuidItem;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("shell32.dll", SetLastError = true)]
+        private static extern int Shell_NotifyIconGetRect(ref NotifyIconIdentifier identifier, out NativeRect iconLocation);
 
         public TrayAppContext(Process backend, MainForm form)
         {
@@ -655,6 +895,14 @@ internal static class DevToolLauncher
 
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += delegate { ShowMainWindow(); };
+            _tray.MouseMove += OnTrayMouseMove;
+            _tray.MouseUp += OnTrayMouseUp;
+
+            _flyout = new TrayFlyoutForm(OnFlyoutMessage);
+
+            _hoverTimer = new System.Windows.Forms.Timer { Interval = 90 };
+            _hoverTimer.Tick += OnHoverTimerTick;
+            _hoverTimer.Start();
 
             _activateWatcher = new Thread(ActivateWatchLoop)
             {
@@ -664,6 +912,243 @@ internal static class DevToolLauncher
             _activateWatcher.Start();
 
             ShowMainWindow();
+        }
+
+        private void OnTrayMouseMove(object sender, MouseEventArgs e)
+        {
+            _lastTrayHoverUtc = DateTime.UtcNow;
+            MaybeShowFlyout();
+        }
+
+        private void OnTrayMouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                _lastTrayHoverUtc = DateTime.UtcNow;
+                MaybeShowFlyout();
+            }
+        }
+
+        private void OnHoverTimerTick(object sender, EventArgs e)
+        {
+            if (_exiting)
+            {
+                return;
+            }
+
+            bool overTray = IsCursorOverTrayIcon(14)
+                || (DateTime.UtcNow - _lastTrayHoverUtc).TotalMilliseconds < 220;
+            bool overFlyout = _pointerOverFlyout
+                || (_flyout != null && _flyout.Visible && _flyout.Bounds.Contains(Cursor.Position));
+
+            if (overTray)
+            {
+                MaybeShowFlyout();
+                return;
+            }
+
+            if (_flyout != null && _flyout.Visible && !overFlyout)
+            {
+                HideFlyout();
+            }
+        }
+
+        private void MaybeShowFlyout()
+        {
+            if (_exiting || _flyout == null)
+            {
+                return;
+            }
+            Rectangle anchor;
+            if (!TryGetTrayIconRect(out anchor))
+            {
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                anchor = new Rectangle(wa.Right - 48, wa.Bottom - 40, 32, 32);
+            }
+            _flyout.ShowNear(anchor);
+        }
+
+        private void HideFlyout()
+        {
+            if (_flyout == null)
+            {
+                return;
+            }
+            if (_flyout.InvokeRequired)
+            {
+                _flyout.BeginInvoke(new Action(HideFlyout));
+                return;
+            }
+            if (_flyout.Visible)
+            {
+                _flyout.Hide();
+            }
+            _pointerOverFlyout = false;
+        }
+
+        private void OnFlyoutMessage(string raw)
+        {
+            string cmd = MainFormExtractCmd(raw);
+            if (string.IsNullOrEmpty(cmd))
+            {
+                return;
+            }
+            switch (cmd.Trim().ToLowerInvariant())
+            {
+                case "trayready":
+                    break;
+                case "trayhide":
+                    HideFlyout();
+                    break;
+                case "traymouseenter":
+                    _pointerOverFlyout = true;
+                    break;
+                case "traymouseleave":
+                    _pointerOverFlyout = false;
+                    break;
+                case "trayopenmain":
+                    HideFlyout();
+                    if (_form != null)
+                    {
+                        _form.DispatchTrayAction(
+                            ExtractJsonField(raw, "action") ?? "show",
+                            ExtractJsonField(raw, "page"),
+                            ExtractJsonField(raw, "cwd"),
+                            ExtractJsonField(raw, "command")
+                        );
+                    }
+                    break;
+            }
+        }
+
+        private static string MainFormExtractCmd(string raw)
+        {
+            return ExtractJsonField(raw, "cmd");
+        }
+
+        private static string ExtractJsonField(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key))
+            {
+                return null;
+            }
+            string needle = "\"" + key + "\"";
+            int keyIndex = json.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (keyIndex < 0)
+            {
+                return null;
+            }
+            int colon = json.IndexOf(':', keyIndex + needle.Length);
+            if (colon < 0)
+            {
+                return null;
+            }
+            int i = colon + 1;
+            while (i < json.Length && char.IsWhiteSpace(json[i]))
+            {
+                i++;
+            }
+            if (i >= json.Length)
+            {
+                return null;
+            }
+            if (json[i] == '"')
+            {
+                i++;
+                var sb = new StringBuilder();
+                while (i < json.Length)
+                {
+                    char c = json[i++];
+                    if (c == '\\' && i < json.Length)
+                    {
+                        char n = json[i++];
+                        if (n == 'n') sb.Append('\n');
+                        else if (n == 'r') sb.Append('\r');
+                        else if (n == 't') sb.Append('\t');
+                        else sb.Append(n);
+                        continue;
+                    }
+                    if (c == '"')
+                    {
+                        break;
+                    }
+                    sb.Append(c);
+                }
+                return sb.ToString();
+            }
+            int endToken = i;
+            while (endToken < json.Length && (char.IsLetterOrDigit(json[endToken]) || json[endToken] == '_' || json[endToken] == '-'))
+            {
+                endToken++;
+            }
+            return json.Substring(i, endToken - i);
+        }
+
+        private bool TryGetTrayIconRect(out Rectangle rect)
+        {
+            rect = Rectangle.Empty;
+            try
+            {
+                IntPtr hwnd = IntPtr.Zero;
+                uint id = 0;
+                FieldInfo windowField = typeof(NotifyIcon).GetField("window", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo idField = typeof(NotifyIcon).GetField("id", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (windowField != null)
+                {
+                    object windowObj = windowField.GetValue(_tray);
+                    if (windowObj is NativeWindow nw)
+                    {
+                        hwnd = nw.Handle;
+                    }
+                }
+                if (idField != null)
+                {
+                    object idObj = idField.GetValue(_tray);
+                    if (idObj is int intId)
+                    {
+                        id = unchecked((uint)intId);
+                    }
+                    else if (idObj is uint uintId)
+                    {
+                        id = uintId;
+                    }
+                }
+                if (hwnd == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                var ident = new NotifyIconIdentifier
+                {
+                    CbSize = (uint)Marshal.SizeOf(typeof(NotifyIconIdentifier)),
+                    HWnd = hwnd,
+                    UId = id,
+                    GuidItem = Guid.Empty,
+                };
+                NativeRect native;
+                int hr = Shell_NotifyIconGetRect(ref ident, out native);
+                if (hr != 0)
+                {
+                    return false;
+                }
+                rect = Rectangle.FromLTRB(native.Left, native.Top, native.Right, native.Bottom);
+                return rect.Width > 0 && rect.Height > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsCursorOverTrayIcon(int inflatePx)
+        {
+            Rectangle rect;
+            if (!TryGetTrayIconRect(out rect))
+            {
+                return false;
+            }
+            rect.Inflate(inflatePx, inflatePx);
+            return rect.Contains(Cursor.Position);
         }
 
         private void ActivateWatchLoop()
@@ -691,6 +1176,7 @@ internal static class DevToolLauncher
             {
                 return;
             }
+            HideFlyout();
             _form.ShowAndActivate();
         }
 
@@ -700,8 +1186,7 @@ internal static class DevToolLauncher
             {
                 return;
             }
-            _tray.Visible = false;
-            _tray.Dispose();
+            CleanupTrayUi();
             ExitThread();
         }
 
@@ -713,6 +1198,7 @@ internal static class DevToolLauncher
             }
             _exiting = true;
             TryTerminate(_backend);
+            CleanupTrayUi();
             try
             {
                 if (_form != null)
@@ -725,20 +1211,54 @@ internal static class DevToolLauncher
             {
                 // ignore
             }
-            _tray.Visible = false;
-            _tray.Dispose();
             ExitThread();
         }
 
-        protected override void Dispose(bool disposing)
+        private void CleanupTrayUi()
         {
-            if (disposing)
+            try
+            {
+                if (_hoverTimer != null)
+                {
+                    _hoverTimer.Stop();
+                    _hoverTimer.Dispose();
+                }
+            }
+            catch
+            {
+                // ignore
+            }
+            try
+            {
+                if (_flyout != null)
+                {
+                    _flyout.Hide();
+                    _flyout.Dispose();
+                }
+            }
+            catch
+            {
+                // ignore
+            }
+            try
             {
                 if (_tray != null)
                 {
                     _tray.Visible = false;
                     _tray.Dispose();
                 }
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                CleanupTrayUi();
             }
             base.Dispose(disposing);
         }
