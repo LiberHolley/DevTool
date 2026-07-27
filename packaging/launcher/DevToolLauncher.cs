@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -7,19 +8,23 @@ using System.Net;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
 
 /// <summary>
-/// Portable DevTool launcher — tray icon, hidden backend, browser on demand.
+/// Portable DevTool launcher — WebView2 main window + tray, hidden backend.
 /// </summary>
 internal static class DevToolLauncher
 {
     private const string MutexName = "Global\\DevTool.Client.SingleInstance";
+    private const string ActivateEventName = "Local\\DevTool.Client.Activate";
     private const string AppUrl = "http://127.0.0.1:55555";
     private const string HealthUrl = "http://127.0.0.1:55555/api/health";
     private const int StartupTimeoutSeconds = 90;
-    private const int AppPort = 55555;
 
     private static Mutex _singleInstanceMutex;
+    private static EventWaitHandle _activateEvent;
+    private static MainForm _mainForm;
 
     [STAThread]
     private static int Main(string[] args)
@@ -45,38 +50,32 @@ internal static class DevToolLauncher
 
         if (!consoleMode && !TryAcquireSingleInstance())
         {
-            TryOpenBrowser();
+            SignalActivateExisting();
             return 0;
         }
 
         string baseDir = GetBaseDir();
         Directory.SetCurrentDirectory(baseDir);
 
-        string py = Path.Combine(baseDir, "python", "python.exe");
         string main = Path.Combine(baseDir, "backend", "main.py");
-
-        if (!File.Exists(py))
-        {
-            ShowError("DevTool", "未找到嵌入式 Python:\n" + py);
-            return 1;
-        }
-
         if (!File.Exists(main))
         {
             ShowError("DevTool", "未找到 backend\\main.py:\n" + main);
             return 1;
         }
 
-        string dataDir = Environment.GetEnvironmentVariable("DEVTOOL_DATA_DIR");
-        if (string.IsNullOrWhiteSpace(dataDir))
+        string py = ResolvePython(baseDir, consoleMode);
+        if (string.IsNullOrEmpty(py))
         {
-            dataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            ShowError(
                 "DevTool",
-                "data"
+                "未找到可用的 Python。\n请安装 Python 3.10+，或在 DevTool 目录创建 .venv，"
+                    + "或使用便携版自带的 python\\python.exe。"
             );
+            return 1;
         }
 
+        string dataDir = ResolveDataDir();
         string logFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "DevTool",
@@ -85,7 +84,6 @@ internal static class DevToolLauncher
         );
 
         var psi = BuildProcessStartInfo(py, main, forwarded, baseDir, dataDir, consoleMode, logFile);
-
         Process proc = StartBackendProcess(psi, consoleMode, logFile);
         if (proc == null)
         {
@@ -106,7 +104,7 @@ internal static class DevToolLauncher
 
         if (consoleMode)
         {
-            TryOpenBrowser();
+            TryOpenExternalBrowser();
             proc.WaitForExit();
             int code = proc.ExitCode;
             if (code != 0)
@@ -117,9 +115,42 @@ internal static class DevToolLauncher
             return code;
         }
 
-        TryOpenBrowser();
-        Application.Run(new TrayAppContext(proc));
+        EnsureActivateEvent();
+        _mainForm = new MainForm();
+        Application.Run(new TrayAppContext(proc, _mainForm));
         return 0;
+    }
+
+    private static string ResolveDataDir()
+    {
+        string dataDir = FirstNonEmpty(
+            Environment.GetEnvironmentVariable("VELIS_DEVTOOL_DATA_DIR"),
+            Environment.GetEnvironmentVariable("DEVTOOL_DATA_DIR")
+        );
+        if (!string.IsNullOrWhiteSpace(dataDir))
+        {
+            return dataDir;
+        }
+
+        string steamId = FirstNonEmpty(
+            Environment.GetEnvironmentVariable("VELIS_STEAM_ID_64"),
+            Environment.GetEnvironmentVariable("DEVTOOL_STEAM_ID_64")
+        );
+        if (!string.IsNullOrWhiteSpace(steamId))
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "Velis",
+                steamId.Trim(),
+                "DevTool"
+            );
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "DevTool",
+            "data"
+        );
     }
 
     private static ProcessStartInfo BuildProcessStartInfo(
@@ -141,8 +172,14 @@ internal static class DevToolLauncher
         };
 
         CopyEnvironment(psi);
-        psi.EnvironmentVariables["DEVTOOL_PACKAGED"] = "1";
+        bool packaged = File.Exists(Path.Combine(baseDir, "python", "python.exe"))
+            || File.Exists(Path.Combine(baseDir, "python", "pythonw.exe"));
+        if (packaged)
+        {
+            psi.EnvironmentVariables["DEVTOOL_PACKAGED"] = "1";
+        }
         psi.EnvironmentVariables["DEVTOOL_DATA_DIR"] = dataDir;
+        psi.EnvironmentVariables["VELIS_DEVTOOL_DATA_DIR"] = dataDir;
         psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
 
         if (!consoleMode)
@@ -202,15 +239,141 @@ internal static class DevToolLauncher
         }
     }
 
+    private static void EnsureActivateEvent()
+    {
+        bool created;
+        _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName, out created);
+    }
+
+    private static void SignalActivateExisting()
+    {
+        try
+        {
+            using (var ev = EventWaitHandle.OpenExisting(ActivateEventName))
+            {
+                ev.Set();
+            }
+        }
+        catch
+        {
+            TryOpenExternalBrowser();
+        }
+    }
+
+    private sealed class MainForm : Form
+    {
+        private readonly WebView2 _webView;
+        private bool _ready;
+        private bool _forceClose;
+
+        public MainForm()
+        {
+            Text = "DevTool";
+            Width = 1280;
+            Height = 800;
+            StartPosition = FormStartPosition.CenterScreen;
+            Icon = LoadAppIcon();
+            MinimumSize = new Size(900, 600);
+
+            _webView = new WebView2 { Dock = DockStyle.Fill };
+            Controls.Add(_webView);
+            Load += async (s, e) => await InitWebViewAsync();
+            FormClosing += OnFormClosing;
+        }
+
+        public void RequestClose()
+        {
+            _forceClose = true;
+            Close();
+        }
+
+        private async System.Threading.Tasks.Task InitWebViewAsync()
+        {
+            try
+            {
+                var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DevTool",
+                    "webview2"
+                ));
+                await _webView.EnsureCoreWebView2Async(env);
+                _webView.CoreWebView2.NewWindowRequested += (sender, args) =>
+                {
+                    args.Handled = true;
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(args.Uri) { UseShellExecute = true });
+                    }
+                    catch
+                    {
+                        // ignore
+                    }
+                };
+                _webView.CoreWebView2.Navigate(AppUrl);
+                _ready = true;
+            }
+            catch (Exception ex)
+            {
+                ShowError(
+                    "WebView2 初始化失败",
+                    "请安装 Microsoft Edge WebView2 Runtime 后重试。\n\n" + ex.Message
+                );
+            }
+        }
+
+        public void ShowAndActivate()
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(ShowAndActivate));
+                return;
+            }
+            Show();
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
+            Activate();
+            BringToFront();
+            if (_ready && _webView.CoreWebView2 != null)
+            {
+                try
+                {
+                    _webView.CoreWebView2.Navigate(AppUrl);
+                }
+                catch
+                {
+                    // ignore
+                }
+            }
+        }
+
+        private void OnFormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (_forceClose)
+            {
+                return;
+            }
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+            }
+        }
+    }
+
     private sealed class TrayAppContext : ApplicationContext
     {
         private readonly Process _backend;
         private readonly NotifyIcon _tray;
-        private bool _exiting;
+        private readonly MainForm _form;
+        private readonly Thread _activateWatcher;
+        private volatile bool _exiting;
 
-        public TrayAppContext(Process backend)
+        public TrayAppContext(Process backend, MainForm form)
         {
             _backend = backend;
+            _form = form;
             _backend.EnableRaisingEvents = true;
             _backend.Exited += OnBackendExited;
 
@@ -223,7 +386,7 @@ internal static class DevToolLauncher
 
             var menu = new ContextMenuStrip();
             var openItem = new ToolStripMenuItem("打开界面");
-            openItem.Click += delegate { OpenBrowser(); };
+            openItem.Click += delegate { ShowMainWindow(); };
             menu.Items.Add(openItem);
 
             var exitItem = new ToolStripMenuItem("退出");
@@ -231,7 +394,43 @@ internal static class DevToolLauncher
             menu.Items.Add(exitItem);
 
             _tray.ContextMenuStrip = menu;
-            _tray.DoubleClick += delegate { OpenBrowser(); };
+            _tray.DoubleClick += delegate { ShowMainWindow(); };
+
+            _activateWatcher = new Thread(ActivateWatchLoop)
+            {
+                IsBackground = true,
+                Name = "DevToolActivateWatcher",
+            };
+            _activateWatcher.Start();
+
+            ShowMainWindow();
+        }
+
+        private void ActivateWatchLoop()
+        {
+            while (!_exiting && _activateEvent != null)
+            {
+                try
+                {
+                    if (_activateEvent.WaitOne(500))
+                    {
+                        ShowMainWindow();
+                    }
+                }
+                catch
+                {
+                    break;
+                }
+            }
+        }
+
+        private void ShowMainWindow()
+        {
+            if (_form == null)
+            {
+                return;
+            }
+            _form.ShowAndActivate();
         }
 
         private void OnBackendExited(object sender, EventArgs e)
@@ -253,6 +452,18 @@ internal static class DevToolLauncher
             }
             _exiting = true;
             TryTerminate(_backend);
+            try
+            {
+                if (_form != null)
+                {
+                    _form.RequestClose();
+                    _form.Dispose();
+                }
+            }
+            catch
+            {
+                // ignore
+            }
             _tray.Visible = false;
             _tray.Dispose();
             ExitThread();
@@ -287,11 +498,6 @@ internal static class DevToolLauncher
             // ignore
         }
         return SystemIcons.Application;
-    }
-
-    private static void OpenBrowser()
-    {
-        TryOpenBrowser();
     }
 
     private static void StartLogPump(StreamReader reader, string logFile)
@@ -331,52 +537,38 @@ internal static class DevToolLauncher
             {
                 return false;
             }
-            if (TryHealthCheck())
+            try
             {
-                return true;
+                var req = (HttpWebRequest)WebRequest.Create(HealthUrl);
+                req.Timeout = 1500;
+                req.Method = "GET";
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    if ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+                // retry
             }
             Thread.Sleep(400);
         }
-        return proc.HasExited ? false : TryHealthCheck();
-    }
-
-    private static bool TryHealthCheck()
-    {
-        try
-        {
-            var req = (HttpWebRequest)WebRequest.Create(HealthUrl);
-            req.Method = "GET";
-            req.Timeout = 2500;
-            req.ReadWriteTimeout = 2500;
-            using (var res = (HttpWebResponse)req.GetResponse())
-            {
-                return res.StatusCode == HttpStatusCode.OK;
-            }
-        }
-        catch
-        {
-            return false;
-        }
+        return false;
     }
 
     private static string BuildStartupFailureMessage(Process proc, string logFile)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("本地服务未在预期时间内就绪。");
-        sb.AppendLine();
-        sb.AppendLine("地址: " + AppUrl);
-        if (proc.HasExited)
+        sb.AppendLine("后端未能在时限内就绪。");
+        if (proc != null && proc.HasExited)
         {
-            sb.AppendLine("后端进程已退出，代码: " + proc.ExitCode);
-        }
-        else
-        {
-            sb.AppendLine("后端可能仍在启动或端口 " + AppPort + " 被占用。");
+            sb.AppendLine("进程已退出，代码: " + proc.ExitCode);
         }
         if (!string.IsNullOrEmpty(logFile))
         {
-            sb.AppendLine();
-            sb.AppendLine("日志: " + logFile);
             try
             {
                 if (File.Exists(logFile))
@@ -400,7 +592,7 @@ internal static class DevToolLauncher
             }
         }
         sb.AppendLine();
-        sb.AppendLine("请使用开始菜单中的「DevTool (控制台)」查看详细错误。");
+        sb.AppendLine("请使用 DevTool.exe --console 查看详细错误。");
         return sb.ToString();
     }
 
@@ -432,7 +624,7 @@ internal static class DevToolLauncher
             return new string[0];
         }
 
-        var kept = new System.Collections.Generic.List<string>();
+        var kept = new List<string>();
         foreach (string arg in args)
         {
             if (arg != null && string.Equals(arg, "--console", StringComparison.OrdinalIgnoreCase))
@@ -449,6 +641,73 @@ internal static class DevToolLauncher
     {
         string exe = Process.GetCurrentProcess().MainModule.FileName;
         return Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory;
+    }
+
+    private static string FirstNonEmpty(params string[] values)
+    {
+        if (values == null)
+        {
+            return null;
+        }
+        foreach (string value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value.Trim();
+            }
+        }
+        return null;
+    }
+
+    private static string ResolvePython(string baseDir, bool consoleMode)
+    {
+        var candidates = new List<string>();
+        if (consoleMode)
+        {
+            candidates.Add(Path.Combine(baseDir, "python", "python.exe"));
+            candidates.Add(Path.Combine(baseDir, ".venv", "Scripts", "python.exe"));
+            candidates.Add(Path.Combine(baseDir, "python", "pythonw.exe"));
+            candidates.Add(Path.Combine(baseDir, ".venv", "Scripts", "pythonw.exe"));
+        }
+        else
+        {
+            candidates.Add(Path.Combine(baseDir, "python", "pythonw.exe"));
+            candidates.Add(Path.Combine(baseDir, "python", "python.exe"));
+            candidates.Add(Path.Combine(baseDir, ".venv", "Scripts", "pythonw.exe"));
+            candidates.Add(Path.Combine(baseDir, ".venv", "Scripts", "python.exe"));
+        }
+
+        foreach (string path in candidates)
+        {
+            if (File.Exists(path))
+            {
+                return path;
+            }
+        }
+
+        return FindOnPath(consoleMode ? "python.exe" : "pythonw.exe")
+            ?? FindOnPath(consoleMode ? "pythonw.exe" : "python.exe");
+    }
+
+    private static string FindOnPath(string fileName)
+    {
+        string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (string dir in pathEnv.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            try
+            {
+                string candidate = Path.Combine(dir.Trim().Trim('"'), fileName);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+        return null;
     }
 
     private static void CopyEnvironment(ProcessStartInfo psi)
@@ -472,7 +731,7 @@ internal static class DevToolLauncher
         }
     }
 
-    private static void TryOpenBrowser()
+    private static void TryOpenExternalBrowser()
     {
         try
         {
@@ -509,15 +768,11 @@ internal static class DevToolLauncher
         {
             return "\"\"";
         }
-        if (value.IndexOf('"') >= 0)
+        if (value.IndexOfAny(new[] { ' ', '\t', '"' }) < 0)
         {
-            return "\"" + value.Replace("\"", "\\\"") + "\"";
+            return value;
         }
-        if (value.IndexOf(' ') >= 0 || value.IndexOf('\t') >= 0)
-        {
-            return "\"" + value + "\"";
-        }
-        return value;
+        return "\"" + value.Replace("\"", "\\\"") + "\"";
     }
 
     private static void ShowError(string title, string message)
@@ -528,24 +783,16 @@ internal static class DevToolLauncher
         }
         catch
         {
-            try
-            {
-                Console.WriteLine(title + ": " + message);
-            }
-            catch
-            {
-                // ignore
-            }
+            Console.Error.WriteLine(title + ": " + message);
         }
     }
 
     private static void PauseConsole()
     {
-        Console.WriteLine();
-        Console.Write("按任意键退出…");
         try
         {
-            Console.ReadKey(true);
+            Console.WriteLine("按 Enter 退出…");
+            Console.ReadLine();
         }
         catch
         {
