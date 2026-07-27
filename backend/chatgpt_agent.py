@@ -67,20 +67,28 @@ def _key_hint(api_key: str) -> str:
 
 
 def _load_config(user_id: str) -> dict[str, Any]:
+    import db
+
+    data = db.get_document(user_id, "chatgpt", default=None)
+    if isinstance(data, dict):
+        return data
     path = _config_path()
     if not path.is_file():
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        if isinstance(data, dict):
+            db.put_document(user_id, "chatgpt", data)
+            return data
+        return {}
     except (json.JSONDecodeError, OSError):
         return {}
 
 
 def _save_config(user_id: str, data: dict[str, Any]) -> None:
-    path = _config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    import db
+
+    db.put_document(user_id, "chatgpt", data)
 
 
 def _get_api_key(user_id: str) -> Optional[str]:

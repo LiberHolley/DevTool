@@ -171,8 +171,15 @@ def _key_hint(api_key: str) -> str:
 
 
 def _load_config(user_id: str) -> dict[str, Any]:
-    path = get_user_data_dir() / _CONFIG_NAME
+    import db
+
     with _config_lock:
+        data = db.get_document(user_id, "cursor", default=None)
+        if isinstance(data, dict):
+            data = dict(data)
+            data.pop("sessions", None)
+            return data
+        path = get_user_data_dir() / _CONFIG_NAME
         if not path.is_file():
             return {}
         try:
@@ -180,18 +187,19 @@ def _load_config(user_id: str) -> dict[str, Any]:
             if not isinstance(data, dict):
                 return {}
             data.pop("sessions", None)
+            db.put_document(user_id, "cursor", data)
             return data
         except (json.JSONDecodeError, OSError):
             return {}
 
 
 def _save_config(user_id: str, data: dict[str, Any]) -> None:
-    path = get_user_data_dir() / _CONFIG_NAME
+    import db
+
     with _config_lock:
-        path.parent.mkdir(parents=True, exist_ok=True)
         payload = dict(data)
         payload.pop("sessions", None)
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        db.put_document(user_id, "cursor", payload)
 
 
 def _session_store_key(cwd: str) -> str:
