@@ -88,6 +88,26 @@ def _country_from_geo_ip(ip: str) -> Optional[str]:
 
 
 def detect_locale_from_request(request: Request) -> tuple[str, str]:
+    # Returning users: DevTool's own locale archive wins over Velis seed.
+    try:
+        import user_manager
+
+        existing = user_manager.existing_steam_locale()
+        if existing in SUPPORTED_LOCALES:
+            return existing, "devtool"
+    except Exception:
+        pass
+
+    # First run: seed from Velis entitlement / env written at launch.
+    try:
+        from steam_entitlement import seed_locale_from_velis
+
+        seed = seed_locale_from_velis()
+        if seed in SUPPORTED_LOCALES:
+            return seed, "velis"
+    except Exception:
+        pass
+
     cf_country = request.headers.get("cf-ipcountry")
     if cf_country and cf_country.strip().upper() != "XX":
         return locale_from_country(cf_country), "ip"

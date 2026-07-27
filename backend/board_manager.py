@@ -317,13 +317,9 @@ def rename_board(
 def delete_board(
     project_id: str,
     board_id: str,
-    password: str,
-    session_user_id: str,
     expected_revision: Optional[int] = None,
 ) -> dict[str, Any]:
     import write_guard
-
-    user_manager.verify_session_user_password(session_user_id, password or "")
 
     path = _boards_path(project_id)
     write_guard.assert_json_revision(path, expected_revision)

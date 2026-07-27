@@ -6,7 +6,7 @@ const PRESET_COLORS = [
 ];
 
 /** 依赖当前项目的侧边栏页面（不含启动台、概览、使用指南及密码库等全局功能） */
-const PROJECT_PAGES = ['terminal', 'files', 'code', 'vscode', 'repos', 'boards', 'notes'];
+const PROJECT_PAGES = ['terminal', 'files', 'code', 'repos', 'boards', 'notes'];
 
 function isPageAllowedWithoutProject(pageId) {
   return Boolean(pageId) && !isProjectRequiredPage(pageId);
@@ -120,8 +120,6 @@ function ensureNoProjectMainView() {
   document.querySelectorAll('.nav-item[data-page]').forEach((btn) => {
     if (isProjectRequiredPage(btn.dataset.page)) btn.classList.remove('active');
   });
-  document.getElementById('sidebar-logo-btn')?.classList.remove('active');
-  document.getElementById('guide-toggle-btn')?.classList.remove('active');
 }
 
 function syncProjectRequiredUi() {
@@ -169,9 +167,6 @@ function refreshAllForActiveProject() {
   }
   if (activePage?.id === 'page-code') {
     if (typeof refreshCodePage === 'function') refreshCodePage();
-  }
-  if (activePage?.id === 'page-vscode') {
-    if (typeof reloadVscodeForProject === 'function') reloadVscodeForProject();
   }
   if (typeof refreshTerminalTabs === 'function') {
     refreshTerminalTabs();

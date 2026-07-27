@@ -38,7 +38,6 @@ const RICH_PREVIEW_EXTS = new Set([
 ]);
 
 let filesTabManager = null;
-let computerTabManager = null;
 let filesPageInitialized = false;
 const THIS_PC_PATH = '__THIS_PC__';
 const RECYCLE_BIN_PATH = '__RECYCLE_BIN__';
@@ -165,12 +164,12 @@ function pathSeparator(path) {
   return path && path.includes('\\') ? '\\' : '/';
 }
 
-function isComputerTab(tab) {
-  return tab?.browserKind === 'computer';
+function isComputerTab(_tab) {
+  return false;
 }
 
 function getTabManager(tab) {
-  return tab?._manager || (isComputerTab(tab) ? computerTabManager : filesTabManager);
+  return tab?._manager || filesTabManager;
 }
 
 function getParentPathForTab(tab, path) {
@@ -907,7 +906,7 @@ async function loadFileThumbnails(panelEl, viewMode, entries) {
     filesThumbObservers.delete(key);
   }
 
-  const lazyOnly = panelEl.dataset.panelKey === 'gallery';
+  const lazyOnly = false;
   const size = getThumbSize(viewMode, panelEl);
   const entryMap = new Map((entries || []).map((e) => [e.path, e]));
   const items = panelEl.querySelectorAll('.file-item');
@@ -1827,12 +1826,10 @@ async function loadFilesInPanel(tab, panelEl, path) {
     return;
   }
 
-  const browsePath = isComputerTab(tab) ? (path || THIS_PC_PATH) : path;
+  const browsePath = path;
 
   try {
-    const data = isComputerTab(tab)
-      ? await api(`/computer?path=${encodeURIComponent(browsePath)}`)
-      : await api(`/files?path=${encodeURIComponent(browsePath)}`);
+    const data = await api(`/files?path=${encodeURIComponent(browsePath || '')}`);
     tab.path = data.path;
     if (tab.history[tab.historyIndex] !== data.path) {
       tab.history[tab.historyIndex] = data.path;
@@ -1844,9 +1841,7 @@ async function loadFilesInPanel(tab, panelEl, path) {
     applyFilesViewMode(panelEl, tab.viewMode || getFilesViewMode());
 
     if (data.entries.length === 0) {
-      const emptyMsg = isComputerTab(tab) && data.path === RECYCLE_BIN_PATH
-        ? (typeof t === 'function' ? t('computer.recycleBinEmpty', '回收站是空的') : '回收站是空的')
-        : (isComputerTab(tab) && data.path === THIS_PC_PATH ? '未检测到磁盘' : '空目录');
+      const emptyMsg = '空目录';
       list.innerHTML = `<div class="loading">${emptyMsg}</div>`;
       return;
     }
@@ -1912,10 +1907,10 @@ if (typeof registerAppContextHandler === 'function') {
   registerAppContextHandler((e) => {
     const item = e.target.closest('.file-item');
     if (!item) return null;
-    const host = item.closest('#files-subtabs, #computer-subtabs');
+    const host = item.closest('#files-subtabs');
     if (!host) return null;
     const panelEl = item.closest('.subtab-panel');
-    const manager = host.id === 'computer-subtabs' ? computerTabManager : filesTabManager;
+    const manager = filesTabManager;
     if (!panelEl || !manager) return null;
     const tab = manager.getTab(panelEl.dataset.id);
     if (!tab) return null;

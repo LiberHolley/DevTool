@@ -5,6 +5,8 @@ import os
 import re
 import shlex
 import subprocess
+
+import win_process
 import sys
 import threading
 import uuid
@@ -159,7 +161,7 @@ def _terminate_script_run(proc: subprocess.Popen) -> None:
         return
     try:
         if sys.platform == "win32":
-            subprocess.run(
+            win_process.run(
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                 capture_output=True,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
@@ -402,45 +404,233 @@ def search_installed(query: str = "", limit: int = 200) -> list[dict]:
     return filtered[:limit]
 
 
-def _pick_path_dialog_windows(kind: str) -> dict:
-    """Windows 原生对话框（便携版嵌入式 Python 无 tkinter）。"""
-    if kind == "folder":
-        ps = (
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-            "$d.Description = '选择文件夹'; "
-            "$d.ShowNewFolderButton = $true; "
-            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
-            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-            "  Write-Output $d.SelectedPath "
-            "}"
-        )
-    elif kind == "file":
-        ps = (
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
-            "$d.Filter = '所有文件|*.*'; "
-            "$d.Multiselect = $false; "
-            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
-            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-            "  Write-Output $d.FileName "
-            "}"
-        )
-    else:
-        ps = (
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "$d = New-Object System.Windows.Forms.OpenFileDialog; "
-            "$d.Filter = '可执行文件|*.exe|快捷方式|*.lnk|所有文件|*.*'; "
-            "$d.Multiselect = $false; "
-            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
-            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-            "  Write-Output $d.FileName "
-            "}"
-        )
+_FOLDER_PICKER_PS1 = r"""
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
 
+public static class ModernFolderPicker
+{
+    [ComImport]
+    [Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+    private class FileOpenDialogRCW { }
+
+    [ComImport]
+    [Guid("42f85136-db7e-439e-b175-8006d0f72f50")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileDialog
+    {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
+        void SetFileTypeIndex(uint iFileType);
+        void GetFileTypeIndex(out uint piFileType);
+        void Advise(IntPtr pfde, out uint pdwCookie);
+        void Unadvise(uint dwCookie);
+        void SetOptions(uint fos);
+        void GetOptions(out uint pfos);
+        void SetDefaultFolder(IShellItem psi);
+        void SetFolder(IShellItem psi);
+        void GetFolder(out IShellItem ppsi);
+        void GetCurrentSelection(out IShellItem ppsi);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetFileName(out IntPtr pszName);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+        void GetResult(out IShellItem ppsi);
+        void AddPlace(IShellItem psi, int fdap);
+        void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
+        void Close(int hr);
+        void SetClientGuid(ref Guid guid);
+        void ClearClientData();
+        void SetFilter(IntPtr pFilter);
+    }
+
+    [ComImport]
+    [Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem
+    {
+        void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+        void GetParent(out IShellItem ppsi);
+        void GetDisplayName(uint sigdnName, out IntPtr ppszName);
+        void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+        void Compare(IShellItem psi, uint hint, out int piOrder);
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern void CoTaskMemFree(IntPtr pv);
+
+    private const uint FOS_PICKFOLDERS = 0x00000020;
+    private const uint FOS_FORCEFILESYSTEM = 0x00000040;
+    private const uint SIGDN_FILESYSPATH = 0x80058000;
+
+    public static string Select(string title)
+    {
+        var dialog = (IFileDialog)new FileOpenDialogRCW();
+        uint options;
+        dialog.GetOptions(out options);
+        dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        if (!string.IsNullOrEmpty(title))
+        {
+            dialog.SetTitle(title);
+        }
+        if (dialog.Show(IntPtr.Zero) != 0)
+        {
+            return "";
+        }
+        IShellItem item;
+        dialog.GetResult(out item);
+        IntPtr psz;
+        item.GetDisplayName(SIGDN_FILESYSPATH, out psz);
+        string path = Marshal.PtrToStringUni(psz);
+        CoTaskMemFree(psz);
+        return path ?? "";
+    }
+}
+'@
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$path = [ModernFolderPicker]::Select('选择文件夹')
+if ($path) { Write-Output $path }
+"""
+
+
+# WinForms dialogs need a topmost owner so they appear above WebView2.
+_FILE_PICKER_OWNER_PS = (
+    "$owner = New-Object System.Windows.Forms.Form; "
+    "$owner.TopMost = $true; "
+    "$owner.ShowInTaskbar = $false; "
+    "$owner.FormBorderStyle = 'FixedToolWindow'; "
+    "$owner.StartPosition = 'Manual'; "
+    "$owner.Location = New-Object System.Drawing.Point(-32000, -32000); "
+    "$owner.Size = New-Object System.Drawing.Size(1, 1); "
+    "$owner.Show(); $owner.Hide(); "
+)
+
+_PATH_PICKER_PS1 = r"""
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ModernFolderPicker
+{
+    [ComImport]
+    [Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+    private class FileOpenDialogRCW { }
+
+    [ComImport]
+    [Guid("42f85136-db7e-439e-b175-8006d0f72f50")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileDialog
+    {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
+        void SetFileTypeIndex(uint iFileType);
+        void GetFileTypeIndex(out uint piFileType);
+        void Advise(IntPtr pfde, out uint pdwCookie);
+        void Unadvise(uint dwCookie);
+        void SetOptions(uint fos);
+        void GetOptions(out uint pfos);
+        void SetDefaultFolder(IShellItem psi);
+        void SetFolder(IShellItem psi);
+        void GetFolder(out IShellItem ppsi);
+        void GetCurrentSelection(out IShellItem ppsi);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetFileName(out IntPtr pszName);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+        void GetResult(out IShellItem ppsi);
+        void AddPlace(IShellItem psi, int fdap);
+        void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
+        void Close(int hr);
+        void SetClientGuid(ref Guid guid);
+        void ClearClientData();
+        void SetFilter(IntPtr pFilter);
+    }
+
+    [ComImport]
+    [Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem
+    {
+        void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+        void GetParent(out IShellItem ppsi);
+        void GetDisplayName(uint sigdnName, out IntPtr ppszName);
+        void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+        void Compare(IShellItem psi, uint hint, out int piOrder);
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern void CoTaskMemFree(IntPtr pv);
+
+    private const uint FOS_PICKFOLDERS = 0x00000020;
+    private const uint FOS_FORCEFILESYSTEM = 0x00000040;
+    private const uint SIGDN_FILESYSPATH = 0x80058000;
+
+    public static string Select(string title)
+    {
+        var dialog = (IFileDialog)new FileOpenDialogRCW();
+        uint options;
+        dialog.GetOptions(out options);
+        dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        if (!string.IsNullOrEmpty(title))
+        {
+            dialog.SetTitle(title);
+        }
+        if (dialog.Show(IntPtr.Zero) != 0)
+        {
+            return "";
+        }
+        IShellItem item;
+        dialog.GetResult(out item);
+        IntPtr psz;
+        item.GetDisplayName(SIGDN_FILESYSPATH, out psz);
+        string path = Marshal.PtrToStringUni(psz);
+        CoTaskMemFree(psz);
+        return path ?? "";
+    }
+}
+'@
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.ShowInTaskbar = $false
+$owner.FormBorderStyle = 'FixedToolWindow'
+$owner.StartPosition = 'Manual'
+$owner.Location = New-Object System.Drawing.Point(-32000, -32000)
+$owner.Size = New-Object System.Drawing.Size(1, 1)
+$owner.Show(); $owner.Hide()
+$choice = [System.Windows.Forms.MessageBox]::Show(
+  $owner,
+  "是 = 选择程序文件`n否 = 选择文件夹",
+  "启动程序 / 打开文件夹",
+  [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+  [System.Windows.Forms.MessageBoxIcon]::Question
+)
+if ($choice -eq [System.Windows.Forms.DialogResult]::Cancel) { exit 0 }
+if ($choice -eq [System.Windows.Forms.DialogResult]::Yes) {
+  $d = New-Object System.Windows.Forms.OpenFileDialog
+  $d.Filter = '程序|*.exe;*.lnk|所有文件|*.*'
+  $d.Multiselect = $false
+  $d.Title = '选择程序'
+  if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+    Write-Output $d.FileName
+  }
+} else {
+  $path = [ModernFolderPicker]::Select('选择文件夹')
+  if ($path) { Write-Output $path }
+}
+"""
+
+
+def _run_picker_powershell(cmd: list[str]) -> subprocess.CompletedProcess:
+    """Run a picker PowerShell process with a visible UI (no -WindowStyle Hidden)."""
     try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Sta", "-Command", ps],
+        return win_process.run(
+            cmd,
+            ui=True,
             capture_output=True,
             text=True,
             timeout=120,
@@ -452,6 +642,116 @@ def _pick_path_dialog_windows(kind: str) -> dict:
     except Exception as e:
         raise HTTPException(500, f"无法打开选择对话框: {e}")
 
+
+def _pick_folder_windows() -> subprocess.CompletedProcess:
+    """Vista+ folder picker; fall back to FolderBrowserDialog."""
+    import tempfile
+
+    ps_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            suffix=".ps1",
+            delete=False,
+            encoding="utf-8-sig",
+        ) as tmp:
+            tmp.write(_FOLDER_PICKER_PS1)
+            ps_path = tmp.name
+        result = _run_picker_powershell(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Sta",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                ps_path,
+            ]
+        )
+    finally:
+        if ps_path:
+            try:
+                Path(ps_path).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    modern_out = (result.stdout or "").strip()
+    modern_err = (result.stderr or "").strip()
+    if result.returncode != 0 and not modern_out:
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            + _FILE_PICKER_OWNER_PS
+            + "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$d.Description = '选择文件夹'; "
+            "try { $d.AutoUpgradeEnabled = $true } catch {}; "
+            "try { $d.UseDescriptionForTitle = $true } catch {}; "
+            "$d.ShowNewFolderButton = $true; "
+            "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { "
+            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "  Write-Output $d.SelectedPath "
+            "}"
+        )
+        result = _run_picker_powershell(
+            ["powershell", "-NoProfile", "-Sta", "-Command", ps]
+        )
+        if result.returncode != 0 and not (result.stdout or "").strip() and modern_err:
+            raise HTTPException(500, modern_err)
+    return result
+
+
+def _pick_open_file_windows(filter_spec: str, title: str = "") -> subprocess.CompletedProcess:
+    title_ps = f"$d.Title = '{title}'; " if title else ""
+    ps = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        + _FILE_PICKER_OWNER_PS
+        + "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+        f"$d.Filter = '{filter_spec}'; "
+        "$d.Multiselect = $false; "
+        + title_ps
+        + "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { "
+        "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        "  Write-Output $d.FileName "
+        "}"
+    )
+    return _run_picker_powershell(
+        ["powershell", "-NoProfile", "-Sta", "-Command", ps]
+    )
+
+
+def _pick_path_or_file_windows() -> subprocess.CompletedProcess:
+    """Ask file vs folder, then open the matching native dialog."""
+    import tempfile
+
+    ps_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            suffix=".ps1",
+            delete=False,
+            encoding="utf-8-sig",
+        ) as tmp:
+            tmp.write(_PATH_PICKER_PS1)
+            ps_path = tmp.name
+        return _run_picker_powershell(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Sta",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                ps_path,
+            ]
+        )
+    finally:
+        if ps_path:
+            try:
+                Path(ps_path).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _finalize_pick_result(result: subprocess.CompletedProcess) -> dict:
     if result.returncode != 0 and result.stderr:
         err = result.stderr.strip()
         if err:
@@ -467,13 +767,44 @@ def _pick_path_dialog_windows(kind: str) -> dict:
     return {"path": path, "cancelled": False}
 
 
+def _pick_path_dialog_windows(kind: str) -> dict:
+    """Windows 原生对话框（便携版嵌入式 Python 无 tkinter）。
+
+    文件夹选择使用 Vista+ IFileOpenDialog（带左侧导航栏），
+    与资源管理器「打开」对话框同一套现代 UI。
+    """
+    if kind == "folder":
+        result = _pick_folder_windows()
+    elif kind == "path":
+        result = _pick_path_or_file_windows()
+    elif kind == "file":
+        result = _pick_open_file_windows("所有文件|*.*", "选择文件")
+    else:
+        result = _pick_open_file_windows(
+            "可执行文件|*.exe|快捷方式|*.lnk|所有文件|*.*",
+            "选择程序",
+        )
+    return _finalize_pick_result(result)
+
+
 def _pick_path_dialog_tkinter(kind: str) -> dict:
     """非 Windows 或开发环境：tkinter 文件/文件夹选择。"""
     if kind == "folder":
         script = (
-            "import tkinter as tk; from tkinter import filedialog; "
+            "import tkinter as tk; from tkinter import filedialog, messagebox; "
             "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
             "p=filedialog.askdirectory(); print(p or '')"
+        )
+    elif kind == "path":
+        script = (
+            "import tkinter as tk; from tkinter import filedialog, messagebox; "
+            "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True); "
+            "c=messagebox.askyesnocancel('启动程序 / 打开文件夹', "
+            "'是 = 选择程序文件\\n否 = 选择文件夹'); "
+            "p='' if c is None else ("
+            "filedialog.askopenfilename(filetypes=[('程序','*.exe *.lnk'),('所有文件','*.*')]) "
+            "if c else filedialog.askdirectory()"
+            "); print(p or '')"
         )
     elif kind == "file":
         script = (
@@ -493,8 +824,9 @@ def _pick_path_dialog_tkinter(kind: str) -> dict:
         )
 
     try:
-        result = subprocess.run(
+        result = win_process.run(
             [sys.executable, "-c", script],
+            ui=True,
             capture_output=True,
             text=True,
             timeout=120,
@@ -506,23 +838,13 @@ def _pick_path_dialog_tkinter(kind: str) -> dict:
     except Exception as e:
         raise HTTPException(500, f"无法打开选择对话框: {e}")
 
-    if result.returncode != 0 and result.stderr:
-        raise HTTPException(500, result.stderr.strip())
-
-    path = result.stdout.strip()
-    if not path:
-        return {"path": None, "cancelled": True}
-
-    if not Path(path).exists():
-        raise HTTPException(400, f"路径不存在: {path}")
-
-    return {"path": path, "cancelled": False}
+    return _finalize_pick_result(result)
 
 
 def pick_path_dialog(kind: str = "exe") -> dict:
     """Open native file/folder picker (Windows: PowerShell; others: tkinter)."""
     if not _pick_dialog_lock.acquire(blocking=False):
-        return {"path": None, "cancelled": True}
+        return {"path": None, "cancelled": True, "busy": True}
 
     try:
         if sys.platform == "win32":

@@ -21,7 +21,11 @@ if not exist "%MAIN%" (
 
 set "DEVTOOL_PACKAGED=1"
 if not defined DEVTOOL_DATA_DIR (
-  set "DEVTOOL_DATA_DIR=%LOCALAPPDATA%\DevTool\data"
+  if defined VELIS_STEAM_ID_64 (
+    set "DEVTOOL_DATA_DIR=%APPDATA%\Velis\%VELIS_STEAM_ID_64%\DevTool"
+  ) else (
+    set "DEVTOOL_DATA_DIR=%APPDATA%\Velis\Development\DevTool"
+  )
 )
 echo [DevTool] Data dir: %DEVTOOL_DATA_DIR%
 echo [DevTool] 启动后请访问 http://127.0.0.1:55555

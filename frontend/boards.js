@@ -5,7 +5,6 @@ let activeBoardId = null;
 let boardsRevision = '0';
 let boardsPageBound = false;
 let boardsPollTimer = null;
-let pendingDeleteBoardId = null;
 let editingCardId = null;
 let pendingNewCardNumber = null;
 let boardModalDirty = false;
@@ -1238,14 +1237,6 @@ function bindBoardsPageEvents() {
   document.getElementById('board-tab-add')?.addEventListener('click', () => addBoard());
   document.getElementById('board-columns-settings')?.addEventListener('click', () => openBoardColumnsModal());
   bindBoardViewPopoverEvents();
-
-  document.getElementById('board-delete-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    confirmDeleteBoard();
-  });
-  document.querySelectorAll('[data-close-board-delete]').forEach((el) => {
-    el.addEventListener('click', closeBoardDeleteModal);
-  });
 
   document.getElementById('board-card-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2486,57 +2477,35 @@ async function promptRenameBoard(boardId) {
   }
 }
 
-function openBoardDeleteModal(boardId) {
+async function deleteBoardById(boardId) {
   const board = boards.find((b) => b.id === boardId);
   if (!board) return;
-  pendingDeleteBoardId = boardId;
-  const hint = document.getElementById('board-delete-hint');
-  if (hint) {
-    hint.textContent = `将永久删除看板「${board.title || '未命名'}」及其全部卡片，无法恢复。`;
+  const title = board.title || '未命名';
+  if (!(await showConfirm(
+    `确定永久删除看板「${title}」及其全部卡片？此操作无法恢复。`,
+    { title: '删除看板', danger: true, confirmText: '永久删除' },
+  ))) {
+    return;
   }
-  const pwd = document.getElementById('board-delete-password');
-  const err = document.getElementById('board-delete-error');
-  if (pwd) pwd.value = '';
-  if (err) {
-    err.textContent = '';
-    err.classList.add('hidden');
-  }
-  document.getElementById('board-delete-modal')?.classList.remove('hidden');
-  pwd?.focus();
-}
-
-function closeBoardDeleteModal() {
-  pendingDeleteBoardId = null;
-  document.getElementById('board-delete-modal')?.classList.add('hidden');
-}
-
-async function confirmDeleteBoard() {
-  if (!pendingDeleteBoardId) return;
-  const password = document.getElementById('board-delete-password')?.value ?? '';
-  const errEl = document.getElementById('board-delete-error');
 
   try {
-    const result = await api(`/boards/${pendingDeleteBoardId}${boardsProjectQuery()}`, {
+    const result = await api(`/boards/${boardId}${boardsProjectQuery()}`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password, expected_revision: boardsRevision }),
+      body: JSON.stringify({ expected_revision: boardsRevision }),
     });
     if (result.revision != null) setBoardsRevision(result.revision);
-    boards = boards.filter((b) => b.id !== pendingDeleteBoardId);
-    if (activeBoardId === pendingDeleteBoardId) {
+    boards = boards.filter((b) => b.id !== boardId);
+    if (activeBoardId === boardId) {
       activeBoardId = boards[0]?.id || null;
       if (activeBoardId) saveActiveBoardId();
       loadBoardViewStateForBoard(activeBoardId);
     }
-    closeBoardDeleteModal();
     renderBoardTabs();
     renderKanban();
   } catch (e) {
     if (await handleBoardsConflict(e)) return;
-    if (errEl) {
-      errEl.textContent = e.message || '删除失败';
-      errEl.classList.remove('hidden');
-    }
+    await showAlert(e.message || '删除失败');
   }
 }
 
@@ -2979,7 +2948,7 @@ if (typeof registerAppContextHandler === 'function') {
       state: { boardId },
       onAction: (action, ctx) => {
         if (action === 'rename') promptRenameBoard(ctx.boardId);
-        if (action === 'delete') openBoardDeleteModal(ctx.boardId);
+        if (action === 'delete') void deleteBoardById(ctx.boardId);
       },
     };
   }, 61);

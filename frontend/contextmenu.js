@@ -186,7 +186,7 @@ function registerBuiltinContextHandlers() {
   }, 25);
 
   registerAppContextHandler((e) => {
-    const nav = e.target.closest('.nav-item[data-page], #sidebar-logo-btn');
+    const nav = e.target.closest('.nav-item[data-page]');
     if (!nav) return null;
     return { mirror: true };
   }, 5);

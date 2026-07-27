@@ -14,19 +14,14 @@ _NAV_PAGES = [
     {"id": "page:notes", "type": "page", "page": "notes", "title": "笔记"},
     {"id": "page:files", "type": "page", "page": "files", "title": "文件"},
     {"id": "page:code", "type": "page", "page": "code", "title": "Code"},
-    {"id": "page:vscode", "type": "page", "page": "vscode", "title": "VS Code"},
     {"id": "page:repos", "type": "page", "page": "repos", "title": "代码仓库"},
-    {"id": "page:chatgpt", "type": "page", "page": "chatgpt", "title": "ChatGPT"},
     {"id": "page:dbmgr", "type": "page", "page": "dbmgr", "title": "数据库管理"},
     {"id": "page:netassist", "type": "page", "page": "netassist", "title": "网络助手"},
     {"id": "page:everything", "type": "page", "page": "everything", "title": "Everything"},
-    {"id": "page:computer", "type": "page", "page": "computer", "title": "此电脑"},
-    {"id": "page:taskmgr", "type": "page", "page": "taskmgr", "title": "任务管理器"},
     {"id": "page:apps", "type": "page", "page": "apps", "title": "启动软件"},
     {"id": "page:terminal", "type": "page", "page": "terminal", "title": "终端"},
     {"id": "page:knowledge", "type": "page", "page": "knowledge", "title": "知识库"},
     {"id": "page:vault", "type": "page", "page": "vault", "title": "密码库"},
-    {"id": "page:gallery", "type": "page", "page": "gallery", "title": "图库"},
 ]
 
 
@@ -61,7 +56,9 @@ def global_search(query: str, limit: int = 30) -> list[dict[str, Any]]:
                 "page": nav["page"],
             })
 
-    projects = _load_json(user_dir / "projects.json", [])
+    import project_manager
+
+    projects = project_manager._load_projects()  # noqa: SLF001
     if isinstance(projects, list):
         for p in projects:
             name = p.get("name") or ""
@@ -88,7 +85,9 @@ def global_search(query: str, limit: int = 30) -> list[dict[str, Any]]:
                 "project_id": n.get("project_id"),
             })
 
-    knowledge_cfg = _load_json(user_dir / "knowledge.json", {"bases": []})
+    import knowledge_manager
+
+    knowledge_cfg = knowledge_manager._load()  # noqa: SLF001
     for base in knowledge_cfg.get("bases") or []:
         base_name = base.get("name") or ""
         base_path = Path(base.get("path") or "")

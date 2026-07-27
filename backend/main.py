@@ -24,24 +24,19 @@ import board_manager
 import app_config
 import cursor_util
 import cursor_agent
-import chatgpt_agent
 import knowledge_manager
 import user_guide
 import file_manager
 import file_preview
 import icon_util
 import system_stats
-import task_manager
 import dbmanager
 import system_tools
 import vault_manager
-import gallery_manager
 import user_manager
 import ui_state
 import netassist_manager
 import everything_search
-import vscode_server
-import vscode_theme
 import request_scope
 import lan_access
 import backup_manager
@@ -49,10 +44,8 @@ import search_service
 import data_layout
 import write_guard
 import locale_utils
-import central_client
-from central_client import CentralServerError
+import user_font
 from data_paths import DATA_DIR
-import presence_heartbeat
 from terminal_cwd import apply_cd_prefix
 from shell_exec import run_shell_command, describe_shell
 from terminal_pty import (
@@ -81,13 +74,11 @@ def _is_public_api(path: str, method: str) -> bool:
         return True
     if path == "/api/app-config" and method == "GET":
         return True
-    if path == "/api/users" and method in ("GET", "POST"):
+    if path == "/api/steam/session" and method == "POST":
         return True
-    if path == "/api/users/login" and method == "POST":
+    if path == "/api/users" and method == "GET":
         return True
-    if path == "/api/users/import" and method == "POST":
-        return True
-    if path.startswith("/api/central/") and method in ("GET", "POST"):
+    if path == "/api/steam/session" and method == "POST":
         return True
     return False
 
@@ -111,7 +102,6 @@ def _is_session_only_api(path: str, method: str) -> bool:
 user_manager.init(DATA_DIR)
 user_manager.migrate_legacy_data()
 cursor_agent.init(DATA_DIR)
-chatgpt_agent.init(DATA_DIR)
 
 app = FastAPI(title=app_config.get_app_name(), description="本地开发助手")
 
@@ -209,7 +199,6 @@ class BoardRename(BaseModel):
 
 
 class BoardDelete(BaseModel):
-    password: str = ""
     expected_revision: RevisionField = None
 
 
@@ -342,9 +331,6 @@ class CursorSessionClearBody(BaseModel):
     project_id: Optional[str] = None
 
 
-class ChatGptApiKeyBody(BaseModel):
-    api_key: str
-
 
 class ChatGptChatBody(BaseModel):
     message: str
@@ -369,14 +355,6 @@ class KnowledgeImportBody(BaseModel):
 class KnowledgeDeleteBody(BaseModel):
     password: str = ""
 
-
-class VscodeAppearanceBody(BaseModel):
-    theme: Optional[str] = None
-    wallpaper: Optional[bool] = None
-    surfaceOpacity: Optional[int] = None
-    fontSize: Optional[int] = None
-    fontFamily: Optional[str] = None
-    colors: Optional[dict[str, str]] = None
 
 
 class FileCreateBody(BaseModel):
@@ -438,7 +416,7 @@ class AppsReorder(BaseModel):
 
 
 class AppPickRequest(BaseModel):
-    kind: str = "exe"  # exe | folder | file
+    kind: str = "exe"  # exe | folder | file | path
 
 
 class VaultSetup(BaseModel):
@@ -480,19 +458,6 @@ class VaultReorderEntries(BaseModel):
 class UserCreate(BaseModel):
     name: str
     password: str
-
-
-class CentralRegisterRequest(BaseModel):
-    name: str
-    email: str
-    password: str
-
-
-class CentralRegisterConfirm(BaseModel):
-    name: str
-    email: str
-    password: str
-    code: str
 
 
 class UserUpdate(BaseModel):
@@ -546,34 +511,11 @@ class UserExport(BaseModel):
 class AccountDeletionRequest(BaseModel):
     password: str = ""
     vault_password: str = ""
-    gallery_password: str = ""
 
 
 class VaultVerifyPassword(BaseModel):
     master_password: str = ""
 
-
-class GallerySetup(BaseModel):
-    master_password: str
-
-
-class GalleryUnlock(BaseModel):
-    master_password: str
-
-
-class GalleryChangeMaster(BaseModel):
-    old_password: str
-    new_password: str
-
-
-class GalleryAlbumCreate(BaseModel):
-    name: str = ""
-    root_path: str
-
-
-class GalleryAlbumUpdate(BaseModel):
-    name: Optional[str] = None
-    root_path: Optional[str] = None
 
 
 class LanUnlock(BaseModel):
@@ -634,7 +576,7 @@ def health(request: Request):
         "status": "ok",
         "version": app_config.get_version(),
         "app_name": app_config.get_app_name(),
-        "features": ["git_repos", "vault", "gallery", "users", "user_export", "session_auth", "cursor_sdk_chat", "chatgpt", "knowledge", "lan_access", "backup", "search", "netassist", "everything", "taskmgr", "dbmgr", "vscode"],
+        "features": ["git_repos", "vault", "users", "user_export", "session_auth", "cursor_sdk_chat", "knowledge", "lan_access", "backup", "search", "netassist", "everything", "dbmgr"],
         "active_user": active,
         "requires_login": not user_id,
         "lan": lan_access.get_status(),
@@ -722,40 +664,6 @@ def system_stats_api():
     """本机硬件信息与资源占用（概览页）。"""
     return system_stats.get_system_stats()
 
-
-@app.get("/api/taskmgr/overview")
-def taskmgr_overview():
-    return task_manager.get_overview()
-
-
-@app.get("/api/taskmgr/processes")
-def taskmgr_processes(sort: str = Query("cpu")):
-    return task_manager.list_processes(sort=sort)
-
-
-@app.get("/api/taskmgr/performance")
-def taskmgr_performance():
-    return task_manager.get_performance()
-
-
-@app.get("/api/taskmgr/services")
-def taskmgr_services(limit: int = Query(500, ge=1, le=2000)):
-    return task_manager.list_services(limit=limit)
-
-
-@app.get("/api/taskmgr/startup")
-def taskmgr_startup(limit: int = Query(300, ge=1, le=1000)):
-    return task_manager.list_startup_items(limit=limit)
-
-
-@app.get("/api/taskmgr/users")
-def taskmgr_users():
-    return task_manager.list_users()
-
-
-@app.post("/api/taskmgr/processes/{pid}/terminate")
-def taskmgr_terminate_process(pid: int, force: bool = Query(False)):
-    return task_manager.terminate_process(pid, force=force)
 
 
 class DbConnectionBody(BaseModel):
@@ -1023,173 +931,87 @@ def delete_my_background(filename: str):
     return user_manager.delete_user_background(session_uid, filename)
 
 
+_FONT_MEDIA_TYPES = {
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+}
+
+
+@app.get("/api/fonts")
+def api_list_fonts():
+    return {"items": user_font.list_fonts(), "fontsDir": str(user_font.fonts_dir())}
+
+
+@app.post("/api/fonts/import")
+async def api_import_fonts(files: list[UploadFile] = File(...)):
+    if not files:
+        raise HTTPException(400, "未选择字体文件")
+    imported = []
+    errors = []
+    for upload in files:
+        name = upload.filename or "font.ttf"
+        try:
+            data = await upload.read()
+            imported.append(user_font.import_user_font_bytes(name, data))
+        except ValueError as exc:
+            errors.append(f"{name}: {exc}")
+        except OSError as exc:
+            errors.append(f"{name}: {exc}")
+    if not imported:
+        raise HTTPException(400, "\n".join(errors) or "导入失败")
+    return {"items": imported, "errors": errors}
+
+
+@app.get("/api/fonts/file")
+def api_font_file(id: str = Query(..., min_length=1)):
+    try:
+        path = user_font.resolve_font_file(id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    media_type = _FONT_MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+@app.delete("/api/fonts")
+def api_delete_font(id: str = Query(..., min_length=1)):
+    try:
+        user_font.delete_user_font(id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except OSError as exc:
+        raise HTTPException(500, str(exc))
+    return {"ok": True}
+
+
 @app.post("/api/users")
 def create_user(body: UserCreate, request: Request):
-    raise HTTPException(400, "请使用邮箱注册账户")
+    raise HTTPException(410, "已改为 Steam 单用户模式，请通过 Velis 启动 DevTool")
 
 
-@app.get("/api/central/status")
-async def central_status():
-    return await central_client.get_status()
-
-
-@app.get("/api/central/nickname/check")
-async def central_nickname_check(name: str = ""):
-    name = (name or "").strip()
-    if not name:
-        raise HTTPException(400, "请输入昵称")
-    user_manager.check_online_nickname_for_register(name)
-    try:
-        await central_client.check_nickname(name)
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
-    return {"available": True}
-
-
-@app.get("/api/central/email/check")
-async def central_email_check(email: str = ""):
-    email = (email or "").strip()
-    if not email:
-        raise HTTPException(400, "请输入邮箱")
-    try:
-        await central_client.check_email(email)
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
-    await user_manager.reconcile_stale_online_bindings(email)
-    return {"available": True}
-
-
-@app.post("/api/central/register/request")
-async def central_register_request(body: CentralRegisterRequest):
-    try:
-        await central_client.check_email(body.email)
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
-    await user_manager.reconcile_stale_online_bindings(body.email)
-    try:
-        return await central_client.register_request(body.email, body.name, body.password)
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
-
-
-@app.post("/api/central/register/confirm")
-async def central_register_confirm(body: CentralRegisterConfirm, request: Request):
-    try:
-        central_res = await central_client.register_confirm(body.email, body.code)
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
-
-    central_user = central_res.get("user") or {}
-    central_id = central_user.get("id")
-    if not central_id:
-        raise HTTPException(502, "中心服务器未返回用户 ID")
-
-    await user_manager.reconcile_stale_online_bindings(
-        body.email,
-        central_user_id=central_id,
-    )
-
+@app.post("/api/steam/session")
+async def steam_session(request: Request):
+    """Velis 注入 Steam 身份 + 鉴权文件后自动建立本机会话。"""
     locale, _ = locale_utils.detect_locale_from_request(request)
-    result = user_manager.create_online_user(
-        body.name,
-        body.password,
-        email=body.email,
-        central_user_id=central_id,
-        default_locale=locale,
-    )
-    try:
-        await presence_heartbeat.send_heartbeats_for_data_dir(DATA_DIR)
-    except Exception:
-        pass
-    return result
-
-
-@app.get("/api/central/notifications")
-async def central_notifications():
-    try:
-        return await central_client.get_notifications()
-    except CentralServerError:
-        return {"update": {}, "announcements": []}
-
-
-@app.get("/api/central/presence/me")
-async def central_presence_me(request: Request):
-    token = _session_token_from_request(request)
-    session_uid = user_manager.validate_session_token(token)
-    user = user_manager.require_online_user(session_uid)
-    try:
-        return await central_client.get_presence_for_user(
-            user_id=user.get("central_user_id") or "",
-            email=user.get("email") or "",
-        )
-    except CentralServerError:
-        return {
-            "presence_status": "offline",
-            "usage_time_text": "—",
-            "reachable": False,
-        }
-
-
-class FeedbackSubmitBody(BaseModel):
-    message: str = ""
-
-
-def _feedback_sender_id(user: dict) -> str:
-    return (user.get("central_user_id") or user.get("id") or "").strip()
+    return user_manager.bootstrap_steam_session(default_locale=locale)
 
 
 @app.get("/api/feedback/status")
-async def feedback_status(request: Request):
-    token = _session_token_from_request(request)
-    session_uid = user_manager.validate_session_token(token)
-    user = user_manager.get_public_user_by_id(session_uid)
-    if not user:
-        raise HTTPException(404, "账号不存在")
-    sender_id = _feedback_sender_id(user)
-    try:
-        return await central_client.get_feedback_status(sender_id)
-    except CentralServerError:
-        return {"daily_limit": 0, "remaining": 0, "unavailable": True}
+async def feedback_status():
+    return {"daily_limit": 0, "remaining": 0, "unavailable": True, "enabled": False}
 
 
 @app.post("/api/feedback")
-async def feedback_send(body: FeedbackSubmitBody, request: Request):
-    token = _session_token_from_request(request)
-    session_uid = user_manager.validate_session_token(token)
-    user = user_manager.get_public_user_by_id(session_uid)
-    if not user:
-        raise HTTPException(404, "账号不存在")
-    message = (body.message or "").strip()
-    if not message:
-        raise HTTPException(400, "反馈内容不能为空")
-    sender_id = _feedback_sender_id(user)
-    try:
-        return await central_client.send_feedback(
-            sender_id=sender_id,
-            sender_name=user.get("name") or "",
-            sender_email=user.get("email") or "",
-            message=message,
-        )
-    except CentralServerError as exc:
-        central_client.raise_http(exc)
+async def feedback_send():
+    raise HTTPException(410, "反馈通道已移除")
 
 
 @app.post("/api/users/login")
 async def login_user(body: UserLogin, request: Request):
-    locale, _ = locale_utils.detect_locale_from_request(request)
-    result = await user_manager.login_user(
-        body.user_id,
-        body.password,
-        revoke_token=body.revoke_token,
-        revoke_others=body.revoke_other_sessions,
-        user_name=body.user_name,
-        default_locale=locale,
-    )
-    try:
-        await presence_heartbeat.send_heartbeats_for_data_dir(DATA_DIR)
-    except Exception:
-        pass
-    return result
+    raise HTTPException(410, "已改为 Steam 单用户模式，请通过 Velis 启动 DevTool")
 
 
 @app.post("/api/users/logout")
@@ -1267,7 +1089,6 @@ async def delete_my_account(body: AccountDeletionRequest):
         session_uid,
         body.password,
         body.vault_password,
-        body.gallery_password,
     )
 
 
@@ -1306,8 +1127,8 @@ def remove_user(user_id: str, password: str = ""):
 
 @app.post("/api/pick")
 def pick_system_path(body: AppPickRequest):
-    if body.kind not in ("exe", "folder", "file"):
-        raise HTTPException(400, "kind 必须是 exe、folder 或 file")
+    if body.kind not in ("exe", "folder", "file", "path"):
+        raise HTTPException(400, "kind 必须是 exe、folder、file 或 path")
     return app_manager.pick_path_dialog(body.kind)
 
 
@@ -1615,57 +1436,6 @@ async def netassist_websocket(
         request_scope.clear_user()
 
 
-def _resolve_vscode_workspace() -> Optional[str]:
-    project = project_manager.get_active_project()
-    if not project:
-        return None
-    return project_manager.ensure_project_workspace(project["id"])
-
-
-_VSCODE_APPEARANCE_HEADER = "X-DevTool-Vscode-Appearance"
-
-
-def _apply_vscode_appearance_header(request: Request) -> bool:
-    raw = request.headers.get(_VSCODE_APPEARANCE_HEADER)
-    if not raw:
-        return False
-    try:
-        payload = json.loads(raw)
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return False
-    if not isinstance(payload, dict):
-        return False
-    vscode_theme.sync_appearance(payload)
-    return True
-
-
-@app.get("/api/vscode/status")
-def vscode_status(
-    request: Request,
-    ensure: bool = Query(False, description="未运行时尝试启动 VS Code 服务"),
-    auto_start: bool = Query(True, description="进入页面时自动启动"),
-):
-    if not _apply_vscode_appearance_header(request) and ensure:
-        vscode_theme.sync_appearance()
-    workspace = _resolve_vscode_workspace()
-    return vscode_server.get_status(workspace=workspace, ensure=ensure, auto_start=auto_start)
-
-
-@app.post("/api/vscode/start")
-def vscode_start():
-    workspace = _resolve_vscode_workspace()
-    return vscode_server.ensure_started(workspace)
-
-
-@app.post("/api/vscode/stop")
-def vscode_stop():
-    return vscode_server.stop()
-
-
-@app.post("/api/vscode/sync-appearance")
-def vscode_sync_appearance(body: VscodeAppearanceBody):
-    return vscode_theme.sync_appearance(body.model_dump(exclude_none=True))
-
 
 @app.get("/api/everything/status")
 def everything_status(
@@ -1703,10 +1473,6 @@ def everything_search_api(
         auto_start=auto_start,
     )
 
-
-@app.get("/api/computer")
-def computer_browse(path: str = ""):
-    return file_manager.browse_computer(path)
 
 
 @app.get("/api/files")
@@ -1953,45 +1719,9 @@ def cursor_chat_attachment(body: CursorChatAttachmentBody):
     return cursor_agent.save_chat_attachment(body.filename, raw, body.cwd)
 
 
-# --- ChatGPT (OpenAI) ---
-
-@app.get("/api/chatgpt/account")
-def chatgpt_account():
-    return chatgpt_agent.get_account_status()
 
 
-@app.put("/api/chatgpt/api-key")
-def chatgpt_set_api_key(body: ChatGptApiKeyBody):
-    return chatgpt_agent.set_api_key(body.api_key)
 
-
-@app.delete("/api/chatgpt/api-key")
-def chatgpt_disconnect():
-    return chatgpt_agent.disconnect()
-
-
-@app.get("/api/chatgpt/models")
-def chatgpt_models():
-    return chatgpt_agent.list_models()
-
-
-@app.post("/api/chatgpt/chat")
-def chatgpt_chat(body: ChatGptChatBody):
-    stream = chatgpt_agent.stream_chat_sse(
-        body.message,
-        body.history,
-        body.model,
-        body.new_session,
-    )
-    return StreamingResponse(
-        iterate_in_threadpool(stream),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
 
 
 # --- Knowledge bases (user-global) ---
@@ -2193,19 +1923,15 @@ def rename_board(board_id: str, body: BoardRename, project_id: Optional[str] = N
 @app.delete("/api/boards/{board_id}")
 def delete_board(
     board_id: str,
-    body: BoardDelete,
+    body: Optional[BoardDelete] = None,
     project_id: Optional[str] = None,
 ):
     pid = _require_project_id(project_id)
-    session_uid = request_scope.get_user_id()
-    if not session_uid:
-        raise HTTPException(401, "请先登录")
+    payload = body or BoardDelete()
     return board_manager.delete_board(
         pid,
         board_id,
-        body.password,
-        session_uid,
-        body.expected_revision,
+        payload.expected_revision,
     )
 
 
@@ -2583,22 +2309,7 @@ def legacy_repo_commit(project_id: str, body: RepoCommit):
 
 # --- Apps / Software launcher ---
 
-@app.get("/api/chatgpt/history")
-def chatgpt_get_history():
-    return {"messages": chatgpt_agent.get_history()}
 
-
-@app.put("/api/chatgpt/history")
-def chatgpt_put_history(body: dict[str, Any]):
-    messages = body.get("messages")
-    if not isinstance(messages, list):
-        raise HTTPException(400, "messages 必须是数组")
-    return chatgpt_agent.save_history(messages)
-
-
-@app.put("/api/chatgpt/model")
-def chatgpt_set_model(body: dict[str, Any]):
-    return chatgpt_agent.set_model(str(body.get("model") or ""))
 
 
 @app.get("/api/apps")
@@ -2652,8 +2363,8 @@ def rescan_installed_apps():
 
 @app.post("/api/apps/pick")
 def pick_app_path(body: AppPickRequest):
-    if body.kind not in ("exe", "folder", "file"):
-        raise HTTPException(400, "kind 必须是 exe、folder 或 file")
+    if body.kind not in ("exe", "folder", "file", "path"):
+        raise HTTPException(400, "kind 必须是 exe、folder、file 或 path")
     return app_manager.pick_path_dialog(body.kind)
 
 
@@ -2758,72 +2469,6 @@ def vault_change_master(body: VaultChangeMaster, token: str = Header(alias="X-Va
     return vault_manager.change_master_password(token, body.old_password, body.new_password)
 
 
-# --- Image gallery (global, encrypted config) ---
-
-
-@app.get("/api/gallery/status")
-def gallery_status(x_gallery_token: Optional[str] = Header(None, alias="X-Gallery-Token")):
-    return gallery_manager.get_status(x_gallery_token)
-
-
-@app.post("/api/gallery/verify-password")
-def gallery_verify_password(body: GalleryUnlock):
-    return gallery_manager.verify_master_password(body.master_password)
-
-
-@app.post("/api/gallery/setup")
-def gallery_setup(body: GallerySetup):
-    return gallery_manager.setup(body.master_password)
-
-
-@app.post("/api/gallery/unlock")
-def gallery_unlock(body: GalleryUnlock):
-    return gallery_manager.unlock(body.master_password)
-
-
-@app.post("/api/gallery/lock")
-def gallery_lock(token: str = Header(alias="X-Gallery-Token")):
-    return gallery_manager.lock(token)
-
-
-@app.post("/api/gallery/change-master")
-def gallery_change_master(body: GalleryChangeMaster, token: str = Header(alias="X-Gallery-Token")):
-    return gallery_manager.change_master_password(token, body.old_password, body.new_password)
-
-
-@app.get("/api/gallery/albums")
-def gallery_list_albums(token: str = Header(alias="X-Gallery-Token")):
-    return {"albums": gallery_manager.list_albums(token)}
-
-
-@app.post("/api/gallery/albums")
-def gallery_create_album(body: GalleryAlbumCreate, token: str = Header(alias="X-Gallery-Token")):
-    return gallery_manager.create_album(token, body.model_dump())
-
-
-@app.put("/api/gallery/albums/{album_id}")
-def gallery_update_album(album_id: str, body: GalleryAlbumUpdate, token: str = Header(alias="X-Gallery-Token")):
-    return gallery_manager.update_album(token, album_id, body.model_dump(exclude_unset=True))
-
-
-@app.delete("/api/gallery/albums/{album_id}")
-def gallery_delete_album(album_id: str, token: str = Header(alias="X-Gallery-Token")):
-    return gallery_manager.delete_album(token, album_id)
-
-
-@app.post("/api/gallery/albums/{album_id}/rescan")
-def gallery_rescan_album(album_id: str, token: str = Header(alias="X-Gallery-Token")):
-    return gallery_manager.rescan_album(token, album_id)
-
-
-@app.get("/api/gallery/browse")
-def gallery_browse(
-    album_id: str,
-    path: str = "",
-    token: str = Header(alias="X-Gallery-Token"),
-):
-    return gallery_manager.browse_album(token, album_id, path)
-
 
 # Serve frontend
 if FRONTEND_DIR.exists():
@@ -2859,10 +2504,6 @@ if __name__ == "__main__":
         new_lan_pin = lan_access.regenerate_pin()
     backup_manager.start_scheduler(DATA_DIR)
     user_manager.start_deletion_scheduler(DATA_DIR)
-    from central_config import CENTRAL_BACKGROUND_HEARTBEAT
-
-    if CENTRAL_BACKGROUND_HEARTBEAT:
-        presence_heartbeat.start_scheduler(DATA_DIR)
 
     stopped: list[int] = []
     for p in dict.fromkeys([PORT, *LEGACY_PORTS]):

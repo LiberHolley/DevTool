@@ -1,14 +1,13 @@
-"""Per-user UI state persisted in data/users/{id}/ui_state.json."""
+"""Per-user UI state persisted in SQLite (legacy ui_state.json migrated)."""
 
 import copy
-import json
-from pathlib import Path
 from typing import Any, Optional
 
-from request_scope import get_user_data_dir
+from request_scope import get_user_id
+
+import db
 
 _STATE_VERSION = 1
-_STATE_NAME = "ui_state.json"
 
 # Default main-nav order for new users (liber account layout).
 DEFAULT_SIDEBAR_NAV_ORDER = [
@@ -22,10 +21,6 @@ DEFAULT_SIDEBAR_NAV_ORDER = [
 ]
 
 
-def _state_path() -> Path:
-    return get_user_data_dir() / _STATE_NAME
-
-
 def _default_state() -> dict[str, Any]:
     return {
         "version": _STATE_VERSION,
@@ -37,31 +32,21 @@ def _default_state() -> dict[str, Any]:
 
 
 def _load_raw() -> dict[str, Any]:
-    path = _state_path()
-    if not path.is_file():
+    data = db.get_document(get_user_id(), "ui_state", default=None)
+    if not isinstance(data, dict):
         return _default_state()
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
-            return _default_state()
-        data.setdefault("version", _STATE_VERSION)
-        data.setdefault("global", {})
-        data.setdefault("projects", {})
-        if not isinstance(data["global"], dict):
-            data["global"] = {}
-        if not isinstance(data["projects"], dict):
-            data["projects"] = {}
-        return data
-    except (json.JSONDecodeError, OSError):
-        return _default_state()
+    data.setdefault("version", _STATE_VERSION)
+    data.setdefault("global", {})
+    data.setdefault("projects", {})
+    if not isinstance(data["global"], dict):
+        data["global"] = {}
+    if not isinstance(data["projects"], dict):
+        data["projects"] = {}
+    return data
 
 
 def _save_raw(data: dict[str, Any]) -> None:
-    path = _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    db.put_document(get_user_id(), "ui_state", data)
 
 
 def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:

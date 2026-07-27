@@ -7,6 +7,8 @@ import re
 import shutil
 import sqlite3
 import subprocess
+
+import win_process
 import time
 import uuid
 from datetime import datetime, timezone
@@ -74,15 +76,59 @@ def _backups_root() -> Path:
 
 
 def _load_json(path: Path, default: Any) -> Any:
+    # Prefer SQLite document store for known config paths.
+    try:
+        import db
+        from request_scope import get_user_id
+
+        kind_map = {
+            "db_connections.json": "db_connections",
+            "db_query_history.json": "db_query_history",
+        }
+        kind = kind_map.get(path.name)
+        if kind:
+            data = db.get_document(get_user_id(), kind, default=None)
+            if data is not None:
+                return data
+    except Exception:
+        pass
     if not path.is_file():
         return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            import db
+            from request_scope import get_user_id
+
+            kind_map = {
+                "db_connections.json": "db_connections",
+                "db_query_history.json": "db_query_history",
+            }
+            kind = kind_map.get(path.name)
+            if kind is not None:
+                db.put_document(get_user_id(), kind, data)
+        except Exception:
+            pass
+        return data
     except (json.JSONDecodeError, OSError):
         return default
 
 
 def _save_json(path: Path, data: Any) -> None:
+    try:
+        import db
+        from request_scope import get_user_id
+
+        kind_map = {
+            "db_connections.json": "db_connections",
+            "db_query_history.json": "db_query_history",
+        }
+        kind = kind_map.get(path.name)
+        if kind:
+            db.put_document(get_user_id(), kind, data)
+            return
+    except Exception:
+        pass
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -828,7 +874,7 @@ def _run_dump(cmd: list[str], dest: Path, env: Optional[dict[str, str]] = None, 
     if env:
         merged_env.update({k: v for k, v in env.items() if v is not None})
     if shell:
-        proc = subprocess.run(
+        proc = win_process.run(
             cmd,
             capture_output=True,
             text=True,
@@ -843,7 +889,7 @@ def _run_dump(cmd: list[str], dest: Path, env: Optional[dict[str, str]] = None, 
         if exe == "mysqldump" and not dest.is_file():
             dest.write_text(proc.stdout, encoding="utf-8")
     else:
-        proc = subprocess.run(
+        proc = win_process.run(
             cmd,
             capture_output=True,
             text=True,
@@ -948,7 +994,7 @@ def _run_restore_pipe(cmd: list[str], src: Path, env: Optional[dict[str, str]] =
     merged_env = os.environ.copy()
     if env:
         merged_env.update({k: v for k, v in env.items() if v is not None})
-    proc = subprocess.run(
+    proc = win_process.run(
         cmd,
         input=src.read_text(encoding="utf-8", errors="replace"),
         capture_output=True,

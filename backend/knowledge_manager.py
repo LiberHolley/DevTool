@@ -84,6 +84,13 @@ def is_managed_knowledge_path(path: str | Path) -> bool:
 
 
 def _load() -> dict[str, Any]:
+    import db
+    from request_scope import get_user_id
+
+    data = db.get_document(get_user_id(), "knowledge", default=None)
+    if isinstance(data, dict):
+        data.setdefault("bases", [])
+        return data
     path = _config_path()
     if not path.is_file():
         return {"bases": []}
@@ -92,15 +99,17 @@ def _load() -> dict[str, Any]:
         if not isinstance(data, dict):
             return {"bases": []}
         data.setdefault("bases", [])
+        db.put_document(get_user_id(), "knowledge", data)
         return data
     except (json.JSONDecodeError, OSError):
         return {"bases": []}
 
 
 def _save(data: dict[str, Any]) -> None:
-    path = _config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    import db
+    from request_scope import get_user_id
+
+    db.put_document(get_user_id(), "knowledge", data)
 
 
 def _find_base(data: dict[str, Any], base_id: str) -> Optional[dict[str, Any]]:

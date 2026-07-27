@@ -8,10 +8,11 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from request_scope import get_user_data_dir
+from request_scope import get_user_data_dir, get_user_id
 
 import board_manager
 import data_layout
+import db
 
 DEFAULT_CONFIG = {
     "git_path": "",
@@ -45,23 +46,25 @@ def ensure_user_ready() -> None:
 
 
 def _load_projects() -> list[dict]:
-    path = _projects_file()
-    if not path.is_file():
-        return []
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
-    except (json.JSONDecodeError, OSError):
-        return []
+    scope = get_user_id()
+    data = db.get_document(scope, "projects", default=None)
+    if data is None:
+        path = _projects_file()
+        if path.is_file():
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                data = []
+            if isinstance(data, list):
+                db.put_document(scope, "projects", data)
+        else:
+            data = []
+    return data if isinstance(data, list) else []
 
 
 def _save_projects(projects: list[dict]) -> None:
-    path = _projects_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(projects, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    db.put_document(get_user_id(), "projects", projects)
 
 
 def _load_settings() -> dict:
