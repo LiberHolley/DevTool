@@ -11,6 +11,8 @@ WebView2Loader.dll
 Microsoft.Web.WebView2*.dll
 runtimes/
 packaging/launcher/out/
+packaging/launcher/bin/
+packaging/launcher/obj/
 vscode/*
 !vscode/README.txt
 packaging/.cache/
