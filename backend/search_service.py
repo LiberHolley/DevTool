@@ -61,7 +61,9 @@ def global_search(query: str, limit: int = 30) -> list[dict[str, Any]]:
                 "page": nav["page"],
             })
 
-    projects = _load_json(user_dir / "projects.json", [])
+    import project_manager
+
+    projects = project_manager._load_projects()  # noqa: SLF001
     if isinstance(projects, list):
         for p in projects:
             name = p.get("name") or ""
@@ -88,7 +90,9 @@ def global_search(query: str, limit: int = 30) -> list[dict[str, Any]]:
                 "project_id": n.get("project_id"),
             })
 
-    knowledge_cfg = _load_json(user_dir / "knowledge.json", {"bases": []})
+    import knowledge_manager
+
+    knowledge_cfg = knowledge_manager._load()  # noqa: SLF001
     for base in knowledge_cfg.get("bases") or []:
         base_name = base.get("name") or ""
         base_path = Path(base.get("path") or "")
