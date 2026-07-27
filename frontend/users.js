@@ -13,7 +13,6 @@ let userExportBound = false;
 let userExportProjects = [];
 let userDeleteBound = false;
 let userDeleteVaultInitialized = false;
-let userDeleteGalleryInitialized = false;
 
 let pendingOnlineRegister = null;
 
@@ -353,12 +352,20 @@ function showFieldMsg(elId, message, type = 'error') {
 }
 
 function setSidebarUserName(name) {
-  const label = document.getElementById('sidebar-user-name');
-  const btn = document.getElementById('sidebar-user-btn');
-  if (label) label.textContent = name || '—';
-  if (btn) {
-    btn.title = name ? t('sidebar.userTitle', { name }) : t('sidebar.openSettings');
-  }
+  const labels = [
+    document.getElementById('sidebar-user-name'),
+    document.getElementById('title-user-name'),
+  ];
+  labels.forEach((label) => {
+    if (label) label.textContent = name || '—';
+  });
+  const title = name ? t('sidebar.userTitle', { name }) : t('sidebar.openSettings');
+  ['sidebar-user-btn', 'title-user-btn'].forEach((id) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+  });
   if (typeof setActiveUserName === 'function') setActiveUserName(name);
   if (typeof renderChatGptMessages === 'function') renderChatGptMessages();
   if (typeof renderCursorChatMessages === 'function') renderCursorChatMessages();
@@ -427,7 +434,7 @@ async function loadAvatarIntoImg(imgEl, userId, force = false) {
     if (isSettings) {
       showAvatarImgFallback(imgEl, fallbackEl);
     } else {
-      const iconWrap = imgEl.closest('.sidebar-user-icon');
+      const iconWrap = imgEl.closest('.user-avatar-host');
       if (iconWrap) iconWrap.innerHTML = SIDEBAR_USER_ICON_SVG;
     }
     return false;
@@ -435,15 +442,15 @@ async function loadAvatarIntoImg(imgEl, userId, force = false) {
 }
 
 function updateSidebarUserIcon(userId, hasAvatar) {
-  const iconWrap = document.querySelector('.sidebar-user-icon');
-  if (!iconWrap) return;
-  if (hasAvatar && userId) {
-    iconWrap.innerHTML = `<img alt="" class="sidebar-user-avatar-img" data-user-avatar-id="${escapeAttr(userId)}">`;
-    const img = iconWrap.querySelector('img');
-    if (img) loadAvatarIntoImg(img, userId, true);
-  } else {
-    iconWrap.innerHTML = SIDEBAR_USER_ICON_SVG;
-  }
+  document.querySelectorAll('.user-avatar-host').forEach((iconWrap) => {
+    if (hasAvatar && userId) {
+      iconWrap.innerHTML = `<img alt="" class="sidebar-user-avatar-img" data-user-avatar-id="${escapeAttr(userId)}">`;
+      const img = iconWrap.querySelector('img');
+      if (img) loadAvatarIntoImg(img, userId, true);
+    } else {
+      iconWrap.innerHTML = SIDEBAR_USER_ICON_SVG;
+    }
+  });
 }
 
 function updateSettingsAvatarPreview(userId, hasAvatar) {
@@ -722,13 +729,11 @@ function bindAvatarUpload() {
   bindAvatarCropModal();
 }
 
-function showUserGate(defaultTab = 'login') {
+function showUserGate(_defaultTab = 'login') {
   const gate = document.getElementById('user-gate');
   const app = document.querySelector('.app');
   if (gate) gate.classList.remove('hidden');
   if (app) app.classList.add('user-gate-hidden');
-  switchGateTab(defaultTab);
-  refreshGateCentralStatus();
 }
 
 function stopGateCentralStatusPolling() {
@@ -791,20 +796,9 @@ function updateGateCentralUi(status) {
 }
 
 async function refreshGateCentralStatus() {
-  const logEl = document.getElementById('user-gate-central-log');
-  if (logEl && gateCentralReachable === null) {
-    renderGateCentralLog('pending', typeof t === 'function'
-      ? t('gate.centralChecking', '正在检测中心服务器…')
-      : '正在检测中心服务器…');
-  }
-  try {
-    const status = await api('/central/status');
-    updateGateCentralUi(status);
-    return status;
-  } catch (err) {
-    updateGateCentralUi({ reachable: false });
-    return { reachable: false };
-  }
+  // Center server removed — Velis entitlement only.
+  gateCentralReachable = false;
+  return { reachable: false };
 }
 
 function clearGateLoginPassword() {
@@ -928,12 +922,8 @@ function hideUserGate() {
   stopGateCentralStatusPolling();
   const gate = document.getElementById('user-gate');
   const app = document.querySelector('.app');
-  const pwdGate = document.getElementById('user-password-gate');
   if (gate) gate.classList.add('hidden');
-  // 仅当强制设密门控未显示时，才恢复主界面（原逻辑写反会导致登录后黑屏）
-  if (app && pwdGate?.classList.contains('hidden')) {
-    app.classList.remove('user-gate-hidden');
-  }
+  if (app) app.classList.remove('user-gate-hidden');
 }
 
 function showSetPasswordGate(user) {
@@ -1029,32 +1019,21 @@ function bindSetPasswordEvents() {
 
 async function afterAuth(res) {
   applyAuthResponse(res);
+  // Steam / Velis：不强制设密门控
+  if (res?.steam || res?.user?.account_type === 'steam' || res?.user?.is_steam) {
+    await enterUserSession(res?.user || res);
+    return;
+  }
   const user = res?.user;
-  if (res?.must_set_password || user && !user.has_password) {
+  if (res?.must_set_password || (user && !user.has_password)) {
     showSetPasswordGate(user);
     return;
   }
   await enterUserSession(user);
 }
 
-function switchGateTab(tab) {
-  document.querySelectorAll('.user-gate-tab').forEach(btn => {
-    if (btn.classList.contains('hidden')) {
-      btn.classList.remove('active');
-      return;
-    }
-    btn.classList.toggle('active', btn.dataset.gateTab === tab);
-  });
-  document.getElementById('user-gate-login').classList.toggle('hidden', tab !== 'login');
-  document.getElementById('user-gate-create').classList.toggle('hidden', tab !== 'create');
-  if (tab === 'login') {
-    fillGateLoginNameFromLastUser();
-    clearGateLoginPassword();
-  }
-  if (tab === 'create') {
-    resetOnlineRegisterFlow();
-    refreshGateCentralStatus();
-  }
+function switchGateTab(_tab) {
+  // Login/register tabs removed.
 }
 
 function resetOnlineRegisterFlow() {
@@ -1269,7 +1248,6 @@ async function enterUserSession(userHint) {
   if (typeof loadSidebarUser === 'function') await loadSidebarUser();
   if (typeof checkHealth === 'function') checkHealth();
   if (typeof refreshVaultStatus === 'function') refreshVaultStatus();
-  if (typeof refreshGalleryStatus === 'function') refreshGalleryStatus();
   if (typeof loadFeedbackStatus === 'function') loadFeedbackStatus();
   markUserSessionReady();
 }
@@ -1291,134 +1269,33 @@ async function initUserGate() {
   if (userGateInitialized) return;
   userGateInitialized = true;
 
-  bindUserGateEvents();
-  bindOnlineVerifyModal();
-
-  // 未验证前先显示门控，避免主界面短暂可操作
-  showUserGate('login');
-
-  const token = getSessionToken();
-  if (token) {
-    try {
-      const user = await api('/users/me');
-      if (user?.id && typeof setActiveUserId === 'function') setActiveUserId(user.id);
-      if (user?.name && typeof setActiveUserName === 'function') setActiveUserName(user.name);
-      if (!user.has_password) {
-        hideUserGate();
-        showSetPasswordGate(user);
-        return;
-      }
-      await enterUserSession(user);
-      return;
-    } catch {
-      setSessionToken(null);
-    }
+  // Steam / Velis 单用户：校验鉴权文件后自动建会话，无登录页。
+  showUserGate();
+  const logEl = document.getElementById('user-gate-central-log');
+  if (logEl) {
+    logEl.className = 'user-gate-central-log user-gate-central-log-pending';
+    logEl.textContent = typeof t === 'function'
+      ? t('gate.steamBooting', '正在验证 Velis 授权并建立会话…')
+      : '正在验证 Velis 授权并建立会话…';
   }
-
   try {
-    let health = null;
-    try {
-      const res = await fetch(`${API}/health`);
-      if (res.ok) health = await res.json();
-    } catch {
-      /* ignore */
-    }
-
-    gateIsLocalAccess = typeof isLocalGateAccess === 'function'
-      ? isLocalGateAccess(health)
-      : true;
-
-    let users = [];
-    if (gateIsLocalAccess) {
-      const data = await api('/users');
-      users = data.users || [];
-    } else {
-      users = typeof getDeviceLoginUsers === 'function' ? getDeviceLoginUsers() : [];
-    }
-
-    updateGateForUserList(users, gateIsLocalAccess);
-    if (typeof initGateLocaleFromServer === 'function') {
-      await initGateLocaleFromServer();
-    }
-    showUserGate('login');
+    const res = await api('/steam/session', { method: 'POST' });
+    applyAuthResponse(res);
+    await enterUserSession(res?.user || res);
   } catch (e) {
-    console.error('初始化账号门控失败:', e);
-    showUserGate('login');
+    console.error('Steam 会话初始化失败:', e);
+    if (logEl) {
+      logEl.className = 'user-gate-central-log user-gate-central-log-warn';
+      logEl.textContent = e?.message
+        || (typeof t === 'function'
+          ? t('gate.steamBootFailed', '未找到 Velis 授权，请先在 Velis 中启用 DevTool DLC 并启动。')
+          : '未找到 Velis 授权，请先在 Velis 中启用 DevTool DLC 并启动。');
+    }
   }
 }
 
 function bindUserGateEvents() {
-  if (gateBound) return;
-  gateBound = true;
-
-  document.querySelectorAll('.user-gate-tab').forEach(btn => {
-    btn.addEventListener('click', () => switchGateTab(btn.dataset.gateTab));
-  });
-
-  document.getElementById('user-gate-login-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const nameInput = getGateLoginNameValue();
-    const password = document.getElementById('user-gate-login-password').value;
-    showGateError('user-gate-login-error', '');
-
-    const resolved = resolveGateLoginUserId(nameInput);
-    if (resolved.error) {
-      showGateError('user-gate-login-error', resolved.error);
-      return;
-    }
-
-    const loginBody = {
-      password,
-      revoke_token: getSessionToken(),
-      revoke_other_sessions: document.getElementById('user-gate-login-revoke-others')?.checked || false,
-    };
-    if (gateIsLocalAccess && resolved.userId) {
-      loginBody.user_id = resolved.userId;
-    } else if (resolved.userId) {
-      loginBody.user_id = resolved.userId;
-    } else {
-      loginBody.user_name = resolved.userName || nameInput;
-    }
-
-    try {
-      const res = await api('/users/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(loginBody),
-      });
-      applyAuthResponse(res);
-      await afterAuth(res);
-    } catch (err) {
-      showGateError('user-gate-login-error', err.message);
-    }
-  });
-
-  document.getElementById('user-gate-create-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (gateCentralReachable === false) {
-      showGateError('user-gate-create-error', typeof t === 'function'
-        ? t('gate.registerRequiresCentral', '注册需要中心服务器在线，请先启动中心服务器。')
-        : '注册需要中心服务器在线，请先启动中心服务器。');
-      return;
-    }
-    const name = document.getElementById('user-gate-create-name').value.trim();
-    const password = document.getElementById('user-gate-create-password').value;
-    const confirm = document.getElementById('user-gate-create-confirm').value;
-    if (!name) return;
-
-    const email = document.getElementById('user-gate-create-email')?.value?.trim() || '';
-    if (!email) {
-      showGateError('user-gate-create-error', '请输入邮箱');
-      return;
-    }
-    if (!validatePasswordPair(password, confirm, 'user-gate-create-error')) return;
-    showGateError('user-gate-create-error', '');
-    try {
-      await sendOnlineRegisterCode(name, email, password);
-    } catch (err) {
-      showGateError('user-gate-create-error', err.message);
-    }
-  });
+  // Login/register UI removed — Steam entitlement only.
 }
 
 async function loadSidebarUser() {
@@ -1448,21 +1325,12 @@ function bindUsersPageEvents() {
   if (usersPageBound) return;
   usersPageBound = true;
 
-  bindUserExportModal();
-  bindUserImportModal();
-
   document.getElementById('sidebar-user-btn')?.addEventListener('click', () => {
     if (typeof openSettingsModal === 'function') openSettingsModal();
   });
-
-  document.getElementById('user-logout-btn').addEventListener('click', logoutCurrentUser);
-
-  document.getElementById('user-settings-name-form').addEventListener('submit', saveUserSettingsName);
-  document.getElementById('user-settings-password-form').addEventListener('submit', saveUserSettingsPassword);
-  document.getElementById('user-revoke-sessions-btn')?.addEventListener('click', revokeOtherUserSessions);
-  bindUserDeleteAccountModal();
-  bindAvatarUpload();
-  bindOnlineVerifyModal();
+  document.getElementById('title-user-btn')?.addEventListener('click', () => {
+    if (typeof openSettingsModal === 'function') openSettingsModal();
+  });
 }
 
 function formatSessionTime(iso) {
@@ -1602,26 +1470,8 @@ async function loadUserSettingsData() {
         : st('settings.accountStatusNoPassword', '尚未设置登录密码');
     }
 
-    if (user.is_online || user.central_linked) {
-      try {
-        const presence = await api('/central/presence/me');
-        if (presenceEl) {
-          presenceEl.textContent = formatPresenceStatusLabel(presence.presence_status);
-        }
-        if (usageEl) {
-          usageEl.textContent = presence.usage_time_text || '0秒';
-        }
-        if (presence.presence_status === 'frozen' && statusEl) {
-          statusEl.textContent = st('settings.accountFrozen', '账户已冻结，请联系管理员');
-        }
-      } catch {
-        if (presenceEl) presenceEl.textContent = st('settings.presenceUnknown', '未知');
-        if (usageEl) usageEl.textContent = '—';
-      }
-    } else {
-      if (presenceEl) presenceEl.textContent = st('settings.presenceOffline', '离线');
-      if (usageEl) usageEl.textContent = '—';
-    }
+    if (presenceEl) presenceEl.textContent = st('settings.presenceOffline', '离线');
+    if (usageEl) usageEl.textContent = '—';
 
     renderUserDeletionState(user);
     updateSettingsAvatarPreview(user.id, user.has_avatar);
@@ -1752,19 +1602,12 @@ function showUserDeleteError(message) {
 
 function syncUserDeletePasswordFields() {
   const vaultField = document.getElementById('user-delete-vault-field');
-  const galleryField = document.getElementById('user-delete-gallery-field');
   const vaultInput = document.getElementById('user-delete-vault-password');
-  const galleryInput = document.getElementById('user-delete-gallery-password');
 
   if (vaultField) vaultField.classList.toggle('hidden', !userDeleteVaultInitialized);
-  if (galleryField) galleryField.classList.toggle('hidden', !userDeleteGalleryInitialized);
   if (vaultInput) {
     vaultInput.value = '';
     vaultInput.required = userDeleteVaultInitialized;
-  }
-  if (galleryInput) {
-    galleryInput.value = '';
-    galleryInput.required = userDeleteGalleryInitialized;
   }
 }
 
@@ -1774,12 +1617,6 @@ async function prepareUserDeleteModal() {
     userDeleteVaultInitialized = Boolean(status?.initialized);
   } catch {
     userDeleteVaultInitialized = false;
-  }
-  try {
-    const status = await api('/gallery/status');
-    userDeleteGalleryInitialized = Boolean(status?.initialized);
-  } catch {
-    userDeleteGalleryInitialized = false;
   }
   syncUserDeletePasswordFields();
 }
@@ -1810,7 +1647,6 @@ async function submitUserDeleteAccount(e) {
 
   const password = document.getElementById('user-delete-account-password')?.value ?? '';
   const vaultPassword = document.getElementById('user-delete-vault-password')?.value ?? '';
-  const galleryPassword = document.getElementById('user-delete-gallery-password')?.value ?? '';
 
   if (!password) {
     showUserDeleteError(st('settings.deleteAccountPasswordRequired', '请输入登录密码'));
@@ -1818,10 +1654,6 @@ async function submitUserDeleteAccount(e) {
   }
   if (userDeleteVaultInitialized && !vaultPassword) {
     showUserDeleteError(st('settings.deleteAccountVaultRequired', '请输入密码库独立密码'));
-    return;
-  }
-  if (userDeleteGalleryInitialized && !galleryPassword) {
-    showUserDeleteError(st('settings.deleteAccountGalleryRequired', '请输入图库独立密码'));
     return;
   }
 
@@ -1841,7 +1673,6 @@ async function submitUserDeleteAccount(e) {
       body: JSON.stringify({
         password,
         vault_password: vaultPassword,
-        gallery_password: galleryPassword,
       }),
     });
     closeUserDeleteModal();

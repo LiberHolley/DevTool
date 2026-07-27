@@ -10,7 +10,14 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MAIN_MARKER = str((ROOT_DIR / "backend" / "main.py").resolve()).lower()
-CENTER_MAIN_MARKER = str((ROOT_DIR / "center_server" / "main.py").resolve()).lower()
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def _win_kwargs() -> dict:
+    """Avoid flashing console windows for helper tools (netstat / powershell / taskkill)."""
+    if sys.platform == "win32":
+        return {"creationflags": CREATE_NO_WINDOW}
+    return {}
 
 
 def _port_is_open(host: str, port: int) -> bool:
@@ -28,6 +35,7 @@ def _pids_on_port(port: int) -> list[int]:
             text=True,
             encoding="utf-8",
             errors="replace",
+            **_win_kwargs(),
         )
         pattern = re.compile(r":%d\s" % port)
         for line in result.stdout.splitlines():
@@ -64,6 +72,8 @@ def _command_line(pid: int) -> str:
             [
                 "powershell",
                 "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
                 "-Command",
                 f"(Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}').CommandLine",
             ],
@@ -71,6 +81,7 @@ def _command_line(pid: int) -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
+            **_win_kwargs(),
         )
         return (result.stdout or "").strip()
     try:
@@ -89,20 +100,6 @@ def _is_devtool_process(pid: int) -> bool:
         "backend\\main.py",
         "backend/main.py",
         str(ROOT_DIR.resolve()).lower(),
-    ]
-    return any(m in cmd for m in markers) and "main.py" in cmd
-
-
-def _is_center_server_process(pid: int) -> bool:
-    cmd = _command_line(pid).lower()
-    if not cmd:
-        return False
-    if "center_server\\main.py" in cmd or "center_server/main.py" in cmd:
-        return True
-    markers = [
-        CENTER_MAIN_MARKER,
-        "center_server\\main.py",
-        "center_server/main.py",
     ]
     return any(m in cmd for m in markers) and "main.py" in cmd
 
@@ -165,6 +162,7 @@ def _kill_pid(pid: int) -> bool:
                 ["taskkill", "/PID", str(pid), "/F"],
                 capture_output=True,
                 check=False,
+                **_win_kwargs(),
             )
         else:
             os.kill(pid, 9)
@@ -180,12 +178,3 @@ def stop_previous_devtool_on_port(port: int, host: str = "127.0.0.1") -> list[in
 
 def ensure_port_for_devtool(port: int, host: str = "127.0.0.1") -> list[int]:
     return _ensure_port(port, _is_devtool_process, "DevTool", host)
-
-
-def stop_previous_center_on_port(port: int, host: str = "127.0.0.1") -> list[int]:
-    """Stop center server processes listening on port. Returns stopped PIDs."""
-    return _stop_previous_on_port(port, _is_center_server_process, host)
-
-
-def ensure_port_for_center_server(port: int, host: str = "127.0.0.1") -> list[int]:
-    return _ensure_port(port, _is_center_server_process, "中心服务器", host)

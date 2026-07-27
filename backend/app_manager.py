@@ -5,6 +5,8 @@ import os
 import re
 import shlex
 import subprocess
+
+import win_process
 import sys
 import threading
 import uuid
@@ -159,7 +161,7 @@ def _terminate_script_run(proc: subprocess.Popen) -> None:
         return
     try:
         if sys.platform == "win32":
-            subprocess.run(
+            win_process.run(
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                 capture_output=True,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
@@ -439,7 +441,7 @@ def _pick_path_dialog_windows(kind: str) -> dict:
         )
 
     try:
-        result = subprocess.run(
+        result = win_process.run(
             ["powershell", "-NoProfile", "-Sta", "-Command", ps],
             capture_output=True,
             text=True,
@@ -493,7 +495,7 @@ def _pick_path_dialog_tkinter(kind: str) -> dict:
         )
 
     try:
-        result = subprocess.run(
+        result = win_process.run(
             [sys.executable, "-c", script],
             capture_output=True,
             text=True,

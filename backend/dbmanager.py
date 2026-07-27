@@ -7,6 +7,8 @@ import re
 import shutil
 import sqlite3
 import subprocess
+
+import win_process
 import time
 import uuid
 from datetime import datetime, timezone
@@ -872,7 +874,7 @@ def _run_dump(cmd: list[str], dest: Path, env: Optional[dict[str, str]] = None, 
     if env:
         merged_env.update({k: v for k, v in env.items() if v is not None})
     if shell:
-        proc = subprocess.run(
+        proc = win_process.run(
             cmd,
             capture_output=True,
             text=True,
@@ -887,7 +889,7 @@ def _run_dump(cmd: list[str], dest: Path, env: Optional[dict[str, str]] = None, 
         if exe == "mysqldump" and not dest.is_file():
             dest.write_text(proc.stdout, encoding="utf-8")
     else:
-        proc = subprocess.run(
+        proc = win_process.run(
             cmd,
             capture_output=True,
             text=True,
@@ -992,7 +994,7 @@ def _run_restore_pipe(cmd: list[str], src: Path, env: Optional[dict[str, str]] =
     merged_env = os.environ.copy()
     if env:
         merged_env.update({k: v for k, v in env.items() if v is not None})
-    proc = subprocess.run(
+    proc = win_process.run(
         cmd,
         input=src.read_text(encoding="utf-8", errors="replace"),
         capture_output=True,

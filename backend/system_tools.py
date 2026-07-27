@@ -9,6 +9,8 @@ import re
 import shutil
 import socket
 import subprocess
+
+import win_process
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,7 +28,7 @@ _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 def _run_ps(command: str, timeout: int = 30) -> str:
     try:
-        proc = subprocess.run(
+        proc = win_process.run(
             ["powershell", "-NoProfile", "-Command", command],
             capture_output=True,
             text=True,
@@ -200,7 +202,7 @@ def _ping_host(ip: str, timeout_ms: int = 400) -> bool:
         sec = max(1, int(timeout_ms / 1000))
         cmd = ["ping", "-c", "1", "-W", str(sec), ip]
     try:
-        proc = subprocess.run(
+        proc = win_process.run(
             cmd,
             capture_output=True,
             text=True,
@@ -216,7 +218,7 @@ def _ping_host(ip: str, timeout_ms: int = 400) -> bool:
 def _parse_arp_table() -> dict[str, dict[str, str]]:
     entries: dict[str, dict[str, str]] = {}
     try:
-        proc = subprocess.run(
+        proc = win_process.run(
             ["arp", "-a"],
             capture_output=True,
             text=True,

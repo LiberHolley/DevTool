@@ -3,6 +3,8 @@
 import os
 import shutil
 import subprocess
+
+import win_process
 import sys
 from typing import Any, Optional
 
@@ -43,7 +45,7 @@ def run_shell_command(
     if sys.platform == "win32":
         ps = _windows_powershell()
         if ps:
-            result = subprocess.run(
+            result = win_process.run(
                 [
                     ps,
                     "-NoProfile",
@@ -66,7 +68,7 @@ def run_shell_command(
                 "shell": describe_shell(),
             }
 
-    result = subprocess.run(
+    result = win_process.run(
         command,
         shell=True,
         cwd=cwd,

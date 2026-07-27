@@ -152,6 +152,7 @@ function migrateLegacyLocalStorageToUiState() {
     devtools_locale: 'locale',
     devtools_theme: 'theme',
     devtools_font_size: 'font_size',
+    devtools_font_id: 'font_id',
     devtools_font_ui: 'font_ui',
     devtools_font_mono: 'font_mono',
     devtools_chatgpt_model: 'chatgpt.model',
@@ -331,6 +332,7 @@ function syncGlobalPrefsToLocalStorage() {
   const stringKeys = [
     ['devtools_theme', 'theme'],
     ['devtools_font_size', 'font_size'],
+    ['devtools_font_id', 'font_id'],
     ['devtools_font_ui', 'font_ui'],
     ['devtools_font_mono', 'font_mono'],
   ];

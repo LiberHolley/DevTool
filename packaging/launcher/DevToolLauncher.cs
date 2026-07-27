@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -16,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 /// </summary>
 internal static class DevToolLauncher
 {
-    private const string MutexName = "Global\\DevTool.Client.SingleInstance";
+    private const string MutexName = "Local\\DevTool.Client.SingleInstance";
     private const string ActivateEventName = "Local\\DevTool.Client.Activate";
     private const string AppUrl = "http://127.0.0.1:55555";
     private const string HealthUrl = "http://127.0.0.1:55555/api/health";
@@ -52,6 +53,12 @@ internal static class DevToolLauncher
         {
             SignalActivateExisting();
             return 0;
+        }
+
+        // Create activate event early so a second launch during startup can wake us.
+        if (!consoleMode)
+        {
+            EnsureActivateEvent();
         }
 
         string baseDir = GetBaseDir();
@@ -115,7 +122,6 @@ internal static class DevToolLauncher
             return code;
         }
 
-        EnsureActivateEvent();
         _mainForm = new MainForm();
         Application.Run(new TrayAppContext(proc, _mainForm));
         return 0;
@@ -230,19 +236,30 @@ internal static class DevToolLauncher
         try
         {
             bool created;
-            _singleInstanceMutex = new Mutex(true, MutexName, out created);
-            return created;
+            var mutex = new Mutex(true, MutexName, out created);
+            if (!created)
+            {
+                mutex.Dispose();
+                return false;
+            }
+            _singleInstanceMutex = mutex;
+            return true;
         }
         catch
         {
+            // Mutex unavailable — allow start rather than permanently blocking.
             return true;
         }
     }
 
     private static void EnsureActivateEvent()
     {
+        if (_activateEvent != null)
+        {
+            return;
+        }
         bool created;
-        _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName, out created);
+        _activateEvent = new EventWaitHandle(false, EventResetMode.ManualReset, ActivateEventName, out created);
     }
 
     private static void SignalActivateExisting()
@@ -252,19 +269,58 @@ internal static class DevToolLauncher
             using (var ev = EventWaitHandle.OpenExisting(ActivateEventName))
             {
                 ev.Set();
+                return;
             }
         }
         catch
         {
-            TryOpenExternalBrowser();
+            // Fall through — try a short-lived reconnect via health URL in browser.
         }
+        TryOpenExternalBrowser();
     }
 
     private sealed class MainForm : Form
     {
+        private const int WmNclButtonDown = 0xA1;
+        private const int WmNcCalcSize = 0x0083;
+        private const int HtCaption = 0x2;
+        private const int WsThickFrame = 0x00040000;
+        private const int WsMinimizeBox = 0x00020000;
+        private const int WsMaximizeBox = 0x00010000;
+        private const int DwmwaWindowCornerPreference = 33;
+        private const int DwmwaBorderColor = 34;
+        private const int DwmwaCaptionColor = 35;
+        private const int DwmWcpRound = 2;
+        private static readonly int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
+
         private readonly WebView2 _webView;
-        private bool _ready;
         private bool _forceClose;
+        private bool _pinnedTopMost;
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(
+            IntPtr hwnd,
+            int attr,
+            ref int attrValue,
+            int attrSize);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Margins
+        {
+            public int CxLeftWidth;
+            public int CxRightWidth;
+            public int CyTopHeight;
+            public int CyBottomHeight;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
 
         public MainForm()
         {
@@ -274,11 +330,43 @@ internal static class DevToolLauncher
             StartPosition = FormStartPosition.CenterScreen;
             Icon = LoadAppIcon();
             MinimumSize = new Size(900, 600);
+            FormBorderStyle = FormBorderStyle.None;
+            DoubleBuffered = true;
+            // Match title bar so any residual frame pixel blends in.
+            BackColor = Color.FromArgb(0x0A, 0x0D, 0x1C);
 
             _webView = new WebView2 { Dock = DockStyle.Fill };
             Controls.Add(_webView);
             Load += async (s, e) => await InitWebViewAsync();
+            Shown += (s, e) =>
+            {
+                TryEnableRoundedCorners();
+                TryHideSystemBorder();
+            };
+            Resize += (s, e) => PostWindowState();
             FormClosing += OnFormClosing;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                // Keep thick frame so frameless window can still resize / Aero snap.
+                cp.Style |= WsThickFrame | WsMinimizeBox | WsMaximizeBox;
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // Collapse the non-client inset so Windows doesn't paint a 1px top strip.
+            if (m.Msg == WmNcCalcSize && m.WParam != IntPtr.Zero)
+            {
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         public void RequestClose()
@@ -297,6 +385,9 @@ internal static class DevToolLauncher
                     "webview2"
                 ));
                 await _webView.EnsureCoreWebView2Async(env);
+                _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                _webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+                _webView.CoreWebView2.NavigationCompleted += (sender, args) => PostWindowState();
                 _webView.CoreWebView2.NewWindowRequested += (sender, args) =>
                 {
                     args.Handled = true;
@@ -310,7 +401,6 @@ internal static class DevToolLauncher
                     }
                 };
                 _webView.CoreWebView2.Navigate(AppUrl);
-                _ready = true;
             }
             catch (Exception ex)
             {
@@ -318,6 +408,178 @@ internal static class DevToolLauncher
                     "WebView2 初始化失败",
                     "请安装 Microsoft Edge WebView2 Runtime 后重试。\n\n" + ex.Message
                 );
+            }
+        }
+
+        private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            string raw = null;
+            try
+            {
+                raw = e.TryGetWebMessageAsString();
+            }
+            catch
+            {
+                try { raw = e.WebMessageAsJson; } catch { /* ignore */ }
+            }
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+
+            string cmd = ExtractJsonString(raw, "cmd");
+            if (string.IsNullOrEmpty(cmd))
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => HandleChromeCommand(cmd)));
+                return;
+            }
+            HandleChromeCommand(cmd);
+        }
+
+        private void HandleChromeCommand(string cmd)
+        {
+            switch ((cmd ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "minimize":
+                    WindowState = FormWindowState.Minimized;
+                    break;
+                case "maximize":
+                case "togglemaximize":
+                    WindowState = WindowState == FormWindowState.Maximized
+                        ? FormWindowState.Normal
+                        : FormWindowState.Maximized;
+                    PostWindowState();
+                    break;
+                case "close":
+                    Close();
+                    break;
+                case "drag":
+                    try
+                    {
+                        ReleaseCapture();
+                        SendMessage(Handle, WmNclButtonDown, (IntPtr)HtCaption, IntPtr.Zero);
+                    }
+                    catch
+                    {
+                        // ignore
+                    }
+                    break;
+                case "togglepin":
+                    _pinnedTopMost = !_pinnedTopMost;
+                    TopMost = _pinnedTopMost;
+                    PostWindowState();
+                    break;
+                case "querystate":
+                    PostWindowState();
+                    break;
+            }
+        }
+
+        private void PostWindowState()
+        {
+            if (_webView == null || _webView.CoreWebView2 == null)
+            {
+                return;
+            }
+            bool maximized = WindowState == FormWindowState.Maximized;
+            string json = string.Format(
+                "{{\"type\":\"windowState\",\"maximized\":{0},\"pinned\":{1}}}",
+                maximized ? "true" : "false",
+                _pinnedTopMost ? "true" : "false"
+            );
+            try
+            {
+                _webView.CoreWebView2.PostWebMessageAsJson(json);
+            }
+            catch
+            {
+                // WebView may not be ready yet.
+            }
+        }
+
+        private static string ExtractJsonString(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key))
+            {
+                return null;
+            }
+            // Accept both raw object text and a JSON-encoded string payload.
+            string needle = "\"" + key + "\"";
+            int keyIndex = json.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (keyIndex < 0)
+            {
+                return null;
+            }
+            int colon = json.IndexOf(':', keyIndex + needle.Length);
+            if (colon < 0)
+            {
+                return null;
+            }
+            int i = colon + 1;
+            while (i < json.Length && char.IsWhiteSpace(json[i]))
+            {
+                i++;
+            }
+            if (i >= json.Length)
+            {
+                return null;
+            }
+            if (json[i] == '"')
+            {
+                i++;
+                int end = json.IndexOf('"', i);
+                if (end < 0)
+                {
+                    return null;
+                }
+                return json.Substring(i, end - i);
+            }
+            int endToken = i;
+            while (endToken < json.Length && char.IsLetterOrDigit(json[endToken]))
+            {
+                endToken++;
+            }
+            return json.Substring(i, endToken - i);
+        }
+
+        private void TryEnableRoundedCorners()
+        {
+            try
+            {
+                int preference = DwmWcpRound;
+                DwmSetWindowAttribute(Handle, DwmwaWindowCornerPreference, ref preference, sizeof(int));
+            }
+            catch
+            {
+                // Older Windows builds may not support rounded corners.
+            }
+        }
+
+        private void TryHideSystemBorder()
+        {
+            try
+            {
+                int none = DwmwaColorNone;
+                DwmSetWindowAttribute(Handle, DwmwaBorderColor, ref none, sizeof(int));
+                DwmSetWindowAttribute(Handle, DwmwaCaptionColor, ref none, sizeof(int));
+                // Extend a 1px frame into the client so DWM doesn't leave a top hairline.
+                var margins = new Margins
+                {
+                    CxLeftWidth = 0,
+                    CxRightWidth = 0,
+                    CyTopHeight = 1,
+                    CyBottomHeight = 0,
+                };
+                DwmExtendFrameIntoClientArea(Handle, ref margins);
+            }
+            catch
+            {
+                // Best-effort on older Windows.
             }
         }
 
@@ -333,19 +595,17 @@ internal static class DevToolLauncher
             {
                 WindowState = FormWindowState.Normal;
             }
+            // TopMost flicker helps reclaim foreground from the second-instance process.
+            // Keep TopMost if the user pinned the window.
+            TopMost = true;
             Activate();
             BringToFront();
-            if (_ready && _webView.CoreWebView2 != null)
+            Focus();
+            if (!_pinnedTopMost)
             {
-                try
-                {
-                    _webView.CoreWebView2.Navigate(AppUrl);
-                }
-                catch
-                {
-                    // ignore
-                }
+                TopMost = false;
             }
+            PostWindowState();
         }
 
         private void OnFormClosing(object sender, FormClosingEventArgs e)
@@ -414,6 +674,7 @@ internal static class DevToolLauncher
                 {
                     if (_activateEvent.WaitOne(500))
                     {
+                        try { _activateEvent.Reset(); } catch { /* ignore */ }
                         ShowMainWindow();
                     }
                 }

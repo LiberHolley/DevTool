@@ -7,6 +7,8 @@ import shutil
 import stat
 import fnmatch
 import subprocess
+
+import win_process
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -50,7 +52,7 @@ def copy_files_to_clipboard(paths: list[str]) -> dict:
     literals = ",".join(f"'{str(p).replace(chr(39), chr(39) + chr(39))}'" for p in resolved)
     script = f"Set-Clipboard -Path {literals}"
     try:
-        subprocess.run(
+        win_process.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True,
             text=True,
@@ -83,7 +85,7 @@ def delete_to_recycle_bin(path: str) -> dict:
         )
     script = f"Add-Type -AssemblyName Microsoft.VisualBasic; {vb_call}"
     try:
-        subprocess.run(
+        win_process.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True,
             text=True,
@@ -744,7 +746,7 @@ def list_recycle_bin_entries() -> list[dict[str, Any]]:
         "$result | ConvertTo-Json -Compress"
     )
     try:
-        proc = subprocess.run(
+        proc = win_process.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True,
             text=True,
@@ -813,49 +815,3 @@ def _recycle_bin_parent(path_str: str) -> str:
     if len(tail_parts) <= 1:
         return RECYCLE_BIN
     return str(Path(normalized).parent)
-
-
-def browse_computer(path: str) -> dict[str, Any]:
-    normalized = (path or "").strip()
-    if not normalized or normalized == THIS_PC:
-        return {
-            "path": THIS_PC,
-            "parent": None,
-            "kind": "this_pc",
-            "entries": _this_pc_entries(),
-        }
-
-    if normalized == RECYCLE_BIN:
-        return {
-            "path": RECYCLE_BIN,
-            "parent": THIS_PC,
-            "kind": "recycle_bin",
-            "entries": list_recycle_bin_entries(),
-        }
-
-    _assert_drive_accessible(normalized)
-    target = request_scope.assert_user_scoped_path(normalized)
-    if not target.exists():
-        raise HTTPException(404, f"路径不存在: {target}")
-    if not target.is_dir():
-        raise HTTPException(400, "路径不是目录")
-
-    path_str = str(target).replace("/", "\\")
-    if re.match(r"^[A-Za-z]:\\?$", path_str.rstrip("\\") + "\\"):
-        parent = THIS_PC
-    elif re.search(r"(?i)\\$Recycle\.Bin\\", path_str):
-        parent = _recycle_bin_parent(path_str)
-    else:
-        parent = str(target.parent) if target.parent != target else None
-
-    try:
-        entries = list_directory_entries(target)
-    except PermissionError:
-        raise HTTPException(403, f"无权限访问: {target}")
-
-    return {
-        "path": str(target),
-        "parent": parent,
-        "kind": "folder",
-        "entries": entries,
-    }

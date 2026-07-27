@@ -3,6 +3,8 @@
 import hashlib
 import shutil
 import subprocess
+
+import win_process
 import sys
 from pathlib import Path
 from typing import Optional
@@ -45,7 +47,7 @@ def _resolve_icon_source(path: Path) -> Path:
 
 def _resolve_lnk_target(lnk_path: Path) -> Optional[Path]:
     try:
-        result = subprocess.run(
+        result = win_process.run(
             [
                 "powershell",
                 "-NoProfile",
@@ -91,7 +93,7 @@ def _extract_windows(path: Path, out: Path, size: int = ICON_SIZE) -> bool:
         "}"
     )
     try:
-        subprocess.run(
+        win_process.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True,
             timeout=15,
@@ -161,7 +163,7 @@ def _resize_image_file_to_fit(path: Path, out: Path, max_size: int) -> bool:
         "}"
     )
     try:
-        subprocess.run(
+        win_process.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True,
             timeout=20,
@@ -181,7 +183,7 @@ def _extract_video_thumbnail_ffmpeg(path: Path, out: Path, size: int) -> bool:
     if not ffmpeg:
         return False
     try:
-        result = subprocess.run(
+        result = win_process.run(
             [
                 ffmpeg,
                 "-y",
@@ -251,7 +253,7 @@ Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing
 [ShellThumb]::Save($path, $out, $size)
 """
     try:
-        subprocess.run(
+        win_process.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True,
             timeout=45,

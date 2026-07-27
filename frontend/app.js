@@ -4,7 +4,7 @@ const LAST_USER_ID_KEY = 'devtools_last_user_id';
 const DEVICE_LOGIN_USERS_KEY = 'devtools_device_login_users';
 const DEVICE_LOGIN_USERS_MAX = 30;
 
-const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'vscode', 'repos', 'apps', 'boards', 'notes', 'vault', 'gallery', 'chatgpt', 'dbmgr', 'netassist', 'everything', 'computer', 'taskmgr', 'knowledge'];
+const VALID_PAGES = ['dashboard', 'guide', 'terminal', 'files', 'code', 'repos', 'apps', 'boards', 'notes', 'vault', 'dbmgr', 'netassist', 'everything', 'knowledge'];
 const ACTIVE_PAGE_KEY = 'devtools_active_page';
 const RESTORE_PAGE_KEY = 'devtools_restore_page';
 const SIDEBAR_COLLAPSED_KEY = 'devtools_sidebar_collapsed';
@@ -61,10 +61,10 @@ function initMobileLayout() {
   document.body.classList.toggle('layout-compact', isMobileLayout());
   updateSidebarBackdrop();
 }
-const DEFAULT_NAV_ORDER = ['apps', 'boards', 'notes', 'files', 'code', 'repos', 'terminal', 'vscode'];
+const DEFAULT_NAV_ORDER = ['apps', 'boards', 'notes', 'files', 'code', 'repos', 'terminal'];
 const PINNED_NAV_PAGES = ['apps'];
 const REORDERABLE_NAV_ORDER = DEFAULT_NAV_ORDER.filter((p) => !PINNED_NAV_PAGES.includes(p));
-const DEFAULT_GLOBAL_NAV_ORDER = ['chatgpt', 'knowledge', 'vault'];
+const DEFAULT_GLOBAL_NAV_ORDER = ['knowledge', 'vault'];
 const REORDERABLE_NAV_PAGES = [...REORDERABLE_NAV_ORDER];
 
 function getSessionToken() {
@@ -251,10 +251,6 @@ function switchPage(name, options = {}) {
     if (typeof teardownNetAssistPage === 'function') teardownNetAssistPage();
   }
 
-  const vscodePage = document.getElementById('page-vscode');
-  if (vscodePage?.classList.contains('active') && name !== 'vscode') {
-    if (typeof teardownVscodePage === 'function') teardownVscodePage();
-  }
 
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -266,16 +262,11 @@ function switchPage(name, options = {}) {
   pageEl.classList.add('active');
   const navBtn = document.querySelector(`[data-page="${name}"]`);
   if (navBtn) navBtn.classList.add('active');
-  const logoBtn = document.getElementById('sidebar-logo-btn');
-  if (logoBtn) logoBtn.classList.toggle('active', name === 'dashboard');
-  const guideBtn = document.getElementById('guide-toggle-btn');
-  if (guideBtn) guideBtn.classList.toggle('active', name === 'guide');
 
   if (persist) saveActivePage(name);
 
   if (isMobileLayout()) setSidebarCollapsed(true);
 
-  if (name !== 'taskmgr' && typeof stopTaskmgrPolling === 'function') stopTaskmgrPolling();
   if (name !== 'dbmgr' && typeof stopDbmgrPolling === 'function') stopDbmgrPolling();
   if (name === 'dashboard') {
     if (typeof startSystemStatsPolling === 'function') startSystemStatsPolling();
@@ -293,14 +284,9 @@ function switchPage(name, options = {}) {
   if (name === 'terminal') initTerminalPage();
   if (name === 'files') initFilesPage();
   if (name === 'code') initCodePage();
-  if (name === 'vscode' && typeof initVscodePage === 'function') initVscodePage();
-  if (name === 'chatgpt') initChatGptPage();
   if (name === 'netassist') initNetAssistPage();
   if (name === 'dbmgr') initDbmgrPage();
   if (name === 'everything') initEverythingPage();
-  if (name === 'computer') initComputerPage();
-  if (name === 'taskmgr') initTaskmgrPage();
-  if (name === 'gallery') initGalleryPage();
   if (name === 'knowledge') initKnowledgePage();
   if (name === 'notes') initNotesPage();
   if (name === 'boards') initBoardsPage();
@@ -321,7 +307,7 @@ async function restoreActivePage() {
       && typeof isProjectRequiredPage === 'function'
       && !isProjectRequiredPage(page)
     ) {
-      if (page === 'vault' || page === 'gallery') {
+      if (page === 'vault') {
         switchPage('dashboard', { persist: false });
         await refreshVaultStatusForRestore();
       } else {
@@ -333,7 +319,7 @@ async function restoreActivePage() {
     return;
   }
   const page = shouldRestoreActivePage() ? getStoredActivePage() : 'dashboard';
-  if (page === 'vault' || page === 'gallery') {
+  if (page === 'vault') {
     switchPage('dashboard', { persist: false });
     await refreshVaultStatusForRestore();
     return;
@@ -373,12 +359,6 @@ function getNavOrder() {
     if (ci !== -1 && ri !== -1 && ri < ci) {
       deduped.splice(ri, 1);
       deduped.splice(deduped.indexOf('code') + 1, 0, 'repos');
-    }
-    const ti = deduped.indexOf('terminal');
-    if (ti !== -1 && !deduped.includes('vscode')) {
-      deduped.splice(ti + 1, 0, 'vscode');
-    } else if (!deduped.includes('vscode')) {
-      deduped.push('vscode');
     }
     return [...PINNED_NAV_PAGES, ...deduped];
   };
@@ -536,9 +516,6 @@ function initMainNav() {
   });
 }
 
-document.getElementById('sidebar-logo-btn')?.addEventListener('click', () => switchPage('dashboard'));
-document.getElementById('guide-toggle-btn')?.addEventListener('click', () => switchPage('guide'));
-
 function updateSidebarNavTitles() {
   const app = document.getElementById('app-layout');
   const iconOnly = app?.classList.contains('sidebar-collapsed');
@@ -633,7 +610,7 @@ async function api(path, options = {}) {
   if (token) headers.set('X-DevTool-Session', token);
   const lanToken = typeof getLanToken === 'function' ? getLanToken() : '';
   if (lanToken) headers.set('X-DevTool-Lan-Token', lanToken);
-  if (options.body && !headers.has('Content-Type')) {
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -651,14 +628,12 @@ async function api(path, options = {}) {
       throw new Error('需要局域网 PIN');
     }
     const isVaultAuthPath = path.startsWith('/vault/');
-    const isGalleryAuthPath = path.startsWith('/gallery/');
     const isCursorAuthPath = path.startsWith('/cursor/');
     if (
       res.status === 401
       && !path.startsWith('/users/login')
       && !path.startsWith('/users/import')
       && !isVaultAuthPath
-      && !isGalleryAuthPath
       && !isCursorAuthPath
     ) {
       if (token) setSessionToken(null);

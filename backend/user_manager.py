@@ -895,6 +895,24 @@ def user_must_set_password(user_id: str) -> bool:
     return not user.get("has_password")
 
 
+def existing_steam_locale() -> Optional[str]:
+    """Return DevTool-stored locale for the current Steam user, if any."""
+    import steam_identity
+
+    try:
+        identity = steam_identity.current_identity()
+        user_id = steam_identity.user_id_for_steam(identity.steam_id_64)
+    except Exception:
+        return None
+    registry = _load_registry()
+    user = _find_user(registry, user_id)
+    if user:
+        loc = user.get("locale")
+        if loc in SUPPORTED_LOCALES:
+            return loc
+    return _read_ui_state_locale(user_id)
+
+
 def ensure_steam_user(*, default_locale: str = "en") -> dict:
     """Ensure the single Steam-bound local user exists and return public user."""
     import steam_identity
@@ -931,6 +949,13 @@ def ensure_steam_user(*, default_locale: str = "en") -> dict:
         if user.get("steam_id_64") != identity.steam_id_64:
             user["steam_id_64"] = identity.steam_id_64
             changed = True
+        # Seed locale only once: never overwrite DevTool's own language archive from Velis.
+        existing_locale = user.get("locale")
+        ui_locale = _read_ui_state_locale(user_id)
+        if existing_locale not in SUPPORTED_LOCALES and ui_locale is None:
+            user["locale"] = locale
+            changed = True
+            _sync_user_locale_to_ui_state(user_id, locale)
         if changed:
             user["updated_at"] = now
             _save_registry(registry)
@@ -940,10 +965,12 @@ def ensure_steam_user(*, default_locale: str = "en") -> dict:
 
 def bootstrap_steam_session(*, default_locale: str = "en") -> dict:
     """Create/refresh Steam user and issue a session token."""
-    from steam_entitlement import require_entitled
+    from steam_entitlement import require_entitled, seed_locale_from_velis
 
     require_entitled()
-    pub = ensure_steam_user(default_locale=default_locale)
+    seed = seed_locale_from_velis()
+    locale = seed if seed in SUPPORTED_LOCALES else normalize_locale(default_locale)
+    pub = ensure_steam_user(default_locale=locale)
     token, expires_in = create_session(pub["id"])
     return {
         "user": pub,
@@ -1068,58 +1095,8 @@ async def reconcile_stale_online_bindings(
     central_user_id: str = "",
     exclude_user_id: Optional[str] = None,
 ) -> None:
-    """根据中心服务器实时状态，清理本机已过期的在线账号绑定。"""
-    import central_client
-
-    email = (email or "").strip().lower()
-    central_user_id = (central_user_id or "").strip()
-    if not email and not central_user_id:
-        return
-
-    central_owner = None
-    if email:
-        try:
-            central_owner = await central_client.lookup_central_user(email=email)
-        except Exception:
-            central_owner = None
-
-    registry = _load_registry()
-    changed = False
-
-    for user in registry.get("users", []):
-        uid = user.get("id")
-        if exclude_user_id and uid == exclude_user_id:
-            continue
-
-        local_email = (user.get("email") or "").lower()
-        local_cid = (user.get("central_user_id") or "").strip()
-        if not local_email and not local_cid:
-            continue
-
-        should_clear = False
-
-        if email and local_email == email:
-            if not central_owner:
-                should_clear = True
-            elif local_cid and local_cid == central_owner.get("id"):
-                should_clear = False
-            else:
-                should_clear = True
-
-        if not should_clear and local_cid:
-            try:
-                exists = await central_client.central_user_exists(local_cid)
-            except Exception:
-                exists = False
-            if not exists:
-                should_clear = True
-
-        if should_clear:
-            _demote_local_user_to_offline(user)
-            changed = True
-
-    if changed:
-        _save_registry(registry)
+    """Center server removed — no-op."""
+    return
 
 
 def get_account_type(user_id: str) -> str:
@@ -1139,33 +1116,9 @@ def require_online_user(user_id: str) -> dict:
 
 
 async def _assert_online_account_can_login(user: dict) -> None:
-    """在线账号登录前向中心服务器确认未被禁用或注销。"""
-    if not _is_online_account(user):
-        return
-
-    import central_client
-    from central_client import CentralServerError
-
-    central_user_id = (user.get("central_user_id") or "").strip()
-    if not central_user_id:
-        raise HTTPException(400, "在线账号缺少中心绑定信息")
-
-    try:
-        central_user = await central_client.lookup_central_user(user_id=central_user_id)
-    except CentralServerError as exc:
-        msg = exc.message or ""
-        if exc.status_code == 502 or "无法连接中心服务器" in msg:
-            return
-        code = exc.status_code if 400 <= exc.status_code < 600 else 502
-        raise HTTPException(code, msg)
-
-    if not central_user:
-        raise HTTPException(403, "中心账号不存在或已注销")
-    status = central_user.get("status") or "active"
-    if status in ("disabled", "frozen"):
-        raise HTTPException(403, "账号已冻结")
-    if status == "deleted":
-        raise HTTPException(403, "账号已注销")
+    """Center server removed — online accounts can no longer login."""
+    if _is_online_account(user):
+        raise HTTPException(410, "中心服务器已移除，请通过 Velis / Steam 启动 DevTool")
 
 
 async def _login_or_provision_online_user(
@@ -1176,51 +1129,8 @@ async def _login_or_provision_online_user(
     revoke_others: bool = False,
     default_locale: str = "en",
 ) -> dict:
-    """本机无对应账号时，向中心服务器验证并在本机创建/恢复在线账号绑定。"""
-    import central_client
-    from central_client import CentralServerError
-
-    try:
-        central_res = await central_client.login_central(nickname=name, password=password)
-    except CentralServerError as exc:
-        code = exc.status_code if 400 <= exc.status_code < 600 else 401
-        if code == 502:
-            raise HTTPException(502, exc.message)
-        raise HTTPException(code, exc.message or "登录失败")
-
-    central_user = central_res.get("user") or {}
-    central_id = (central_user.get("id") or "").strip()
-    email = (central_user.get("email") or "").strip().lower()
-    nickname = (central_user.get("nickname") or name).strip()
-    if not central_id or not email:
-        raise HTTPException(502, "中心服务器未返回完整用户信息")
-
-    await reconcile_stale_online_bindings(email, central_user_id=central_id)
-
-    registry = _load_registry()
-    existing = None
-    for user in registry.get("users", []):
-        if user.get("central_user_id") == central_id:
-            existing = user
-            break
-
-    if existing:
-        _check_user_password(existing, password or "")
-        revoke_session(revoke_token)
-        if revoke_others:
-            revoke_other_sessions(existing["id"], keep_token=None)
-        _user_dir(existing["id"]).mkdir(parents=True, exist_ok=True)
-        await sync_user_avatar_from_center(existing)
-        return _login_response(existing)
-
-    return create_online_user(
-        nickname,
-        password,
-        email=email,
-        central_user_id=central_id,
-        default_locale=default_locale,
-    )
-
+    """Center server removed."""
+    raise HTTPException(410, "中心服务器已移除，请通过 Velis / Steam 启动 DevTool")
 
 async def login_user(
     user_id: str,
@@ -1295,25 +1205,8 @@ async def update_user(user_id: str, name: str, session_user_id: str) -> dict:
         raise HTTPException(404, "账号不存在")
 
     if _is_online_account(user):
-        _assert_online_nickname_available(registry, name, exclude_id=user_id)
-        import central_client
-        from central_client import CentralServerError
-
-        central_user_id = (user.get("central_user_id") or "").strip()
-        email = (user.get("email") or "").strip()
-        if not central_user_id or not email:
-            raise HTTPException(400, "在线账号缺少中心绑定信息，无法同步昵称")
-        try:
-            await central_client.update_user_nickname(
-                user_id=central_user_id,
-                email=email,
-                nickname=name,
-            )
-        except CentralServerError as exc:
-            code = exc.status_code if 400 <= exc.status_code < 600 else 502
-            raise HTTPException(code, exc.message)
-    else:
-        _assert_offline_nickname_allowed(registry, name, exclude_id=user_id)
+        raise HTTPException(410, "中心服务器已移除，无法同步在线昵称")
+    _assert_offline_nickname_allowed(registry, name, exclude_id=user_id)
 
     user["name"] = name
     user["updated_at"] = datetime.now().isoformat()
@@ -1391,19 +1284,12 @@ def _purge_user(user_id: str) -> None:
         vault_manager.clear_sessions_for_user(user_id)
     except Exception:
         pass
-    try:
-        import gallery_manager
-
-        gallery_manager.clear_sessions_for_user(user_id)
-    except Exception:
-        pass
 
 
 async def delete_my_account(
     session_user_id: str,
     password: str,
     vault_password: str,
-    gallery_password: str,
 ) -> dict:
     registry = _load_registry()
     user = _find_user(registry, session_user_id)
@@ -1413,32 +1299,15 @@ async def delete_my_account(
     _check_user_password(user, password or "")
 
     import vault_manager
-    import gallery_manager
 
     if vault_manager.is_initialized():
         if not (vault_password or "").strip():
             raise HTTPException(400, "请输入密码库独立密码")
         vault_manager.verify_master_password(vault_password)
 
-    if gallery_manager.is_initialized():
-        if not (gallery_password or "").strip():
-            raise HTTPException(400, "请输入图库独立密码")
-        gallery_manager.verify_master_password(gallery_password)
-
     if _is_online_account(user):
-        email = (user.get("email") or "").strip()
-        if not email:
-            raise HTTPException(400, "在线账号缺少邮箱，无法注销中心账户")
-        import central_client
-        from central_client import CentralServerError
-
-        try:
-            await central_client.deactivate_account(email=email, password=password)
-        except CentralServerError as exc:
-            raise HTTPException(
-                exc.status_code if 400 <= exc.status_code < 600 else 502,
-                exc.message,
-            )
+        # Demote leftover online bindings locally; center server no longer exists.
+        pass
 
     user_id = user["id"]
     _purge_user(user_id)

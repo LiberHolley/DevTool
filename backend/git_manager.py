@@ -1,6 +1,8 @@
 """Git operations for DevTool projects."""
 
 import subprocess
+
+import win_process
 from pathlib import Path
 from typing import Optional
 
@@ -11,7 +13,7 @@ import project_manager
 
 def run_git_in(cwd: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(
+        return win_process.run(
             ["git", *args],
             cwd=cwd,
             capture_output=True,

@@ -8,7 +8,6 @@ const HOTKEY_CATEGORIES = [
   { id: 'files', labelKey: 'hotkeys.cat.files' },
   { id: 'code', labelKey: 'hotkeys.cat.code' },
   { id: 'repos', labelKey: 'hotkeys.cat.repos' },
-  { id: 'chatgpt', labelKey: 'hotkeys.cat.chatgpt' },
   { id: 'apps', labelKey: 'hotkeys.cat.apps' },
   { id: 'terminal', labelKey: 'hotkeys.cat.terminal' },
   { id: 'knowledge', labelKey: 'hotkeys.cat.knowledge' },
@@ -26,7 +25,6 @@ const HOTKEY_DEFS = [
   { id: 'global.pageFiles', category: 'global', labelKey: 'hotkeys.global.pageFiles', default: 'alt+2' },
   { id: 'global.pageCode', category: 'global', labelKey: 'hotkeys.global.pageCode', default: 'alt+3' },
   { id: 'global.pageRepos', category: 'global', labelKey: 'hotkeys.global.pageRepos', default: 'alt+4' },
-  { id: 'global.pageChatgpt', category: 'global', labelKey: 'hotkeys.global.pageChatgpt', default: 'alt+5' },
   { id: 'global.pageApps', category: 'global', labelKey: 'hotkeys.global.pageApps', default: 'alt+6' },
   { id: 'global.pageTerminal', category: 'global', labelKey: 'hotkeys.global.pageTerminal', default: 'alt+7' },
   { id: 'global.pageKnowledge', category: 'global', labelKey: 'hotkeys.global.pageKnowledge', default: 'alt+8' },
@@ -44,8 +42,6 @@ const HOTKEY_DEFS = [
 
   { id: 'code.save', category: 'code', labelKey: 'hotkeys.code.save', default: 'ctrl+s' },
   { id: 'code.toggleChat', category: 'code', labelKey: 'hotkeys.code.toggleChat', default: 'ctrl+shift+i' },
-
-  { id: 'chatgpt.newChat', category: 'chatgpt', labelKey: 'hotkeys.chatgpt.newChat', default: 'ctrl+shift+n' },
 
   { id: 'apps.add', category: 'apps', labelKey: 'hotkeys.apps.add', default: 'ctrl+shift+a' },
 
@@ -266,7 +262,7 @@ function closeTopModalHotkey() {
 function runHotkeyAction(id) {
   switch (id) {
     case 'global.openSettings':
-      if (typeof openSettingsModal === 'function') openSettingsModal('account');
+      if (typeof openSettingsModal === 'function') openSettingsModal('appearance');
       break;
     case 'global.openShortcuts':
       if (typeof openSettingsModal === 'function') openSettingsModal('shortcuts');
@@ -291,9 +287,6 @@ function runHotkeyAction(id) {
       break;
     case 'global.pageCode':
       if (typeof switchPage === 'function') switchPage('code');
-      break;
-    case 'global.pageChatgpt':
-      if (typeof switchPage === 'function') switchPage('chatgpt');
       break;
     case 'global.pageApps':
       if (typeof switchPage === 'function') switchPage('apps');
@@ -341,9 +334,6 @@ function runHotkeyAction(id) {
       break;
     case 'code.toggleChat':
       if (getActivePageName() === 'code') document.getElementById('cursor-chat-toolbar-toggle')?.click();
-      break;
-    case 'chatgpt.newChat':
-      if (getActivePageName() === 'chatgpt') document.getElementById('chatgpt-new-chat')?.click();
       break;
     case 'apps.add':
       if (getActivePageName() === 'apps') document.getElementById('apps-add-btn')?.click();

@@ -3,6 +3,8 @@
 import platform
 import shutil
 import subprocess
+
+import win_process
 import sys
 from typing import Any, Optional
 
@@ -14,7 +16,7 @@ except ImportError:
 
 def _run_ps(command: str, timeout: int = 12) -> str:
     try:
-        result = subprocess.run(
+        result = win_process.run(
             ["powershell", "-NoProfile", "-Command", command],
             capture_output=True,
             text=True,
@@ -76,7 +78,7 @@ def _nvidia_gpu_stats() -> list[dict[str, Any]]:
     if not shutil.which("nvidia-smi"):
         return []
     try:
-        result = subprocess.run(
+        result = win_process.run(
             [
                 "nvidia-smi",
                 "--query-gpu=name,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu",

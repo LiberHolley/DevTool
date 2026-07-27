@@ -206,6 +206,24 @@ def delete_project_data(project_id: str) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def iter_all_project_notes() -> list[dict]:
+    items: list[dict] = []
+    for project_id in list_project_ids_from_disk():
+        for note in load_project_notes(project_id):
+            enriched = dict(note)
+            enriched.setdefault("project_id", project_id)
+            items.append(enriched)
+    return items
+
+
+def find_note(note_id: str) -> tuple[Optional[str], Optional[dict]]:
+    for project_id in list_project_ids_from_disk():
+        for note in load_project_notes(project_id):
+            if note.get("id") == note_id:
+                return project_id, note
+    return None, None
+
+
 def ensure_user_layout(projects: list[dict]) -> None:
     """Run one-time migration from flat user dir to account + projects/{id}/ layout."""
     root = user_dir()

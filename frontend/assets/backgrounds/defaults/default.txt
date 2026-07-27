@@ -1,0 +1,4 @@
+# Put the file name of the wallpaper that should be selected for new users.
+# Example:
+# velis-default.png
+Velis.png

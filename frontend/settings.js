@@ -2,36 +2,51 @@
 
 const THEME_KEY = 'devtools_theme';
 const FONT_SIZE_KEY = 'devtools_font_size';
+const FONT_ID_KEY = 'devtools_font_id';
 const FONT_UI_KEY = 'devtools_font_ui';
 const FONT_MONO_KEY = 'devtools_font_mono';
 const CONFIRM_EXIT_KEY = 'devtools_confirm_exit';
 const REDUCE_MOTION_KEY = 'devtools_reduce_motion';
 const BACKGROUND_KEY = 'devtools_background';
 const BACKGROUND_MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const SELECTED_FONT_STYLE_ID = 'devtool-selected-font-face';
+const FONT_PREVIEW_STYLE_ID = 'devtool-font-preview-faces';
+const SELECTED_FONT_FAMILY = 'DevToolSelectedFont';
+const DEFAULT_FONT_ID = 'default';
+const DEFAULT_FONT_FAMILY = '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+const BASE_UI_FONT_PX = 14;
 
-const BACKGROUND_PRESETS = [
-  { id: 'aurora', nameKey: 'settings.backgroundPresetAurora', url: '/assets/backgrounds/aurora.svg' },
-  { id: 'ocean', nameKey: 'settings.backgroundPresetOcean', url: '/assets/backgrounds/ocean.svg' },
-  { id: 'sunset', nameKey: 'settings.backgroundPresetSunset', url: '/assets/backgrounds/sunset.svg' },
-  { id: 'mountains', nameKey: 'settings.backgroundPresetMountains', url: '/assets/backgrounds/mountains.svg' },
-  { id: 'mesh', nameKey: 'settings.backgroundPresetMesh', url: '/assets/backgrounds/mesh.svg' },
-  { id: 'paper', nameKey: 'settings.backgroundPresetPaper', url: '/assets/backgrounds/paper.svg' },
+const DEFAULT_BACKGROUNDS = [
+  { id: 'velis.png', fileName: 'Velis.png', isGlobalDefault: true, url: '/assets/backgrounds/defaults/Velis.png' },
+  { id: 'blockearth.png', fileName: 'BlockEarth.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/BlockEarth.png' },
+  { id: 'car.png', fileName: 'Car.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/Car.png' },
+  { id: 'couple.png', fileName: 'Couple.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/Couple.png' },
+  { id: 'dreamcore.png', fileName: 'Dreamcore.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/Dreamcore.png' },
+  { id: 'galaxy.png', fileName: 'Galaxy.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/Galaxy.png' },
+  { id: 'inkwashpainting.png', fileName: 'InkWashPainting.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/InkWashPainting.png' },
+  { id: 'island.png', fileName: 'Island.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/Island.png' },
+  { id: 'middleages.png', fileName: 'MiddleAges.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/MiddleAges.png' },
+  { id: 'oilpainting.png', fileName: 'OilPainting.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/OilPainting.png' },
+  { id: 'scavenger.png', fileName: 'Scavenger.png', isGlobalDefault: false, url: '/assets/backgrounds/defaults/Scavenger.png' }
 ];
 
+const BACKGROUND_INITIALIZED_KEY = 'devtools_background_initialized';
+
 const THEMES = [
-  { id: 'light', nameKey: 'theme.light', descKey: 'theme.lightDesc', colors: ['#f6f8fa', '#ffffff', '#0969da'] },
-  { id: 'soft', nameKey: 'theme.soft', descKey: 'theme.softDesc', colors: ['#f8f6f3', '#fffdf8', '#0870c4'] },
-  { id: 'dark', nameKey: 'theme.dark', descKey: 'theme.darkDesc', colors: ['#0f1117', '#161b22', '#58a6ff'] },
-  { id: 'slate', nameKey: 'theme.slate', descKey: 'theme.slateDesc', colors: ['#181a1f', '#1e2128', '#7c8cff'] },
-  { id: 'warm', nameKey: 'theme.warm', descKey: 'theme.warmDesc', colors: ['#1a1814', '#221f1a', '#c9984a'] },
+  { id: 'velis', nameKey: 'theme.velis', descKey: 'theme.velisDesc', colors: ['#080b18', '#11142a', '#00e5ff'] },
   { id: 'contrast', nameKey: 'theme.contrast', descKey: 'theme.contrastDesc', colors: ['#000000', '#141414', '#ffff00'] },
 ];
 
 const LEGACY_THEME_MAP = {
-  blue: 'slate',
+  blue: 'velis',
+  light: 'velis',
+  soft: 'velis',
+  dark: 'velis',
+  slate: 'velis',
+  warm: 'velis',
 };
 
-const DEFAULT_THEME = 'light';
+const DEFAULT_THEME = 'velis';
 
 function normalizeThemeId(id) {
   const raw = id || DEFAULT_THEME;
@@ -46,32 +61,33 @@ const MONO_FONTS = {
   source: '"Source Code Pro", "Consolas", monospace',
 };
 
-/** 五档界面字号，默认取中间档 md */
+/** 与 Velis 一致：小 / 中 / 大（相对 14px 的缩放） */
 const FONT_SIZES = [
-  { id: 'xs', px: 12 },
-  { id: 'sm', px: 13 },
-  { id: 'md', px: 14 },
-  { id: 'lg', px: 17 },
-  { id: 'xl', px: 20 },
+  { id: 'small', labelKey: 'fontSize.small', label: '小', scale: 0.875 },
+  { id: 'medium', labelKey: 'fontSize.medium', label: '中', scale: 1 },
+  { id: 'large', labelKey: 'fontSize.large', label: '大', scale: 1.15 },
 ];
 
-const DEFAULT_FONT_SIZE = FONT_SIZES[Math.floor(FONT_SIZES.length / 2)].id;
+const DEFAULT_FONT_SIZE = 'medium';
+const LEGACY_FONT_SIZE_MAP = { xs: 'small', sm: 'small', md: 'medium', lg: 'large', xl: 'large' };
 
 let settingsBound = false;
 let customBackgroundFiles = [];
+let fontCatalog = [];
+let fontDropdownOpen = false;
+let selectedFontStyleKey = '';
 
 const WALLPAPER_BLUR_MAX = 24;
-const WALLPAPER_BLUR_DEFAULT = 12;
-const WALLPAPER_TRANSPARENCY_DEFAULT = 9;
-const POPUP_OPACITY_DEFAULT = 92;
+const WALLPAPER_BLUR_DEFAULT = 0;
+const WALLPAPER_TRANSPARENCY_DEFAULT = 50;
+const POPUP_OPACITY_DEFAULT = 50;
 const POPUP_OPACITY_MIN = 50;
 const POPUP_TRANSPARENCY_DEFAULT = 100 - POPUP_OPACITY_DEFAULT;
 const POPUP_TRANSPARENCY_MAX = 100 - POPUP_OPACITY_MIN;
 const POPUP_GLASS_OFFSET = 6;
 
 function isLightWallpaperTheme() {
-  const theme = document.documentElement.getAttribute('data-theme') || 'light';
-  return theme === 'light' || theme === 'soft';
+  return false;
 }
 
 /** 壁纸背景下高对比度文字色（实心 rgb，避免半透明发灰） */
@@ -90,16 +106,15 @@ function getWallpaperContrastTextColors(isLight) {
   };
 }
 
-/** 从通透度 (0=实心界面, 100=壁纸最清晰) 推导各层参数 */
+/** 从通透度推导各层参数（与 Velis applyAppearance 一致） */
 function computeWallpaperEffectFromTransparency(transparency) {
   const t = clampOpacityPercent(transparency, WALLPAPER_TRANSPARENCY_DEFAULT) / 100;
-  const isLight = isLightWallpaperTheme();
-  const surfaceOpacity = Math.round(100 - t * 94);
-  const overlayOpacity = Math.round(8 + t * 52);
-  const overlayTint = Math.round((isLight ? 1 : -1) * t * 55);
-  // 通透度越高，文字越快切到高对比色（70% 时约 95% 混合）
-  const textContrastMix = Math.min(100, Math.round(t * 100 + t * 35));
-  const textContrast = getWallpaperContrastTextColors(isLight);
+  const isDarkBg = true;
+  const surfaceOpacity = Math.max(0, Math.round(100 - t * 100));
+  const overlayOpacity = Math.round((1 - t) ** 2 * 18);
+  const overlayTint = Math.round((isDarkBg ? -1 : 1) * (1 - t) * t * 50);
+  const textContrastMix = Math.round(t * 100);
+  const textContrast = getWallpaperContrastTextColors(false);
   return {
     surfaceOpacity,
     overlayOpacity,
@@ -125,6 +140,16 @@ function normalizeBackgroundBlur(value) {
   return px > 0 ? px : 0;
 }
 
+function getDefaultBackgroundById(id) {
+  if (!id) return null;
+  const key = String(id).toLowerCase();
+  return DEFAULT_BACKGROUNDS.find((item) => item.id === key || item.fileName.toLowerCase() === key) || null;
+}
+
+function getGlobalDefaultBackground() {
+  return DEFAULT_BACKGROUNDS.find((item) => item.isGlobalDefault) || DEFAULT_BACKGROUNDS[0] || null;
+}
+
 function normalizeBackground(value) {
   const transparency = deriveTransparencyFromLegacy(value);
   const blurPx = normalizeBackgroundBlur(value);
@@ -132,7 +157,7 @@ function normalizeBackground(value) {
   const wallpaperFields = {
     transparency,
     blurPx,
-    popupTransparency: getPopupTransparency(value),
+    popupTransparency: POPUP_TRANSPARENCY_DEFAULT,
     surfaceOpacity: effect.surfaceOpacity,
     textOpacity: effect.textOpacity,
     overlayOpacity: effect.overlayOpacity,
@@ -142,8 +167,9 @@ function normalizeBackground(value) {
   if (!value || typeof value !== 'object') {
     return { type: 'none', ...wallpaperFields };
   }
-  if (value.type === 'preset' && value.id && BACKGROUND_PRESETS.some((p) => p.id === value.id)) {
-    return { type: 'preset', id: value.id, ...wallpaperFields };
+  if ((value.type === 'default' || value.type === 'preset') && value.id) {
+    const item = getDefaultBackgroundById(value.id);
+    if (item) return { type: 'default', id: item.id, ...wallpaperFields };
   }
   if (value.type === 'custom' && value.id && typeof value.id === 'string') {
     return { type: 'custom', id: value.id, ...wallpaperFields };
@@ -184,7 +210,7 @@ function clampOverlayTint(value, fallback = 0) {
 }
 
 const WALLPAPER_SURFACE_THEME_VARS = [
-  'bg-primary', 'bg-secondary', 'bg-tertiary', 'bg-hover',
+  'bg-primary', 'bg-secondary', 'bg-tertiary', 'bg-title', 'bg-hover',
   'surface-panel', 'surface-base', 'surface-raised', 'surface-hover', 'surface-accent-soft',
 ];
 
@@ -211,6 +237,44 @@ function writeBackgroundSettings(bg) {
     uiSetGlobal('background', normalized);
   }
   localStorage.setItem(BACKGROUND_KEY, JSON.stringify(normalized));
+}
+
+
+function isBackgroundInitialized() {
+  if (typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    const v = uiGetGlobal('default_background_initialized');
+    if (v === true || v === false) return v;
+  }
+  return localStorage.getItem(BACKGROUND_INITIALIZED_KEY) === '1';
+}
+
+function markBackgroundInitialized() {
+  if (typeof uiSetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
+    uiSetGlobal('default_background_initialized', true);
+  }
+  localStorage.setItem(BACKGROUND_INITIALIZED_KEY, '1');
+}
+
+/** 首次使用：自动选中与 Velis 相同的默认壁纸 */
+function ensureDefaultBackground() {
+  const bg = readBackgroundSettings();
+  if (bg.type !== 'none') {
+    markBackgroundInitialized();
+    return;
+  }
+  if (isBackgroundInitialized()) return;
+  const item = getGlobalDefaultBackground();
+  if (!item) {
+    markBackgroundInitialized();
+    return;
+  }
+  writeBackgroundSettings({
+    type: 'default',
+    id: item.id,
+    transparency: WALLPAPER_TRANSPARENCY_DEFAULT,
+    blurPx: 0,
+  });
+  markBackgroundInitialized();
 }
 
 function writeBackgroundOpacity(partial) {
@@ -368,8 +432,6 @@ function syncWallpaperDependentSurfaces() {
   requestAnimationFrame(() => {
     if (typeof syncMonacoEditorThemes === 'function') syncMonacoEditorThemes();
     if (typeof applyTerminalThemes === 'function') applyTerminalThemes();
-    if (typeof applyVscodeShellAppearance === 'function') applyVscodeShellAppearance();
-    if (typeof syncVscodeAppearanceIfActive === 'function') syncVscodeAppearanceIfActive();
   });
 }
 
@@ -481,9 +543,9 @@ function syncBackgroundOpacityControls() {
 
 function buildBackgroundImageUrl(bg) {
   if (!bg || bg.type === 'none') return '';
-  if (bg.type === 'preset') {
-    const preset = BACKGROUND_PRESETS.find((p) => p.id === bg.id);
-    return preset ? preset.url : '';
+  if (bg.type === 'default' || bg.type === 'preset') {
+    const item = getDefaultBackgroundById(bg.id);
+    return item ? item.url : '';
   }
   if (bg.type === 'custom') {
     const token = typeof getSessionToken === 'function' ? getSessionToken() : '';
@@ -560,12 +622,12 @@ function renderBackgroundGrid() {
       <span class="settings-background-thumb settings-background-none-thumb">${escapeHtml(noneLabel)}</span>
       <span class="settings-background-name">${escapeHtml(noneLabel)}</span>
     </button>
-    ${BACKGROUND_PRESETS.map((preset) => {
-      const active = isBackgroundActive({ type: 'preset', id: preset.id }, current);
-      const name = typeof t === 'function' ? t(preset.nameKey) : preset.id;
+    ${DEFAULT_BACKGROUNDS.map((item) => {
+      const active = isBackgroundActive({ type: 'default', id: item.id }, current);
+      const name = item.fileName.replace(/\.[^.]+$/, '');
       return `
-        <button type="button" class="settings-background-card ${active ? 'active' : ''}" data-bg-type="preset" data-bg-id="${escapeAttr(preset.id)}">
-          <span class="settings-background-thumb" style="background-image:url('${escapeAttr(preset.url)}')"></span>
+        <button type="button" class="settings-background-card ${active ? 'active' : ''}" data-bg-type="default" data-bg-id="${escapeAttr(item.id)}">
+          <span class="settings-background-thumb" style="background-image:url('${escapeAttr(item.url)}')"></span>
           <span class="settings-background-name">${escapeHtml(name)}</span>
         </button>`;
     }).join('')}
@@ -576,8 +638,8 @@ function renderBackgroundGrid() {
       const type = btn.dataset.bgType;
       if (type === 'none') {
         writeBackgroundSettings({ type: 'none' });
-      } else if (type === 'preset') {
-        writeBackgroundSettings({ type: 'preset', id: btn.dataset.bgId });
+      } else if (type === 'default' || type === 'preset') {
+        writeBackgroundSettings({ type: 'default', id: btn.dataset.bgId });
       }
       applyWallpaper();
       renderBackgroundGrid();
@@ -719,7 +781,8 @@ async function uploadBackgroundFile(file) {
 }
 
 function normalizeFontSize(value) {
-  if (FONT_SIZES.some(s => s.id === value)) return value;
+  const mapped = LEGACY_FONT_SIZE_MAP[value] || value;
+  if (FONT_SIZES.some(s => s.id === mapped)) return mapped;
   return DEFAULT_FONT_SIZE;
 }
 
@@ -732,6 +795,395 @@ function getStoredFontSize() {
   const raw = localStorage.getItem(FONT_SIZE_KEY);
   if (!raw) return DEFAULT_FONT_SIZE;
   return normalizeFontSize(raw);
+}
+
+function getStoredFontId() {
+  return readUiString(FONT_ID_KEY, 'font_id', DEFAULT_FONT_ID) || DEFAULT_FONT_ID;
+}
+
+function fontSizeScale(id) {
+  return FONT_SIZES.find((s) => s.id === id)?.scale ?? 1;
+}
+
+function getUiFontSizePx() {
+  return Math.round(BASE_UI_FONT_PX * fontSizeScale(getStoredFontSize()));
+}
+
+function getUiMonoFontFamily() {
+  const fontMono = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
+  return MONO_FONTS[fontMono] || MONO_FONTS.cascadia;
+}
+
+window.getUiFontSizePx = getUiFontSizePx;
+window.getUiMonoFontFamily = getUiMonoFontFamily;
+
+function escapeCssString(value) {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r?\n|\f/g, ' ');
+}
+
+function quoteCssString(value) {
+  return `"${escapeCssString(value)}"`;
+}
+
+function fontFormatFromFileName(fileName) {
+  const ext = String(fileName || '').split('.').pop()?.toLowerCase();
+  if (ext === 'woff2') return 'woff2';
+  if (ext === 'woff') return 'woff';
+  if (ext === 'otf') return 'opentype';
+  return 'truetype';
+}
+
+function fontSource(item) {
+  if (item?.source === 'system') return 'system';
+  if (item?.source === 'builtin') return 'builtin';
+  return 'app';
+}
+
+function fontLabel(item) {
+  return item?.familyName || item?.fileName || item?.id || 'Default';
+}
+
+function buildFontFileUrl(fontId) {
+  const token = typeof getSessionToken === 'function' ? getSessionToken() : '';
+  const params = new URLSearchParams();
+  params.set('id', fontId);
+  params.set('t', String(Date.now()));
+  if (token) params.set('session', token);
+  return `${API}/fonts/file?${params.toString()}`;
+}
+
+function removeSelectedFontStyle() {
+  document.getElementById(SELECTED_FONT_STYLE_ID)?.remove();
+  selectedFontStyleKey = '';
+}
+
+function resolveSelectedFont(fontId, fonts) {
+  return (fonts || fontCatalog).find((item) => item.id === fontId);
+}
+
+function applyFont(fontId = getStoredFontId(), fonts = fontCatalog) {
+  const root = document.documentElement;
+  const activeFont = resolveSelectedFont(fontId, fonts);
+
+  if (activeFont?.source === 'system' && activeFont.familyName) {
+    removeSelectedFontStyle();
+    root.style.setProperty(
+      '--app-font-family',
+      `${quoteCssString(activeFont.familyName)}, ${DEFAULT_FONT_FAMILY}`,
+    );
+    root.style.setProperty('--font-ui', `var(--app-font-family)`);
+    return;
+  }
+
+  if (!activeFont?.storedPath && activeFont?.id !== DEFAULT_FONT_ID) {
+    // Keep trying file if storedPath exists; otherwise fall through
+  }
+
+  if (!activeFont?.storedPath) {
+    removeSelectedFontStyle();
+    root.style.setProperty('--app-font-family', DEFAULT_FONT_FAMILY);
+    root.style.setProperty('--font-ui', `var(--app-font-family)`);
+    return;
+  }
+
+  const url = buildFontFileUrl(activeFont.id);
+  const format = fontFormatFromFileName(activeFont.fileName || activeFont.storedPath);
+  const nextKey = `${activeFont.id}\n${activeFont.storedPath}`;
+  let style = document.getElementById(SELECTED_FONT_STYLE_ID);
+  if (selectedFontStyleKey !== nextKey || !style) {
+    if (!style) {
+      style = document.createElement('style');
+      style.id = SELECTED_FONT_STYLE_ID;
+      document.head.appendChild(style);
+    }
+    style.textContent = `@font-face { font-family: ${quoteCssString(SELECTED_FONT_FAMILY)}; src: url(${quoteCssString(url)}) format("${format}"); font-weight: 100 900; font-style: normal; font-display: swap; }`;
+    selectedFontStyleKey = nextKey;
+  }
+  root.style.setProperty(
+    '--app-font-family',
+    `${quoteCssString(SELECTED_FONT_FAMILY)}, ${DEFAULT_FONT_FAMILY}`,
+  );
+  root.style.setProperty('--font-ui', `var(--app-font-family)`);
+}
+
+function applyUiFontSize(size = getStoredFontSize()) {
+  const id = normalizeFontSize(size);
+  const scale = fontSizeScale(id);
+  const root = document.documentElement;
+  root.setAttribute('data-font-size', id);
+  root.setAttribute('data-ui-font-size', id);
+  root.style.setProperty('--ui-font-size-scale', String(scale));
+  root.style.setProperty('--ui-font-size', `${Math.round(BASE_UI_FONT_PX * scale)}px`);
+  root.style.fontSize = `${Math.round(BASE_UI_FONT_PX * scale)}px`;
+}
+
+function previewFontFamilyName(item) {
+  const key = `${item.id}\n${item.storedPath || ''}`;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `DevToolFontPreview-${(hash >>> 0).toString(36)}`;
+}
+
+function upsertFontPreviewStyle(cssText) {
+  let style = document.getElementById(FONT_PREVIEW_STYLE_ID);
+  if (!cssText) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = document.createElement('style');
+    style.id = FONT_PREVIEW_STYLE_ID;
+    document.head.appendChild(style);
+  }
+  if (style.textContent !== cssText) style.textContent = cssText;
+}
+
+function buildFontPreviewCss(items) {
+  const seen = new Set();
+  return (items || [])
+    .filter((item) => item.storedPath)
+    .map((item) => {
+      const family = previewFontFamilyName(item);
+      if (seen.has(family)) return '';
+      seen.add(family);
+      const url = buildFontFileUrl(item.id);
+      const format = fontFormatFromFileName(item.fileName || item.storedPath);
+      return `@font-face { font-family: ${quoteCssString(family)}; src: url(${quoteCssString(url)}) format("${format}"); font-weight: 100 900; font-style: normal; font-display: swap; }`;
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+function fontPreviewStyleAttr(item) {
+  if (item.storedPath) {
+    const fallback = fontSource(item) === 'system' && item.familyName
+      ? `${quoteCssString(item.familyName)}, ${DEFAULT_FONT_FAMILY}`
+      : DEFAULT_FONT_FAMILY;
+    return `font-family:${quoteCssString(previewFontFamilyName(item))}, ${fallback};`;
+  }
+  if (fontSource(item) === 'system' && item.familyName) {
+    return `font-family:${quoteCssString(item.familyName)}, ${DEFAULT_FONT_FAMILY};`;
+  }
+  return '';
+}
+
+function splitFontOptions(options) {
+  const builtinFonts = [];
+  const systemFonts = [];
+  const appFonts = [];
+  for (const item of options || []) {
+    const source = fontSource(item);
+    if (source === 'system') systemFonts.push(item);
+    else if (source === 'builtin') builtinFonts.push(item);
+    else appFonts.push(item);
+  }
+  return { builtinFonts, systemFonts, appFonts };
+}
+
+function setFontDropdownOpen(open) {
+  fontDropdownOpen = !!open;
+  const trigger = document.getElementById('settings-font-trigger');
+  const panel = document.getElementById('settings-font-panel');
+  if (trigger) {
+    trigger.classList.toggle('active', fontDropdownOpen);
+    trigger.setAttribute('aria-expanded', fontDropdownOpen ? 'true' : 'false');
+  }
+  if (panel) panel.classList.toggle('hidden', !fontDropdownOpen);
+}
+
+function renderFontSizeGroup() {
+  const group = document.getElementById('settings-font-size-group');
+  if (!group) return;
+  const current = getStoredFontSize();
+  const aria = typeof t === 'function' ? t('settings.fontSizeTitle') : '字体大小';
+  group.setAttribute('aria-label', aria);
+  group.innerHTML = FONT_SIZES.map((option) => {
+    const active = option.id === current;
+    const label = typeof t === 'function' ? t(option.labelKey) : option.label;
+    return `
+      <button type="button" role="radio" aria-checked="${active ? 'true' : 'false'}"
+        class="settings-font-size-option${active ? ' active' : ''}" data-font-size="${escapeAttr(option.id)}">
+        <span class="settings-font-size-preview" style="font-size:${Math.round(BASE_UI_FONT_PX * option.scale)}px">A</span>
+        <span class="settings-font-size-label">${escapeHtml(label)}</span>
+      </button>
+    `;
+  }).join('');
+  group.querySelectorAll('[data-font-size]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const size = normalizeFontSize(btn.getAttribute('data-font-size'));
+      writeUiString(FONT_SIZE_KEY, 'font_size', size);
+      applyPreferences();
+      renderFontSizeGroup();
+    });
+  });
+}
+
+function renderFontDropdownValue() {
+  const valueEl = document.getElementById('settings-font-value');
+  if (!valueEl) return;
+  const currentId = getStoredFontId();
+  const selected = resolveSelectedFont(currentId, fontCatalog);
+  if (!selected) {
+    valueEl.textContent = typeof t === 'function' ? t('settings.fontBuiltin') : '内置字体';
+    valueEl.removeAttribute('style');
+    return;
+  }
+  valueEl.textContent = fontLabel(selected);
+  const style = fontPreviewStyleAttr(selected);
+  if (style) valueEl.setAttribute('style', style);
+  else valueEl.removeAttribute('style');
+}
+
+function renderFontDropdownPanel() {
+  const panel = document.getElementById('settings-font-panel');
+  if (!panel) return;
+  const currentId = getStoredFontId();
+  const { builtinFonts, systemFonts, appFonts } = splitFontOptions(fontCatalog);
+  const builtinLabel = typeof t === 'function' ? t('settings.fontBuiltin') : '内置字体';
+  const systemLabel = typeof t === 'function' ? t('settings.fontSystem') : '系统字体';
+  const folderLabel = typeof t === 'function' ? t('settings.fontCustom') : '自定义字体';
+  const deleteLabel = typeof t === 'function' ? t('settings.fontDelete') : '删除字体';
+
+  const renderOption = (item, deletable = false) => {
+    const active = item.id === currentId;
+    const style = fontPreviewStyleAttr(item);
+    const title = item.fileName && item.fileName !== item.familyName
+      ? `${fontLabel(item)} · ${item.fileName}`
+      : fontLabel(item);
+    return `
+      <div class="settings-font-option-row${active ? ' active' : ''}" role="option" aria-selected="${active ? 'true' : 'false'}">
+        <button type="button" class="settings-dropdown-item settings-font-option${active ? ' active' : ''}" data-font-id="${escapeAttr(item.id)}">
+          <span class="settings-dropdown-indicator" aria-hidden="true">${active ? '✓' : ''}</span>
+          <span class="settings-dropdown-item-label">
+            <span class="settings-font-preview" title="${escapeAttr(title)}" ${style ? `style="${escapeAttr(style)}"` : ''}>${escapeHtml(fontLabel(item))}</span>
+          </span>
+        </button>
+        ${deletable ? `<button type="button" class="settings-font-delete" data-delete-font-id="${escapeAttr(item.id)}" title="${escapeAttr(deleteLabel)}" aria-label="${escapeAttr(deleteLabel)}">×</button>` : ''}
+      </div>
+    `;
+  };
+
+  const sections = [];
+  if (builtinFonts.length) {
+    sections.push(`<div class="settings-dropdown-group-label">${escapeHtml(builtinLabel)}</div>`);
+    sections.push(...builtinFonts.map((item) => renderOption(item)));
+  }
+  if (appFonts.length) {
+    sections.push(`<div class="settings-dropdown-group-label">${escapeHtml(folderLabel)}</div>`);
+    sections.push(...appFonts.map((item) => renderOption(item, true)));
+  }
+  if (systemFonts.length) {
+    sections.push(`<div class="settings-dropdown-group-label">${escapeHtml(systemLabel)}</div>`);
+    sections.push(...systemFonts.map((item) => renderOption(item)));
+  }
+  if (!sections.length) {
+    sections.push(`<div class="settings-dropdown-group-label">${escapeHtml(builtinLabel)}</div>`);
+  }
+  panel.innerHTML = sections.join('');
+  upsertFontPreviewStyle(buildFontPreviewCss(fontCatalog));
+  renderFontDropdownValue();
+
+  panel.querySelectorAll('[data-font-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-font-id') || DEFAULT_FONT_ID;
+      writeUiString(FONT_ID_KEY, 'font_id', id);
+      applyFont(id);
+      setFontDropdownOpen(false);
+      renderFontDropdownPanel();
+      if (typeof syncCursorEditorFontSize === 'function') syncCursorEditorFontSize();
+      if (typeof syncKnowledgeEditorFontSize === 'function') syncKnowledgeEditorFontSize();
+    });
+  });
+  panel.querySelectorAll('[data-delete-font-id]').forEach((btn) => {
+    btn.addEventListener('click', async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const id = btn.getAttribute('data-delete-font-id');
+      if (!id) return;
+      const item = resolveSelectedFont(id, fontCatalog);
+      const name = fontLabel(item || { id });
+      const ok = await (typeof showConfirm === 'function'
+        ? showConfirm(typeof t === 'function' ? t('settings.fontDeleteConfirm', { name }) : `删除自定义字体「${name}」？`)
+        : Promise.resolve(window.confirm(`删除自定义字体「${name}」？`)));
+      if (!ok) return;
+      try {
+        await api(`/fonts?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (getStoredFontId() === id) {
+          writeUiString(FONT_ID_KEY, 'font_id', DEFAULT_FONT_ID);
+        }
+        await loadFontCatalog();
+        applyFont(getStoredFontId());
+      } catch (err) {
+        if (typeof showAlert === 'function') await showAlert(err.message || String(err));
+      }
+    });
+  });
+}
+
+async function loadFontCatalog() {
+  try {
+    const data = await api('/fonts');
+    fontCatalog = Array.isArray(data?.items) ? data.items : [];
+  } catch {
+    fontCatalog = [];
+  }
+  if (!resolveSelectedFont(getStoredFontId(), fontCatalog) && fontCatalog.length) {
+    const fallback = fontCatalog.find((item) => item.id === DEFAULT_FONT_ID) || fontCatalog[0];
+    if (fallback) writeUiString(FONT_ID_KEY, 'font_id', fallback.id);
+  }
+  renderFontDropdownPanel();
+  applyFont(getStoredFontId());
+}
+
+async function importFontFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const form = new FormData();
+  files.forEach((file) => form.append('files', file, file.name));
+  try {
+    const data = await api('/fonts/import', { method: 'POST', body: form });
+    await loadFontCatalog();
+    const first = data?.items?.[0];
+    if (first?.id) {
+      writeUiString(FONT_ID_KEY, 'font_id', first.id);
+      applyFont(first.id);
+      renderFontDropdownPanel();
+    }
+  } catch (err) {
+    if (typeof showAlert === 'function') await showAlert(err.message || String(err));
+  }
+}
+
+function bindFontControls() {
+  const trigger = document.getElementById('settings-font-trigger');
+  const wrap = document.getElementById('settings-font-dropdown');
+  trigger?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setFontDropdownOpen(!fontDropdownOpen);
+  });
+  document.getElementById('settings-font-import-btn')?.addEventListener('click', () => {
+    document.getElementById('settings-font-file')?.click();
+  });
+  document.getElementById('settings-font-file')?.addEventListener('change', (e) => {
+    const files = e.target.files;
+    e.target.value = '';
+    if (files?.length) void importFontFiles(files);
+  });
+  document.addEventListener('mousedown', (event) => {
+    if (!fontDropdownOpen) return;
+    if (wrap && wrap.contains(event.target)) return;
+    setFontDropdownOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && fontDropdownOpen) setFontDropdownOpen(false);
+  });
 }
 
 function readUiBool(lsKey, uiPath, defaultTrue = true) {
@@ -771,50 +1223,24 @@ function writeUiBool(lsKey, uiPath, value) {
   localStorage.setItem(lsKey, value ? '1' : '0');
 }
 
-function populateFontSizeSelect() {
-  const select = document.getElementById('settings-font-size');
-  if (!select) return;
-  const current = getStoredFontSize();
-  select.innerHTML = FONT_SIZES.map(s => `
-    <option value="${escapeAttr(s.id)}" ${s.id === current ? 'selected' : ''}>${escapeHtml(t(`fontSize.${s.id}`))} (${s.px}px)</option>
-  `).join('');
-}
-
 function getThemeName(id) {
   const theme = THEMES.find((t) => t.id === normalizeThemeId(id));
   return theme ? t(theme.nameKey) : id;
 }
 
-function getUiFontSizePx() {
-  const id = getStoredFontSize();
-  return FONT_SIZES.find(s => s.id === id)?.px || 14;
-}
-
-function getUiMonoFontFamily() {
-  const fontMono = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
-  return MONO_FONTS[fontMono] || MONO_FONTS.cascadia;
-}
-
-window.getUiFontSizePx = getUiFontSizePx;
-window.getUiMonoFontFamily = getUiMonoFontFamily;
-
 /** 登录门前仅应用主题/字体，避免共享 localStorage 壁纸导致灰屏 */
 function applyBootPreferences() {
   const theme = normalizeThemeId(localStorage.getItem(THEME_KEY) || DEFAULT_THEME);
   const fontSize = normalizeFontSize(localStorage.getItem(FONT_SIZE_KEY) || DEFAULT_FONT_SIZE);
-  const fontUi = localStorage.getItem(FONT_UI_KEY) || 'system';
   const fontMono = localStorage.getItem(FONT_MONO_KEY) || 'cascadia';
   const reduceMotion = localStorage.getItem(REDUCE_MOTION_KEY) === '1';
-  const px = FONT_SIZES.find((s) => s.id === fontSize)?.px || 14;
 
   document.documentElement.setAttribute('data-theme', theme);
-  document.documentElement.setAttribute('data-font-size', fontSize);
-  document.documentElement.setAttribute('data-font-ui', fontUi);
-  document.documentElement.setAttribute('data-font-mono', fontMono);
   document.documentElement.classList.toggle('reduce-motion', reduceMotion);
-  document.documentElement.style.setProperty('--ui-font-size', `${px}px`);
-  document.documentElement.style.fontSize = `${px}px`;
   document.documentElement.style.setProperty('--font-mono', MONO_FONTS[fontMono] || MONO_FONTS.cascadia);
+  applyUiFontSize(fontSize);
+  document.documentElement.style.setProperty('--app-font-family', DEFAULT_FONT_FAMILY);
+  document.documentElement.style.setProperty('--font-ui', 'var(--app-font-family)');
 
   const root = document.querySelector('.app-root');
   if (root) {
@@ -828,25 +1254,25 @@ function applyBootPreferences() {
 }
 
 function applyPreferences() {
+  ensureDefaultBackground();
   const storedTheme = readUiString(THEME_KEY, 'theme', DEFAULT_THEME);
   const theme = normalizeThemeId(storedTheme);
   if (theme !== storedTheme) {
     writeUiString(THEME_KEY, 'theme', theme);
   }
   const fontSize = getStoredFontSize();
-  const fontUi = readUiString(FONT_UI_KEY, 'font_ui', 'system');
   const fontMono = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
   const reduceMotion = readUiBool(REDUCE_MOTION_KEY, 'reduce_motion', false);
-  const px = getUiFontSizePx();
 
   document.documentElement.setAttribute('data-theme', theme);
   localStorage.setItem(THEME_KEY, theme);
-  document.documentElement.setAttribute('data-font-size', fontSize);
-  document.documentElement.setAttribute('data-font-ui', fontUi);
-  document.documentElement.setAttribute('data-font-mono', fontMono);
   document.documentElement.classList.toggle('reduce-motion', reduceMotion);
-  document.documentElement.style.setProperty('--ui-font-size', `${px}px`);
-  document.documentElement.style.fontSize = `${px}px`;
+  applyUiFontSize(fontSize);
+  if (!fontCatalog.length) {
+    void loadFontCatalog().then(() => applyFont(getStoredFontId()));
+  } else {
+    applyFont(getStoredFontId());
+  }
 
   const monoStack = MONO_FONTS[fontMono] || MONO_FONTS.cascadia;
   document.documentElement.style.setProperty('--font-mono', monoStack);
@@ -858,22 +1284,20 @@ function applyPreferences() {
   if (typeof applyTerminalThemes === 'function') applyTerminalThemes();
   if (typeof fitAllTerminals === 'function') fitAllTerminals();
   applyWallpaper();
-  if (typeof applyVscodeShellAppearance === 'function') applyVscodeShellAppearance();
-  if (typeof syncVscodeAppearanceIfActive === 'function') syncVscodeAppearanceIfActive();
 }
 
 function shouldConfirmExit() {
   return readUiBool(CONFIRM_EXIT_KEY, 'confirm_exit', true);
 }
 
-const VALID_SETTINGS_TABS = ['account', 'appearance', 'global', 'shortcuts', 'about'];
+const VALID_SETTINGS_TABS = ['appearance', 'global', 'shortcuts'];
 
 function getStoredSettingsTab() {
   if (typeof uiGetGlobal === 'function' && typeof isUiStateLoaded === 'function' && isUiStateLoaded()) {
     const tab = uiGetGlobal('settings_active_tab');
     if (VALID_SETTINGS_TABS.includes(tab)) return tab;
   }
-  return 'account';
+  return 'appearance';
 }
 
 function openSettingsModal(tab) {
@@ -888,7 +1312,7 @@ function closeSettingsModal() {
 }
 
 function switchSettingsTab(tab) {
-  if (!VALID_SETTINGS_TABS.includes(tab)) tab = 'account';
+  if (!VALID_SETTINGS_TABS.includes(tab)) tab = 'appearance';
 
   document.querySelectorAll('.settings-tab').forEach(btn => {
     const active = btn.dataset.settingsTab === tab;
@@ -906,24 +1330,18 @@ function switchSettingsTab(tab) {
     uiSetGlobal('settings_active_tab', tab);
   }
 
-  if (tab === 'account' && typeof loadUserSettingsData === 'function') {
-    loadUserSettingsData();
-    refreshAccountCacheSettingsPanel();
-  }
   if (tab === 'appearance') {
     syncAppearanceControls();
     renderThemeGrid();
     syncBackgroundPanel();
+    void loadFontCatalog();
   }
   if (tab === 'global') {
     refreshGlobalSettingsPanel();
+    refreshAccountCacheSettingsPanel();
   }
   if (tab === 'shortcuts') {
     if (typeof renderHotkeysSettings === 'function') renderHotkeysSettings();
-  }
-  if (tab === 'about') {
-    refreshAboutPanel();
-    if (typeof refreshFeedbackPanel === 'function') refreshFeedbackPanel();
   }
 }
 
@@ -954,14 +1372,9 @@ function renderThemeGrid() {
 }
 
 function syncAppearanceControls() {
-  const sizeEl = document.getElementById('settings-font-size');
-  const uiEl = document.getElementById('settings-font-ui');
-  const monoEl = document.getElementById('settings-font-mono');
+  renderFontSizeGroup();
+  renderFontDropdownPanel();
   const motionEl = document.getElementById('settings-reduce-motion');
-  populateFontSizeSelect();
-  if (sizeEl) sizeEl.value = getStoredFontSize();
-  if (uiEl) uiEl.value = readUiString(FONT_UI_KEY, 'font_ui', 'system');
-  if (monoEl) monoEl.value = readUiString(FONT_MONO_KEY, 'font_mono', 'cascadia');
   if (motionEl) motionEl.checked = readUiBool(REDUCE_MOTION_KEY, 'reduce_motion', false);
 }
 
@@ -1084,67 +1497,6 @@ async function regenerateLanPin() {
   }
 }
 
-function renderAboutValue(item) {
-  const value = item.value;
-  if (value === null || value === undefined || value === '') {
-    return '<dd>—</dd>';
-  }
-  const text = String(value);
-  if (item.key === 'homepage' || item.key === 'repository') {
-    if (/^https?:\/\//i.test(text)) {
-      return `<dd><a href="${escapeAttr(text)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a></dd>`;
-    }
-  }
-  if (item.mono) {
-    return `<dd class="settings-mono">${escapeHtml(text)}</dd>`;
-  }
-  return `<dd class="settings-info-text">${escapeHtml(text)}</dd>`;
-}
-
-function renderAboutList(items, sourceFile) {
-  const dl = document.getElementById('settings-about-list');
-  if (!dl) return;
-
-  const configRows = (items || []).map(item => `
-    <div class="settings-info-row">
-      <dt>${escapeHtml(item.label)}</dt>
-      ${renderAboutValue(item)}
-    </div>
-  `).join('');
-
-  const runtimeRows = `
-    <div class="settings-info-row settings-section-divider-row">
-      <dt>配置文件</dt>
-      <dd class="settings-mono">${escapeHtml(sourceFile || 'app_config.json')}</dd>
-    </div>
-    <div class="settings-info-row">
-      <dt>后端地址</dt>
-      <dd id="settings-api-url" class="settings-mono">—</dd>
-    </div>
-  `;
-
-  dl.innerHTML = configRows + runtimeRows;
-}
-
-async function refreshAboutPanel() {
-  const dl = document.getElementById('settings-about-list');
-  if (dl) {
-    dl.innerHTML = '<div class="settings-info-row settings-about-loading"><dd>加载中…</dd></div>';
-  }
-
-  try {
-    const data = await api('/app-config');
-    renderAboutList(data.items, data.source_file);
-  } catch (err) {
-    if (dl) {
-      dl.innerHTML = `<div class="settings-info-row"><dd class="settings-about-error">加载配置失败: ${escapeHtml(err.message)}</dd></div>`;
-    }
-  }
-
-  const urlEl = document.getElementById('settings-api-url');
-  if (urlEl) urlEl.textContent = `${window.location.origin}${typeof API === 'string' ? API : '/api'}`;
-}
-
 async function clearUiCache() {
   const confirmMsg = typeof t === 'function'
     ? t('settings.clearCacheConfirm')
@@ -1152,7 +1504,7 @@ async function clearUiCache() {
   if (!(await showConfirm(confirmMsg))) return;
 
   const preserve = new Set([
-    THEME_KEY, FONT_SIZE_KEY, FONT_UI_KEY, FONT_MONO_KEY,
+    THEME_KEY, FONT_SIZE_KEY, FONT_ID_KEY, FONT_UI_KEY, FONT_MONO_KEY,
     RESTORE_PAGE_KEY, CONFIRM_EXIT_KEY, REDUCE_MOTION_KEY, BACKGROUND_KEY,
     'devtools_sidebar_collapsed',
     'devtools_hotkeys',
@@ -1187,23 +1539,8 @@ function bindSettingsEvents() {
     btn.addEventListener('click', () => switchSettingsTab(btn.dataset.settingsTab));
   });
 
-  document.getElementById('settings-font-size')?.addEventListener('change', (e) => {
-    const size = normalizeFontSize(e.target.value);
-    writeUiString(FONT_SIZE_KEY, 'font_size', size);
-    applyPreferences();
-  });
-
-  populateFontSizeSelect();
-
-  document.getElementById('settings-font-ui')?.addEventListener('change', (e) => {
-    writeUiString(FONT_UI_KEY, 'font_ui', e.target.value);
-    applyPreferences();
-  });
-
-  document.getElementById('settings-font-mono')?.addEventListener('change', (e) => {
-    writeUiString(FONT_MONO_KEY, 'font_mono', e.target.value);
-    applyPreferences();
-  });
+  bindFontControls();
+  renderFontSizeGroup();
 
   document.getElementById('settings-restore-page')?.addEventListener('change', (e) => {
     writeUiBool(RESTORE_PAGE_KEY, 'restore_page', e.target.checked);
@@ -1284,7 +1621,8 @@ function bindSettingsEvents() {
 }
 
 document.addEventListener('localechange', () => {
-  populateFontSizeSelect();
+  renderFontSizeGroup();
+  renderFontDropdownPanel();
   renderThemeGrid();
   renderBackgroundGrid();
   syncBackgroundOpacityControls();
@@ -1292,6 +1630,7 @@ document.addEventListener('localechange', () => {
 
 applyBootPreferences();
 bindSettingsEvents();
+void loadFontCatalog();
 
 window.applyPreferences = applyPreferences;
 window.reconcileBackgroundSettings = reconcileBackgroundSettings;
