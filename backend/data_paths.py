@@ -55,6 +55,15 @@ def resolve_data_dir() -> Path:
 
 
 def _target_has_user_data(data_dir: Path) -> bool:
+    try:
+        import db as _db
+
+        _db.init(data_dir)
+        payload = _db.get_document(_db.GLOBAL_SCOPE, "registry", default=None)
+        if isinstance(payload, dict) and payload.get("users"):
+            return True
+    except Exception:
+        pass
     registry = data_dir / "users" / "registry.json"
     if registry.is_file():
         return True

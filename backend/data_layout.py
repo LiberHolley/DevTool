@@ -8,12 +8,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from request_scope import get_user_data_dir
+from request_scope import get_user_data_dir, get_user_id
+
+import db
 
 LAYOUT_VERSION = 2
 
 ACCOUNT_FILE = "account.json"
 PROJECTS_DIR = "projects"
+
+
+def _scope() -> str:
+    return get_user_id()
 
 
 def user_dir() -> Path:
@@ -72,14 +78,19 @@ def _write_json(path: Path, data: Any) -> None:
 
 
 def load_account() -> dict[str, Any]:
-    legacy_settings = user_dir() / "settings.json"
-    data = _read_json(account_path(), {})
+    data = db.get_document(_scope(), "account", default=None)
     if not isinstance(data, dict):
-        data = {}
-    if not data.get("active_project_id") and legacy_settings.is_file():
-        legacy = _read_json(legacy_settings, {})
-        if isinstance(legacy, dict) and legacy.get("active_project_id"):
-            data["active_project_id"] = legacy["active_project_id"]
+        legacy_settings = user_dir() / "settings.json"
+        data = _read_json(account_path(), {})
+        if not isinstance(data, dict):
+            data = {}
+        if not data.get("active_project_id") and legacy_settings.is_file():
+            legacy = _read_json(legacy_settings, {})
+            if isinstance(legacy, dict) and legacy.get("active_project_id"):
+                data["active_project_id"] = legacy["active_project_id"]
+        if data:
+            db.put_document(_scope(), "account", data)
+    data = dict(data or {})
     data.setdefault("data_layout_version", 0)
     return data
 
@@ -87,7 +98,7 @@ def load_account() -> dict[str, Any]:
 def save_account(data: dict[str, Any]) -> None:
     data = dict(data)
     data["data_layout_version"] = LAYOUT_VERSION
-    _write_json(account_path(), data)
+    db.put_document(_scope(), "account", data)
 
 
 def get_active_project_id() -> Optional[str]:
@@ -101,17 +112,25 @@ def set_active_project_id(project_id: Optional[str]) -> None:
 
 
 def load_project_notes(project_id: str) -> list[dict]:
-    notes = _read_json(project_notes_path(project_id), [])
+    notes = db.get_document(_scope(), "notes", doc_key=project_id, default=None)
+    if notes is None:
+        notes = _read_json(project_notes_path(project_id), [])
+        if isinstance(notes, list) and notes:
+            db.put_document(_scope(), "notes", notes, doc_key=project_id)
     return notes if isinstance(notes, list) else []
 
 
 def save_project_notes(project_id: str, notes: list[dict]) -> None:
     ensure_project_dir(project_id)
-    _write_json(project_notes_path(project_id), notes)
+    db.put_document(_scope(), "notes", notes, doc_key=project_id)
 
 
 def load_project_boards(project_id: str) -> dict[str, Any]:
-    data = _read_json(project_boards_path(project_id), {"boards": []})
+    data = db.get_document(_scope(), "boards", doc_key=project_id, default=None)
+    if data is None:
+        data = _read_json(project_boards_path(project_id), {"boards": []})
+        if isinstance(data, dict) and data.get("boards"):
+            db.put_document(_scope(), "boards", data, doc_key=project_id)
     if not isinstance(data, dict):
         return {"boards": []}
     boards = data.get("boards")
@@ -122,21 +141,29 @@ def load_project_boards(project_id: str) -> dict[str, Any]:
 
 def save_project_boards(project_id: str, data: dict[str, Any]) -> None:
     ensure_project_dir(project_id)
-    _write_json(project_boards_path(project_id), data)
+    db.put_document(_scope(), "boards", data, doc_key=project_id)
 
 
 def load_project_apps(project_id: str) -> list[dict]:
-    apps = _read_json(project_apps_path(project_id), [])
+    apps = db.get_document(_scope(), "apps", doc_key=project_id, default=None)
+    if apps is None:
+        apps = _read_json(project_apps_path(project_id), [])
+        if isinstance(apps, list) and apps:
+            db.put_document(_scope(), "apps", apps, doc_key=project_id)
     return apps if isinstance(apps, list) else []
 
 
 def save_project_apps(project_id: str, apps: list[dict]) -> None:
     ensure_project_dir(project_id)
-    _write_json(project_apps_path(project_id), apps)
+    db.put_document(_scope(), "apps", apps, doc_key=project_id)
 
 
 def load_cursor_sessions(project_id: str) -> dict[str, Any]:
-    data = _read_json(project_cursor_sessions_path(project_id), {"sessions": {}})
+    data = db.get_document(_scope(), "cursor_sessions", doc_key=project_id, default=None)
+    if data is None:
+        data = _read_json(project_cursor_sessions_path(project_id), {"sessions": {}})
+        if isinstance(data, dict) and data.get("sessions"):
+            db.put_document(_scope(), "cursor_sessions", data, doc_key=project_id)
     if not isinstance(data, dict):
         return {"sessions": {}}
     data.setdefault("sessions", {})
@@ -145,35 +172,35 @@ def load_cursor_sessions(project_id: str) -> dict[str, Any]:
 
 def save_cursor_sessions(project_id: str, data: dict[str, Any]) -> None:
     ensure_project_dir(project_id)
-    _write_json(project_cursor_sessions_path(project_id), data)
+    db.put_document(_scope(), "cursor_sessions", data, doc_key=project_id)
 
 
 def list_project_ids_from_disk() -> list[str]:
+    ids: set[str] = set()
     root = projects_root()
-    if not root.is_dir():
-        return []
-    return [p.name for p in root.iterdir() if p.is_dir()]
-
-
-def iter_all_project_notes() -> list[dict]:
-    items: list[dict] = []
-    for project_id in list_project_ids_from_disk():
-        for note in load_project_notes(project_id):
-            enriched = dict(note)
-            enriched.setdefault("project_id", project_id)
-            items.append(enriched)
-    return items
-
-
-def find_note(note_id: str) -> tuple[Optional[str], Optional[dict]]:
-    for project_id in list_project_ids_from_disk():
-        for note in load_project_notes(project_id):
-            if note.get("id") == note_id:
-                return project_id, note
-    return None, None
+    if root.is_dir():
+        ids.update(p.name for p in root.iterdir() if p.is_dir())
+    for key, _ in db.list_documents(_scope(), "notes"):
+        if key:
+            ids.add(key)
+    for key, _ in db.list_documents(_scope(), "boards"):
+        if key:
+            ids.add(key)
+    for key, _ in db.list_documents(_scope(), "apps"):
+        if key:
+            ids.add(key)
+    projects = db.get_document(_scope(), "projects", default=None)
+    if isinstance(projects, list):
+        for p in projects:
+            if isinstance(p, dict) and p.get("id"):
+                ids.add(str(p["id"]))
+    return sorted(ids)
 
 
 def delete_project_data(project_id: str) -> None:
+    scope = _scope()
+    for kind in ("notes", "boards", "apps", "cursor_sessions"):
+        db.delete_document(scope, kind, doc_key=project_id)
     path = project_dir(project_id)
     if path.is_dir():
         shutil.rmtree(path, ignore_errors=True)
