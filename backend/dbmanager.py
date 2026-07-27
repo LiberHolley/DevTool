@@ -74,15 +74,59 @@ def _backups_root() -> Path:
 
 
 def _load_json(path: Path, default: Any) -> Any:
+    # Prefer SQLite document store for known config paths.
+    try:
+        import db
+        from request_scope import get_user_id
+
+        kind_map = {
+            "db_connections.json": "db_connections",
+            "db_query_history.json": "db_query_history",
+        }
+        kind = kind_map.get(path.name)
+        if kind:
+            data = db.get_document(get_user_id(), kind, default=None)
+            if data is not None:
+                return data
+    except Exception:
+        pass
     if not path.is_file():
         return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            import db
+            from request_scope import get_user_id
+
+            kind_map = {
+                "db_connections.json": "db_connections",
+                "db_query_history.json": "db_query_history",
+            }
+            kind = kind_map.get(path.name)
+            if kind is not None:
+                db.put_document(get_user_id(), kind, data)
+        except Exception:
+            pass
+        return data
     except (json.JSONDecodeError, OSError):
         return default
 
 
 def _save_json(path: Path, data: Any) -> None:
+    try:
+        import db
+        from request_scope import get_user_id
+
+        kind_map = {
+            "db_connections.json": "db_connections",
+            "db_query_history.json": "db_query_history",
+        }
+        kind = kind_map.get(path.name)
+        if kind:
+            db.put_document(get_user_id(), kind, data)
+            return
+    except Exception:
+        pass
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
